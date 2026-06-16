@@ -259,7 +259,6 @@ async def _gather_competition(
 
 async def get_cached_markets(pm: Polymarket) -> tuple[list[Market], dict[str, float | None]]:
     """Return (markets, competition_map), refreshing if the cache is stale."""
-    global _cache_ts
     lock = _get_lock()
     async with lock:
         if time.monotonic() - _cache_ts > config.SCAN_INTERVAL_SEC * 0.9:

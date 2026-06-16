@@ -1,9 +1,8 @@
 """Tests for scanner.py: filter, score, and caching logic."""
 from __future__ import annotations
 
-import asyncio
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -11,10 +10,8 @@ from app.config import Filters
 from app.polymarket import Market
 from app.scanner import (
     Opportunity,
-    _cache_ts,
     coarse_pass,
     estimate_daily,
-    get_cached_markets,
     scan,
     scan_fresh,
 )
@@ -80,6 +77,38 @@ class TestCoarsePass:
         f = Filters(min_lp_pool=1.0, max_spread=5.0, max_min_shares=1000.0,
                     min_price=0.05, max_price=0.95)
         assert coarse_pass(m, f) is True
+
+    def test_min_hours_to_close_drops_imminent(self):
+        soon = make_market(end_date=time.time() + 2 * 3600)
+        assert coarse_pass(soon, default_filters(min_hours_to_close=6)) is False
+        # unknown end date is kept (don't hide on missing data)
+        unknown = make_market(end_date=0)
+        assert coarse_pass(unknown, default_filters(min_hours_to_close=6)) is True
+
+    def test_term_band_filters(self):
+        soon = make_market(end_date=time.time() + 2 * 3600)
+        far = make_market(end_date=time.time() + 30 * 24 * 3600)
+        assert coarse_pass(soon, default_filters(term="soon")) is True
+        assert coarse_pass(soon, default_filters(term="long")) is False
+        assert coarse_pass(far, default_filters(term="long")) is True
+        # unknown end date only matches the open-ended group
+        unknown = make_market(end_date=0)
+        assert coarse_pass(unknown, default_filters(term="open")) is True
+        assert coarse_pass(unknown, default_filters(term="short")) is False
+
+
+class TestMatchesTerm:
+    def test_partition_and_unknown(self):
+        from app.scanner import matches_term
+        now = time.time()
+        assert matches_term("soon", now + 2 * 3600, now=now) is True
+        assert matches_term("short", now + 48 * 3600, now=now) is True
+        assert matches_term("medium", now + 10 * 24 * 3600, now=now) is True
+        assert matches_term("long", now + 30 * 24 * 3600, now=now) is True
+        assert matches_term("open", now + 90 * 24 * 3600, now=now) is True
+        assert matches_term("open", 0, now=now) is True
+        assert matches_term("soon", 0, now=now) is False
+        assert matches_term("", now + 5 * 3600, now=now) is True  # no filter
 
 
 # ---------------------------------------------------------------------------

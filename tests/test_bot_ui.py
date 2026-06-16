@@ -1,7 +1,9 @@
 """Tests for the inline-keyboard UI helpers in bot.py."""
+import time
+
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
-                     _filters_text, _main_menu_kb)
-from app.config import Filters
+                     _filters_text, _fmt_ttc, _main_menu_kb, _term_kb)
+from app.config import Filters, TERM_ORDER
 from app.scanner import Opportunity, dedupe_by_event
 
 
@@ -95,3 +97,38 @@ class TestKeyboards:
 
     def test_filters_text_shows_competition_off(self):
         assert "off" in _filters_text(Filters(max_competition=0)).lower()
+
+    def test_filters_text_shows_term(self):
+        assert "Any" in _filters_text(Filters(term=""))
+        assert "Medium" in _filters_text(Filters(term="medium"))
+
+    def test_term_kb_marks_active_and_lists_all(self):
+        kb = _term_kb(Filters(term="long"))
+        flat = [b.text for row in kb.inline_keyboard for b in row]
+        # one row per group + Any + back
+        assert any("Any" in t for t in flat)
+        assert sum(t.endswith("✓") for t in flat) == 1
+        assert any("Long ✓" in t for t in flat)
+        for key in TERM_ORDER:
+            assert any(key in (b.callback_data or "")
+                       for row in kb.inline_keyboard for b in row)
+
+
+class TestTimeToClose:
+    def _opp(self, end_date):
+        return Opportunity(
+            condition_id="c", question="q", slug="s", pool=100.0,
+            max_spread=2.0, min_size=100.0, price=0.5, competition=None,
+            est_daily=10.0, end_date=end_date)
+
+    def test_fmt_ttc_bands(self):
+        assert _fmt_ttc(None) == ""
+        assert _fmt_ttc(0.5) == "<1h"
+        assert _fmt_ttc(5) == "5h"
+        assert _fmt_ttc(72) == "3d"
+
+    def test_card_always_shows_term_even_when_unknown(self):
+        # known close time -> shows ⏳ relative
+        assert "⏳" in _opp_block(self._opp(time.time() + 5 * 3600), 1)
+        # unknown close time -> shows the open-ended marker, never blank
+        assert "♾ no end date" in _opp_block(self._opp(0), 1)

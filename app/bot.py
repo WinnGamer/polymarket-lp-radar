@@ -164,8 +164,7 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
-    if ttc:
-        stats += f" · ⏳ {ttc}"
+    stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
     if o.slug:
         return f'{head}\n{stats}\n<a href="{_market_url(o)}">🔗 Open market</a>'
     return f"{head}\n{stats}"
