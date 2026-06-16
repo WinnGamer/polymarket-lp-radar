@@ -10,7 +10,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 from . import config, db
 from .config import Filters, PRESETS
 from .polymarket import Polymarket
-from .scanner import Opportunity, scan
+from .scanner import Opportunity, scan, scan_fresh
 
 log = logging.getLogger("lpradar.bot")
 
@@ -27,9 +27,9 @@ FILTER_HELP = (
 def _fmt_opp(o: Opportunity) -> str:
     comp = f"{o.competition:,.0f} sh" if o.competition is not None else "n/a"
     link = f"https://polymarket.com/market/{o.slug}" if o.slug else ""
-    head = f"💰 <b>${o.pool:,.0f}/day</b> — {o.question}"
-    body = (f"\n   price {o.price:.3f} | maxSpread {o.max_spread}¢ | "
-            f"minShares {o.min_size:.0f} | comp {comp} | score {o.score:,.0f}")
+    head = f"💰 <b>${o.pool:,.0f}/day</b> pool — {o.question}"
+    body = (f"\n   📈 est. ≈${o.est_daily:,.0f}/day · price {o.price:.3f} · "
+            f"spread ≤{o.display_spread}¢ · minShares {o.min_size:.0f} · comp {comp}")
     return head + body + (f"\n   {link}" if link else "")
 
 
@@ -123,7 +123,7 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     f = await db.get_filters(chat_id)
     pm: Polymarket = ctx.application.bot_data["pm"]
     try:
-        opps = await scan(pm, f)
+        opps = await scan_fresh(pm, f)
     except Exception as e:  # noqa: BLE001
         log.exception("scan failed")
         await update.message.reply_text(f"Scan failed: {e}")
