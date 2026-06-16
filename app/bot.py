@@ -55,25 +55,46 @@ PRESETS_TEXT = (
 )
 
 HELP_TEXT = (
-    "❓ <b>How LP Radar works</b>\n\n"
-    "• Polymarket pays LP rewards for resting orders inside a market's spread "
-    "band. I rank markets by my <b>Rating</b> (0–100) 🔥S / 🟢A / 🔵B / 🟡C / ⚪D — "
-    "a price/quality score blending daily return on the capital you post, "
-    "absolute $/day, how little competition you face, spread room and how small "
-    "the entry is.\n"
-    "• <b>$/day pool</b> = the total daily reward prize, split among <i>all</i> LPs.\n"
-    "• <b>est. $/day</b> = your realistic share of that pool at the minimum "
-    "qualifying size — always less than the whole pool, since you split it with "
-    "other liquidity providers.\n"
-    "• <b>spread ≤N¢</b> is how tight your quotes must be (matches the Rewards UI).\n"
-    "• <b>comp</b> = shares already resting in the zone (you split the pool with them).\n\n"
-    "<b>Commands</b>\n"
-    "/menu — main menu\n"
-    "/scan — top opportunities now\n"
-    "/filters — adjust filters\n"
-    "/presets — apply a preset\n"
-    "/set &lt;key&gt; &lt;value&gt; — set a filter manually\n"
-    "/pause /resume — toggle alerts"
+    "❓ <b>LP Radar — guide</b>\n\n"
+
+    "📡 <b>What it does</b>\n"
+    "Polymarket pays a daily reward to people who place limit orders near a "
+    "market's mid-price (\"liquidity providers\"). I scan every market with a "
+    "reward pool and surface the best ones for your bankroll. Read-only — no "
+    "wallet, no keys.\n\n"
+
+    "🚀 <b>Quick start</b>\n"
+    "1️⃣ <b>/presets</b> — one tap sets sensible filters\n"
+    "2️⃣ <b>/scan</b> — see the top opportunities right now\n"
+    "3️⃣ Tap 🔗 <b>Open on Polymarket</b> on a result to place orders there\n\n"
+
+    "🃏 <b>How to read a result</b>\n"
+    "<code>🔥 Rating 82 · S\n"
+    "💰 $1,517/day pool — KOLESIE vs GenOne\n"
+    "📈 est. ≈ $379/day\n"
+    "💵 price 0.500 · 📐 spread ≤2¢\n"
+    "📦 min 250 sh · 👥 comp 0 sh</code>\n\n"
+    "• <b>Rating</b> — my 0–100 quality score (see below)\n"
+    "• <b>$/day pool</b> — the total daily prize, split among <i>all</i> LPs\n"
+    "• <b>est. $/day</b> — your realistic cut at the min size (always &lt; pool)\n"
+    "• <b>price</b> — current first-outcome price (0–1)\n"
+    "• <b>spread ≤N¢</b> — how close to mid your orders must sit to qualify\n"
+    "• <b>min N sh</b> — smallest order size that earns rewards\n"
+    "• <b>comp</b> — shares already resting in the zone; more = smaller cut for you\n\n"
+
+    "⭐ <b>The Rating (0–100)</b>\n"
+    "🔥 80+ <b>S</b> · 🟢 66+ <b>A</b> · 🔵 52+ <b>B</b> · 🟡 38+ <b>C</b> · ⚪ &lt;38 <b>D</b>\n"
+    "Higher = better risk/reward. It rewards: strong return on the capital you "
+    "tie up, real $/day, low competition, a wide spread band, and a small entry.\n\n"
+
+    "🎛 <b>Filters</b> (/filters)\n"
+    "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
+    "competition. /presets applies a full set in one tap.\n\n"
+
+    "💬 <b>Commands</b>\n"
+    "/menu · /scan · /filters · /presets\n"
+    "/set &lt;key&gt; &lt;value&gt; — set one filter manually\n"
+    "/pause · /resume — mute / unmute alerts"
 )
 
 # Allowed values each filter steps through with the −/＋ buttons.
@@ -184,6 +205,15 @@ def _back_kb() -> InlineKeyboardMarkup:
     )
 
 
+def _help_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔍 Scan now", callback_data="act:scan"),
+         InlineKeyboardButton("⚡ Presets", callback_data="menu:presets")],
+        [InlineKeyboardButton("🎛 Filters", callback_data="menu:filters"),
+         InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
+    ])
+
+
 # --- screen helpers (work for both fresh messages and callback edits) ---
 
 async def _send_or_edit(update: Update, text: str, kb: InlineKeyboardMarkup) -> None:
@@ -216,7 +246,7 @@ async def _show_presets(update: Update) -> None:
 
 
 async def _show_help(update: Update) -> None:
-    await _send_or_edit(update, HELP_TEXT, _back_kb())
+    await _send_or_edit(update, HELP_TEXT, _help_kb())
 
 
 # --- scan (shared by command + callback) --------------------------------
@@ -479,4 +509,4 @@ def build_application() -> Application:
 async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(update.effective_chat.id)
     await update.effective_message.reply_text(
-        HELP_TEXT, reply_markup=_back_kb(), parse_mode=ParseMode.HTML)
+        HELP_TEXT, reply_markup=_help_kb(), parse_mode=ParseMode.HTML)
