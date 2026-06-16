@@ -1,77 +1,281 @@
-"""Telegram bot: commands + the periodic alert job."""
+"""Telegram bot: interactive inline-keyboard UI + the periodic alert job.
+
+UX overview
+-----------
+* /start, /menu        → main menu (inline buttons)
+* 🎛 Filters           → adjust every filter with −/＋ steppers (no typing)
+* ⚡ Presets           → one-tap preset application
+* 🔔/🔕 Alerts         → toggle auto-alerts in place
+* 🔍 Scan now          → fresh top opportunities, each as a card with an
+                         "Open on Polymarket" button
+Slash commands (/set, /pause, /resume, /scan, /filters, /presets) still work
+for power users.
+"""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
-from telegram import Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
 from telegram.constants import ParseMode
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.error import BadRequest
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+)
 
 from . import config, db
-from .config import Filters, PRESETS
+from .config import PRESETS
 from .polymarket import Polymarket
 from .scanner import Opportunity, scan, scan_fresh
 
 log = logging.getLogger("lpradar.bot")
 
-FILTER_HELP = (
-    "Filters (use /set <key> <value>):\n"
-    "• min_lp_pool — min daily reward pool, $\n"
-    "• max_spread — max required spread, ¢\n"
-    "• max_min_shares — max order size you tolerate\n"
-    "• min_price / max_price — outcome price band\n"
-    "• max_competition — max shares already in zone (0 = ignore)"
+# --- copy ---------------------------------------------------------------
+
+MAIN_TEXT = (
+    "📡 <b>LP Radar</b> — Polymarket liquidity-reward detector.\n\n"
+    "I watch every market with an active LP reward pool and ping you when one "
+    "matches your filters. Read-only — no wallet, no keys.\n\n"
+    "Pick an option below 👇"
 )
 
+PRESETS_TEXT = (
+    "⚡ <b>Presets</b> — one tap sets all your filters.\n\n"
+    "🪙 <b>Low-bankroll</b> — small orders, cheap longshots (≤100 sh, price 0.05–0.20)\n"
+    "⚖️ <b>Balanced</b> — sensible all-rounder (pool ≥$10, spread ≤4¢)\n"
+    "🐳 <b>High-pool</b> — only fat pools (≥$200/day)\n"
+)
 
-def _fmt_opp(o: Opportunity) -> str:
+HELP_TEXT = (
+    "❓ <b>How LP Radar works</b>\n\n"
+    "• Polymarket pays LP rewards for resting orders inside a market's spread "
+    "band. I rank markets by <b>estimated $/day</b> you'd earn at the minimum "
+    "qualifying size.\n"
+    "• <b>spread ≤N¢</b> is how tight your quotes must be (matches the Rewards UI).\n"
+    "• <b>comp</b> = shares already resting in the zone (you split the pool with them).\n\n"
+    "<b>Commands</b>\n"
+    "/menu — main menu\n"
+    "/scan — top opportunities now\n"
+    "/filters — adjust filters\n"
+    "/presets — apply a preset\n"
+    "/set &lt;key&gt; &lt;value&gt; — set a filter manually\n"
+    "/pause /resume — toggle alerts"
+)
+
+# Allowed values each filter steps through with the −/＋ buttons.
+LADDERS: dict[str, list[float]] = {
+    "min_lp_pool": [1, 5, 10, 25, 50, 100, 200, 500, 1000],
+    "max_spread": [1, 2, 3, 4, 5],
+    "max_min_shares": [50, 100, 250, 500, 1000, 2000, 5000],
+    "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
+    "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
+    "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
+}
+
+
+def _step_filter(key: str, cur: float, direction: int) -> float:
+    """Return the next/previous ladder value relative to ``cur``."""
+    ladder = LADDERS[key]
+    if direction > 0:
+        higher = [v for v in ladder if v > cur + 1e-9]
+        return float(higher[0] if higher else ladder[-1])
+    lower = [v for v in ladder if v < cur - 1e-9]
+    return float(lower[-1] if lower else ladder[0])
+
+
+# --- formatting ---------------------------------------------------------
+
+def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
+    """An opportunity rendered as its own message + an Open button."""
     comp = f"{o.competition:,.0f} sh" if o.competition is not None else "n/a"
-    link = f"https://polymarket.com/market/{o.slug}" if o.slug else ""
-    head = f"💰 <b>${o.pool:,.0f}/day</b> pool — {o.question}"
-    body = (f"\n   📈 est. ≈${o.est_daily:,.0f}/day · price {o.price:.3f} · "
-            f"spread ≤{o.display_spread}¢ · minShares {o.min_size:.0f} · comp {comp}")
-    return head + body + (f"\n   {link}" if link else "")
+    text = (
+        f"💰 <b>${o.pool:,.0f}/day</b> pool\n"
+        f"{o.question}\n\n"
+        f"📈 est. ≈ <b>${o.est_daily:,.0f}/day</b>\n"
+        f"💵 price {o.price:.3f}   ·   📐 spread ≤{o.display_spread}¢\n"
+        f"📦 min {o.min_size:.0f} sh   ·   👥 comp {comp}"
+    )
+    kb = None
+    if o.slug:
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔗 Open on Polymarket",
+                                   url=f"https://polymarket.com/market/{o.slug}")]]
+        )
+    return text, kb
 
+
+def _filters_text(f) -> str:
+    comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
+    return (
+        "🎛 <b>Your filters</b>\n\n"
+        f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
+        f"📐 Max spread: <b>≤{f.max_spread:g}¢</b>\n"
+        f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
+        f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
+        f"👥 Competition: <b>{comp}</b>\n"
+        f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
+        "Tap −/＋ to adjust."
+    )
+
+
+# --- keyboards ----------------------------------------------------------
+
+def _main_menu_kb(f) -> InlineKeyboardMarkup:
+    toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔍 Scan now", callback_data="act:scan")],
+        [InlineKeyboardButton("🎛 Filters", callback_data="menu:filters"),
+         InlineKeyboardButton("⚡ Presets", callback_data="menu:presets")],
+        [InlineKeyboardButton(toggle, callback_data="act:toggle:main")],
+        [InlineKeyboardButton("❓ Help", callback_data="menu:help")],
+    ])
+
+
+def _filters_kb(f) -> InlineKeyboardMarkup:
+    def row(key: str, label: str) -> list[InlineKeyboardButton]:
+        return [
+            InlineKeyboardButton("➖", callback_data=f"f:{key}:-"),
+            InlineKeyboardButton(label, callback_data="noop"),
+            InlineKeyboardButton("➕", callback_data=f"f:{key}:+"),
+        ]
+
+    comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
+    toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
+    return InlineKeyboardMarkup([
+        row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
+        row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
+        row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
+        row("min_price", f"💵 price ≥{f.min_price:g}"),
+        row("max_price", f"💵 price ≤{f.max_price:g}"),
+        row("max_competition", f"👥 comp ≤{comp}"),
+        [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
+        [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
+         InlineKeyboardButton("🔍 Scan", callback_data="act:scan")],
+        [InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
+    ])
+
+
+def _presets_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🪙 Low-bankroll", callback_data="p:low-bankroll")],
+        [InlineKeyboardButton("⚖️ Balanced", callback_data="p:balanced")],
+        [InlineKeyboardButton("🐳 High-pool", callback_data="p:high-pool")],
+        [InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
+    ])
+
+
+def _back_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🏠 Menu", callback_data="menu:main")]]
+    )
+
+
+# --- screen helpers (work for both fresh messages and callback edits) ---
+
+async def _send_or_edit(update: Update, text: str, kb: InlineKeyboardMarkup) -> None:
+    if update.callback_query is not None:
+        try:
+            await update.callback_query.edit_message_text(
+                text, reply_markup=kb, parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except BadRequest as e:
+            if "not modified" not in str(e).lower():
+                raise
+    else:
+        await update.effective_message.reply_text(
+            text, reply_markup=kb, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
+
+async def _show_main(update: Update, f) -> None:
+    await _send_or_edit(update, MAIN_TEXT, _main_menu_kb(f))
+
+
+async def _show_filters(update: Update, f) -> None:
+    await _send_or_edit(update, _filters_text(f), _filters_kb(f))
+
+
+async def _show_presets(update: Update) -> None:
+    await _send_or_edit(update, PRESETS_TEXT, _presets_kb())
+
+
+async def _show_help(update: Update) -> None:
+    await _send_or_edit(update, HELP_TEXT, _back_kb())
+
+
+# --- scan (shared by command + callback) --------------------------------
+
+MAX_CARDS = 8
+
+
+async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    f = await db.get_filters(chat_id)
+    pm: Polymarket = ctx.application.bot_data["pm"]
+    await ctx.bot.send_message(chat_id, "⏳ Scanning the LP sector…")
+    try:
+        opps = await scan_fresh(pm, f)
+    except Exception as e:  # noqa: BLE001
+        log.exception("scan failed")
+        await ctx.bot.send_message(chat_id, f"Scan failed: {e}")
+        return
+    if not opps:
+        await ctx.bot.send_message(
+            chat_id, "Nothing matches your filters right now. "
+            "Try /filters to loosen them.")
+        return
+    shown = opps[:MAX_CARDS]
+    await ctx.bot.send_message(
+        chat_id, f"🎯 <b>Top {len(shown)} opportunities</b>",
+        parse_mode=ParseMode.HTML)
+    for o in shown:
+        text, kb = _opp_card(o)
+        await ctx.bot.send_message(
+            chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
+            disable_web_page_preview=True)
+
+
+# --- command handlers ---------------------------------------------------
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
-    await update.message.reply_text(
-        "📡 <b>LP Radar</b> — Polymarket liquidity-reward detector.\n\n"
-        "I scan every market with an active LP reward pool and alert you when one "
-        "fits your filters. Read-only — no wallet, no keys.\n\n"
-        "Commands:\n"
-        "/scan — top opportunities right now\n"
-        "/filters — view your filters\n"
-        "/set <key> <value> — change a filter\n"
-        "/preset <name> — apply a preset (low-bankroll / balanced / high-pool)\n"
-        "/pause /resume — toggle auto-alerts\n",
-        parse_mode=ParseMode.HTML,
-    )
+    f = await db.get_filters(chat_id)
+    await update.effective_message.reply_text(
+        MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
 
 
 async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
-    text = (
-        f"Your filters:\n"
-        f"• min_lp_pool = ${f.min_lp_pool:g}\n"
-        f"• max_spread = {f.max_spread:g}¢\n"
-        f"• max_min_shares = {f.max_min_shares:g}\n"
-        f"• min_price = {f.min_price:g}\n"
-        f"• max_price = {f.max_price:g}\n"
-        f"• max_competition = {f.max_competition:g}\n"
-        f"• alerts = {'ON' if f.enabled else 'OFF'}\n\n" + FILTER_HELP
-    )
-    await update.message.reply_text(text)
+    await update.effective_message.reply_text(
+        _filters_text(f), reply_markup=_filters_kb(f), parse_mode=ParseMode.HTML)
+
+
+async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    await db.upsert_user(chat_id)
+    await update.effective_message.reply_text(
+        PRESETS_TEXT, reply_markup=_presets_kb(), parse_mode=ParseMode.HTML)
 
 
 async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     if len(ctx.args) != 2:
-        await update.message.reply_text("Usage: /set <key> <value>\n\n" + FILTER_HELP)
+        await update.message.reply_text(
+            "Usage: /set <key> <value>\nKeys: " + ", ".join(LADDERS) + ", enabled\n"
+            "Tip: use /filters for tap-to-adjust.")
         return
     key, raw = ctx.args[0], ctx.args[1]
     try:
@@ -82,23 +286,9 @@ async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         await db.set_filter(chat_id, key, value)
     except ValueError:
-        await update.message.reply_text(f"Unknown filter '{key}'.\n\n" + FILTER_HELP)
+        await update.message.reply_text(f"Unknown filter '{key}'.")
         return
     await update.message.reply_text(f"✅ {key} = {value:g}")
-
-
-async def cmd_preset(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    chat_id = update.effective_chat.id
-    await db.upsert_user(chat_id)
-    name = ctx.args[0] if ctx.args else ""
-    if name not in PRESETS:
-        await update.message.reply_text("Presets: " + ", ".join(PRESETS))
-        return
-    p = PRESETS[name]
-    cur = await db.get_filters(chat_id)
-    p.enabled = cur.enabled
-    await db.set_filters(chat_id, p)
-    await update.message.reply_text(f"✅ Applied preset '{name}'. See /filters.")
 
 
 async def _toggle(update: Update, enabled: bool) -> None:
@@ -119,22 +309,108 @@ async def cmd_resume(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
-    await update.message.reply_text("⏳ Scanning the LP sector…")
-    f = await db.get_filters(chat_id)
-    pm: Polymarket = ctx.application.bot_data["pm"]
-    try:
-        opps = await scan_fresh(pm, f)
-    except Exception as e:  # noqa: BLE001
-        log.exception("scan failed")
-        await update.message.reply_text(f"Scan failed: {e}")
+    await _do_scan(chat_id, ctx)
+
+
+# --- callback router ----------------------------------------------------
+
+async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    chat_id = update.effective_chat.id
+    await db.upsert_user(chat_id)
+    data = q.data or ""
+
+    if data == "noop":
+        await q.answer()
         return
-    if not opps:
-        await update.message.reply_text("No markets match your filters right now.")
+
+    if data == "menu:main":
+        await q.answer()
+        await _show_main(update, await db.get_filters(chat_id))
         return
-    top = opps[:10]
-    text = "🎯 <b>Top opportunities</b>\n\n" + "\n\n".join(_fmt_opp(o) for o in top)
-    await update.message.reply_text(text, parse_mode=ParseMode.HTML,
-                                    disable_web_page_preview=True)
+    if data == "menu:filters":
+        await q.answer()
+        await _show_filters(update, await db.get_filters(chat_id))
+        return
+    if data == "menu:presets":
+        await q.answer()
+        await _show_presets(update)
+        return
+    if data == "menu:help":
+        await q.answer()
+        await _show_help(update)
+        return
+
+    if data == "act:scan":
+        await q.answer("Scanning…")
+        await _do_scan(chat_id, ctx)
+        return
+
+    if data.startswith("act:toggle"):
+        parts = data.split(":")
+        origin = parts[2] if len(parts) > 2 else "main"
+        f = await db.get_filters(chat_id)
+        newv = not f.enabled
+        await db.set_filter(chat_id, "enabled", float(newv))
+        await q.answer("🔔 Alerts ON" if newv else "🔕 Alerts OFF")
+        f = await db.get_filters(chat_id)
+        if origin == "filters":
+            await _show_filters(update, f)
+        else:
+            await _show_main(update, f)
+        return
+
+    if data.startswith("f:"):
+        _, key, sign = data.split(":")
+        f = await db.get_filters(chat_id)
+        cur = float(getattr(f, key))
+        newv = _step_filter(key, cur, 1 if sign == "+" else -1)
+        # keep the price band coherent
+        if key == "min_price" and newv >= f.max_price:
+            await q.answer("Min price must stay below max")
+            return
+        if key == "max_price" and newv <= f.min_price:
+            await q.answer("Max price must stay above min")
+            return
+        await db.set_filter(chat_id, key, newv)
+        await q.answer(f"{key} = {newv:g}")
+        await _show_filters(update, await db.get_filters(chat_id))
+        return
+
+    if data.startswith("p:"):
+        name = data[2:]
+        if name in PRESETS:
+            cur = await db.get_filters(chat_id)
+            p = replace(PRESETS[name], enabled=cur.enabled)
+            await db.set_filters(chat_id, p)
+            await q.answer(f"Applied '{name}' ✅")
+            await _show_filters(update, await db.get_filters(chat_id))
+        else:
+            await q.answer()
+        return
+
+    await q.answer()
+
+
+# --- application wiring --------------------------------------------------
+
+async def _post_init(app: Application) -> None:
+    """Init DB inside PTB's own loop and publish the command menu.
+
+    Doing DB init here (rather than asyncio.run() in main) avoids closing the
+    event loop before run_polling() sets one up — which crashed on py3.12.
+    """
+    await db.init()
+    await app.bot.set_my_commands([
+        BotCommand("menu", "Open the main menu"),
+        BotCommand("scan", "Top opportunities right now"),
+        BotCommand("filters", "Adjust your filters"),
+        BotCommand("presets", "Apply a preset"),
+        BotCommand("pause", "Pause auto-alerts"),
+        BotCommand("resume", "Resume auto-alerts"),
+        BotCommand("help", "How it works"),
+    ])
+    log.info("DB initialised, commands published")
 
 
 async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -158,24 +434,18 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 fresh.append(o)
         for o in fresh:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
-        if fresh:
-            text = "🚨 <b>New LP opportunities</b>\n\n" + "\n\n".join(_fmt_opp(o) for o in fresh)
-            try:
-                await ctx.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
-                                           disable_web_page_preview=True)
-            except Exception:  # noqa: BLE001
-                log.exception("send_message failed for %s", chat_id)
-
-
-async def _post_init(app: Application) -> None:
-    """Initialise the DB inside PTB's own event loop.
-
-    Doing DB init here (rather than a separate asyncio.run() in main) avoids
-    closing the event loop before Application.run_polling() sets one up, which
-    on Python 3.12 raised "There is no current event loop in thread 'MainThread'".
-    """
-    await db.init()
-    log.info("DB initialised")
+        if not fresh:
+            continue
+        try:
+            await ctx.bot.send_message(
+                chat_id, "🚨 <b>New LP opportunities</b>", parse_mode=ParseMode.HTML)
+            for o in fresh:
+                text, kb = _opp_card(o)
+                await ctx.bot.send_message(
+                    chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                    disable_web_page_preview=True)
+        except Exception:  # noqa: BLE001
+            log.exception("send_message failed for %s", chat_id)
 
 
 def build_application() -> Application:
@@ -187,12 +457,20 @@ def build_application() -> Application:
     )
     app.bot_data["pm"] = Polymarket()
     app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CommandHandler("help", cmd_start))
+    app.add_handler(CommandHandler("menu", cmd_start))
+    app.add_handler(CommandHandler("help", _help_cmd))
     app.add_handler(CommandHandler("filters", cmd_filters))
+    app.add_handler(CommandHandler("presets", cmd_presets))
     app.add_handler(CommandHandler("set", cmd_set))
-    app.add_handler(CommandHandler("preset", cmd_preset))
     app.add_handler(CommandHandler("pause", cmd_pause))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("scan", cmd_scan))
+    app.add_handler(CallbackQueryHandler(on_callback))
     app.job_queue.run_repeating(alert_job, interval=config.SCAN_INTERVAL_SEC, first=30)
     return app
+
+
+async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await db.upsert_user(update.effective_chat.id)
+    await update.effective_message.reply_text(
+        HELP_TEXT, reply_markup=_back_kb(), parse_mode=ParseMode.HTML)
