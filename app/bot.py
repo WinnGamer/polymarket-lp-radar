@@ -31,7 +31,7 @@ from telegram.ext import (
     ContextTypes,
 )
 
-from . import config, db
+from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
 from .scanner import Opportunity, scan, scan_fresh
@@ -73,14 +73,16 @@ HELP_TEXT = (
     "<code>🔥 Rating 82 · S\n"
     "💰 $1,517/day pool — KOLESIE vs GenOne\n"
     "💵 price 0.500 · 📐 spread ≤2¢\n"
-    "📦 min 250 sh · 👥 comp 0 sh</code>\n\n"
+    "📦 min 250 sh · 👥 comp 0 sh\n"
+    "🎮 Esports</code>\n\n"
     "• <b>Rating</b> — my 0–100 quality score (see below)\n"
     "• <b>$/day pool</b> — the total daily prize, split among <i>all</i> LPs "
     "by share of liquidity; your actual earnings depend on how much you post\n"
     "• <b>price</b> — current first-outcome price (0–1)\n"
     "• <b>spread ≤N¢</b> — how close to mid your orders must sit to qualify\n"
     "• <b>min N sh</b> — smallest order size that earns rewards\n"
-    "• <b>comp</b> — shares already resting in the zone; more = smaller cut for you\n\n"
+    "• <b>comp</b> — shares already resting in the zone; more = smaller cut for you\n"
+    "• <b>category</b> — the market's type (Sports, Politics, Crypto…)\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"
     "🔥 80+ <b>S</b> · 🟢 66+ <b>A</b> · 🔵 52+ <b>B</b> · 🟡 38+ <b>C</b> · ⚪ &lt;38 <b>D</b>\n"
@@ -89,7 +91,8 @@ HELP_TEXT = (
 
     "🎛 <b>Filters</b> (/filters)\n"
     "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
-    "competition. /presets applies a full set in one tap.\n\n"
+    "competition. Tap 🏷 <b>Category</b> to see only one market type (e.g. just "
+    "Sports or Crypto). /presets applies a full set in one tap.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
@@ -127,7 +130,8 @@ def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
         f"{o.tier_emoji} <b>Rating {o.rating:g}</b> · {o.tier}\n"
         f"💰 <b>${o.pool:,.0f}/day</b> pool — {o.question}\n\n"
         f"💵 price {o.price:.3f}   ·   📐 spread ≤{o.display_spread}¢\n"
-        f"📦 min {o.min_size:.0f} sh   ·   👥 comp {comp}"
+        f"📦 min {o.min_size:.0f} sh   ·   👥 comp {comp}\n"
+        f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
     )
     kb = None
     if o.slug:
@@ -140,6 +144,7 @@ def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
 
 def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
+    cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -147,6 +152,7 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
+        f"🏷 Category: <b>{cat}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
         "Tap −/＋ to adjust."
     )
@@ -182,6 +188,8 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
+        [InlineKeyboardButton(
+            f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
         [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
         [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
          InlineKeyboardButton("🔍 Scan", callback_data="act:scan")],
@@ -196,6 +204,27 @@ def _presets_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🐳 High-pool", callback_data="p:high-pool")],
         [InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
     ])
+
+
+def _category_kb(f) -> InlineKeyboardMarkup:
+    """Picker: 'All' + every category, 2 per row. ✓ marks the active one."""
+    def label(name: str) -> str:
+        shown = name or "All"
+        emoji = categories.emoji_for(name) if name else "🌐"
+        check = " ✓" if name == f.category else ""
+        return f"{emoji} {shown}{check}"
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(label(""), callback_data="c:all")]
+    ]
+    names = categories.CATEGORY_NAMES
+    for i in range(0, len(names), 2):
+        rows.append([
+            InlineKeyboardButton(label(names[j]), callback_data=f"c:{j}")
+            for j in range(i, min(i + 2, len(names)))
+        ])
+    rows.append([InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")])
+    return InlineKeyboardMarkup(rows)
 
 
 def _back_kb() -> InlineKeyboardMarkup:
@@ -242,6 +271,15 @@ async def _show_filters(update: Update, f) -> None:
 
 async def _show_presets(update: Update) -> None:
     await _send_or_edit(update, PRESETS_TEXT, _presets_kb())
+
+
+async def _show_categories(update: Update, f) -> None:
+    cur = f.category or "All"
+    await _send_or_edit(
+        update,
+        "🏷 <b>Category</b>\n\nShow only markets in one category, or "
+        f"<b>All</b> for everything.\n\nCurrent: <b>{cur}</b>",
+        _category_kb(f))
 
 
 async def _show_help(update: Update) -> None:
@@ -309,10 +347,27 @@ async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(chat_id)
     if len(ctx.args) != 2:
         await update.message.reply_text(
-            "Usage: /set <key> <value>\nKeys: " + ", ".join(LADDERS) + ", enabled\n"
-            "Tip: use /filters for tap-to-adjust.")
+            "Usage: /set <key> <value>\nKeys: " + ", ".join(LADDERS)
+            + ", enabled, category\nTip: use /filters for tap-to-adjust.")
         return
     key, raw = ctx.args[0], ctx.args[1]
+    if key == "category":
+        # accept "all"/"none"/"" to clear, or a (case-insensitive) category name
+        want = raw.strip()
+        if want.lower() in ("all", "none", ""):
+            new_cat = ""
+        else:
+            match = next((n for n in categories.CATEGORY_NAMES
+                          if n.lower() == want.lower()), None)
+            if match is None:
+                await update.message.reply_text(
+                    "Unknown category. Options: All, "
+                    + ", ".join(categories.CATEGORY_NAMES))
+                return
+            new_cat = match
+        await db.set_category(chat_id, new_cat)
+        await update.message.reply_text(f"✅ category = {new_cat or 'All'}")
+        return
     try:
         value = float(raw)
     except ValueError:
@@ -371,6 +426,25 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await _show_presets(update)
         return
+    if data == "menu:cat":
+        await q.answer()
+        await _show_categories(update, await db.get_filters(chat_id))
+        return
+
+    if data.startswith("c:"):
+        sel = data[2:]
+        if sel == "all":
+            new_cat = ""
+        else:
+            try:
+                new_cat = categories.CATEGORY_NAMES[int(sel)]
+            except (ValueError, IndexError):
+                await q.answer()
+                return
+        await db.set_category(chat_id, new_cat)
+        await q.answer(f"Category: {new_cat or 'All'} ✅")
+        await _show_categories(update, await db.get_filters(chat_id))
+        return
     if data == "menu:help":
         await q.answer()
         await _show_help(update)
@@ -416,7 +490,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         name = data[2:]
         if name in PRESETS:
             cur = await db.get_filters(chat_id)
-            p = replace(PRESETS[name], enabled=cur.enabled)
+            p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
             await _show_filters(update, await db.get_filters(chat_id))

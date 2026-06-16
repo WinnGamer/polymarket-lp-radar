@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from . import config
+from .categories import categorize
 
 log = logging.getLogger("lpradar.polymarket")
 
@@ -31,6 +32,7 @@ class Market:
     min_size: float      # min order size to qualify, shares
     price: float         # current "Yes" outcome price (0..1)
     token_id_yes: str
+    category: str = ""   # canonical top-level category (see categories.py)
 
 
 def _pool(rewards: dict[str, Any]) -> float:
@@ -73,6 +75,7 @@ def normalize(raw: dict[str, Any]) -> Market | None:
         min_size=float(rewards.get("min_size") or 0),
         price=price,
         token_id_yes=str(yes.get("token_id") or ""),
+        category=categorize(raw.get("tags")),
     )
 
 

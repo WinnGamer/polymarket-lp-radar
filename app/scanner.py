@@ -92,6 +92,7 @@ class Opportunity:
     competition: float | None
     est_daily: float  # estimated $/day earnings placing the min qualifying size
     rating: float = 0.0  # composite 0–100 LP rating (see compute_rating)
+    category: str = ""   # canonical top-level category
 
     @property
     def display_spread(self) -> int:
@@ -120,6 +121,8 @@ def coarse_pass(m: Market, f: Filters) -> bool:
     if m.min_size > f.max_min_shares:
         return False
     if m.price < f.min_price or m.price > f.max_price:
+        return False
+    if f.category and m.category != f.category:
         return False
     return True
 
@@ -273,6 +276,7 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
                 est_daily=est,
                 rating=compute_rating(m.pool, est, m.min_size, m.price,
                                       m.max_spread, comp),
+                category=m.category,
             )
         )
     opportunities.sort(key=lambda o: o.rating, reverse=True)

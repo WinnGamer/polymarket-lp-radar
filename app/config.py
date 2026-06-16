@@ -43,6 +43,7 @@ class Filters:
     max_price: float = 0.95        # Price: outcome midpoint upper bound
     max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)
     enabled: bool = True           # alerts on/off
+    category: str = ""             # only this category ("" = all categories)
 
     def to_dict(self) -> dict:
         return asdict(self)

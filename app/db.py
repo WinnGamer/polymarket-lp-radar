@@ -25,9 +25,15 @@ async def init() -> None:
                 chat_id INTEGER PRIMARY KEY,
                 min_lp_pool REAL, max_spread REAL, max_min_shares REAL,
                 min_price REAL, max_price REAL, max_competition REAL,
-                enabled INTEGER
+                enabled INTEGER,
+                category TEXT DEFAULT ''
             )"""
         )
+        # Migration for DBs created before the category column existed.
+        try:
+            await db.execute("ALTER TABLE filters ADD COLUMN category TEXT DEFAULT ''")
+        except Exception:  # noqa: BLE001 - column already present
+            pass
         await db.execute(
             """CREATE TABLE IF NOT EXISTS alerts (
                 chat_id INTEGER, condition_id TEXT,
@@ -59,7 +65,7 @@ async def upsert_user(chat_id: int) -> None:
 async def get_filters(chat_id: int) -> Filters:
     async with aiosqlite.connect(config.DB_PATH) as db:
         cur = await db.execute(
-            f"SELECT {', '.join(_FILTER_COLS)} FROM filters WHERE chat_id = ?",
+            f"SELECT {', '.join(_FILTER_COLS)}, category FROM filters WHERE chat_id = ?",
             (chat_id,),
         )
         row = await cur.fetchone()
@@ -68,7 +74,7 @@ async def get_filters(chat_id: int) -> Filters:
     return Filters(
         min_lp_pool=row[0], max_spread=row[1], max_min_shares=row[2],
         min_price=row[3], max_price=row[4], max_competition=row[5],
-        enabled=bool(row[6]),
+        enabled=bool(row[6]), category=row[7] or "",
     )
 
 
@@ -83,10 +89,18 @@ async def set_filter(chat_id: int, key: str, value: float) -> None:
 async def set_filters(chat_id: int, f: Filters) -> None:
     async with aiosqlite.connect(config.DB_PATH) as db:
         await db.execute(
-            f"UPDATE filters SET {', '.join(c + ' = ?' for c in _FILTER_COLS)} WHERE chat_id = ?",
+            f"UPDATE filters SET {', '.join(c + ' = ?' for c in _FILTER_COLS)}, "
+            "category = ? WHERE chat_id = ?",
             (f.min_lp_pool, f.max_spread, f.max_min_shares, f.min_price,
-             f.max_price, f.max_competition, int(f.enabled), chat_id),
+             f.max_price, f.max_competition, int(f.enabled), f.category, chat_id),
         )
+        await db.commit()
+
+
+async def set_category(chat_id: int, category: str) -> None:
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "UPDATE filters SET category = ? WHERE chat_id = ?", (category, chat_id))
         await db.commit()
 
 
