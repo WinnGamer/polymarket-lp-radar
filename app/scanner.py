@@ -54,10 +54,10 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # the absolute dollars on offer are tiny.
     efficiency *= 0.40 + 0.60 * _sat(est_daily, 40.0)
     earning = _sat(est_daily, 150.0)                   # absolute $/day power
-    if competition is None:
-        share = 0.5                                    # unknown crowding -> neutral
-    else:
-        share = size / (competition + size)            # your cut of the pool
+    # Your realistic cut of the pool, sharing with other LPs (same model as
+    # estimate_daily) — normalised onto 0..1 against the MAX_CAPTURE ceiling so
+    # a near-zero orderbook snapshot no longer reads as "you own the pool".
+    share = capture_share(competition, min_size) / max(config.MAX_CAPTURE, 1e-6)
     spread_room = min(max(max_spread, 0.0) / 5.0, 1.0)
     access = 1.0 - min(capital / 500.0, 1.0)
     score = (
@@ -124,24 +124,39 @@ def coarse_pass(m: Market, f: Filters) -> bool:
     return True
 
 
+def effective_competition(competition: float | None, min_size: float) -> float:
+    """Realistic competing liquidity to use when splitting a reward pool.
+
+    The daily reward pool is shared among *all* qualifying liquidity, never
+    just you. The orderbook snapshot frequently reads ~0 resting size in the
+    zone (thin book / momentary snapshot), which previously made the model
+    hand you the *entire* pool — wildly optimistic. So we always add a baseline
+    of ``ASSUMED_COMPETITORS`` minimum-size makers on top of whatever we
+    measured. When competition is unknown (book not fetched), we fall back to
+    that baseline alone rather than assuming you're unopposed.
+    """
+    size = max(min_size, 1.0)
+    measured = competition if competition and competition > 0 else 0.0
+    return measured + size * config.ASSUMED_COMPETITORS
+
+
+def capture_share(competition: float | None, min_size: float) -> float:
+    """Fraction of the reward pool you'd realistically capture (0..MAX_CAPTURE)."""
+    size = max(min_size, 1.0)
+    share = size / (size + effective_competition(competition, min_size))
+    return min(share, config.MAX_CAPTURE)
+
+
 def estimate_daily(pool: float, competition: float | None, min_size: float) -> float:
     """Estimated $/day you'd earn placing the minimum qualifying size.
 
-    LP rewards are split pro-rata among shares resting in the reward zone, so
-    if you add ``min_size`` shares to a market that already has ``competition``
-    shares, your cut of the daily pool is roughly::
-
-        pool * min_size / (competition + min_size)
-
-    This is bounded by ``pool`` (you can't earn more than the whole pool), it
-    is a real dollar figure, and it naturally favours high-pool / low-competition
-    markets. When competition is unknown (orderbook not fetched), we optimistically
-    assume the full pool. ``min_size`` of 0 is treated as 1 share to avoid div-by-zero.
+    LP rewards are split pro-rata among qualifying liquidity, so your realistic
+    cut of the daily pool is ``pool * capture_share(...)`` — bounded by
+    ``MAX_CAPTURE`` of the pool. This is a real dollar figure and will never
+    equal the whole pool (which is the prize shared across *all* LPs).
+    ``min_size`` of 0 is treated as 1 share to avoid div-by-zero.
     """
-    size = max(min_size, 1.0)
-    if competition is None:
-        return pool
-    return pool * size / (competition + size)
+    return pool * capture_share(competition, min_size)
 
 
 # ---------------------------------------------------------------------------

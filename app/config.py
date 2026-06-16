@@ -18,6 +18,14 @@ CLOB = "https://clob.polymarket.com"
 # How many top markets to evaluate with the (expensive) orderbook competition pass.
 MAX_BOOKS_PER_SCAN = int(os.environ.get("MAX_BOOKS_PER_SCAN", "40"))
 
+# Earnings realism: the daily reward pool is split among ALL liquidity
+# providers, never just you. Even when the orderbook snapshot shows ~0
+# resting size in the zone (a thin/empty snapshot, not a real "you get it
+# all"), assume you still share the pool with this many minimum-size makers,
+# and never assume you capture more than MAX_CAPTURE of the pool.
+ASSUMED_COMPETITORS = float(os.environ.get("ASSUMED_COMPETITORS", "3"))
+MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
+
 
 @dataclass
 class Filters:

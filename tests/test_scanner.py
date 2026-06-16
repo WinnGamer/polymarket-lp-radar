@@ -87,15 +87,23 @@ class TestCoarsePass:
 # ---------------------------------------------------------------------------
 
 class TestEstimateDaily:
-    def test_unknown_competition_returns_pool(self):
-        assert estimate_daily(100.0, None, 250.0) == 100.0
+    def test_unknown_competition_is_not_full_pool(self):
+        # You never earn the whole pool — it's split among all LPs.
+        est = estimate_daily(100.0, None, 250.0)
+        assert 0.0 < est < 100.0
 
-    def test_zero_competition_returns_full_pool(self):
-        # comp=0: pool * size / (0 + size) == pool (you capture the whole pool)
-        assert estimate_daily(1140.0, 0.0, 250.0) == pytest.approx(1140.0)
+    def test_zero_competition_is_not_full_pool(self):
+        # comp=0 is a thin-snapshot artifact, not "you capture everything".
+        est = estimate_daily(1140.0, 0.0, 250.0)
+        assert est < 1140.0
+        assert est == pytest.approx(1140.0 * 0.25)  # 250/(250+250*3) = 0.25
+
+    def test_capped_at_max_capture(self):
+        from app.config import MAX_CAPTURE
+        # Even with zero competition and huge size, never exceed the cap.
+        assert estimate_daily(1000.0, 0.0, 1_000_000.0) <= 1000.0 * MAX_CAPTURE + 1e-6
 
     def test_bounded_by_pool(self):
-        # est earnings can never exceed the pool
         assert estimate_daily(100.0, 5.0, 250.0) <= 100.0
 
     def test_high_competition_lowers_estimate(self):
@@ -106,7 +114,7 @@ class TestEstimateDaily:
 
     def test_zero_min_size_no_crash(self):
         # min_size 0 is treated as 1 share, no div-by-zero
-        assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(100.0)
+        assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(25.0)
 
 
 class TestDisplaySpread:
