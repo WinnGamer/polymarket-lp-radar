@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -33,6 +34,7 @@ class Market:
     price: float         # current "Yes" outcome price (0..1)
     token_id_yes: str
     category: str = ""   # canonical top-level category (see categories.py)
+    end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
 
 
 def _pool(rewards: dict[str, Any]) -> float:
@@ -43,6 +45,21 @@ def _pool(rewards: dict[str, Any]) -> float:
         except (TypeError, ValueError):
             pass
     return total
+
+
+def _parse_end(value: Any) -> float:
+    """Parse an ISO8601 end date (e.g. '2026-06-17T00:00:00Z') to epoch secs.
+
+    Returns 0.0 when missing/unparseable so callers treat it as 'unknown'
+    rather than 'expired'.
+    """
+    if not value:
+        return 0.0
+    try:
+        s = str(value).replace("Z", "+00:00")
+        return datetime.fromisoformat(s).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -76,6 +93,7 @@ def normalize(raw: dict[str, Any]) -> Market | None:
         price=price,
         token_id_yes=str(yes.get("token_id") or ""),
         category=categorize(raw.get("tags")),
+        end_date=_parse_end(raw.get("end_date_iso")),
     )
 
 

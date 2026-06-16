@@ -95,6 +95,14 @@ class Opportunity:
     category: str = ""   # canonical top-level category
     event_title: str = ""  # parent event title (for the /rewards deep-link)
     event_slug: str = ""   # parent event slug (for a clean /event link)
+    end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
+
+    @property
+    def hours_to_close(self) -> float | None:
+        """Hours until the market closes (None when the close time is unknown)."""
+        if self.end_date <= 0:
+            return None
+        return (self.end_date - time.time()) / 3600.0
 
     @property
     def display_spread(self) -> int:
@@ -126,6 +134,12 @@ def coarse_pass(m: Market, f: Filters) -> bool:
         return False
     if f.category and m.category != f.category:
         return False
+    # Drop markets about to close — LPing into a market that resolves in
+    # minutes/an hour is high risk (price gaps to 0/1, little time to earn).
+    # end_date == 0 means unknown → keep (don't hide on missing data).
+    if f.min_hours_to_close > 0 and m.end_date > 0:
+        if (m.end_date - time.time()) < f.min_hours_to_close * 3600:
+            return False
     return True
 
 
@@ -279,6 +293,7 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
                 rating=compute_rating(m.pool, est, m.min_size, m.price,
                                       m.max_spread, comp),
                 category=m.category,
+                end_date=m.end_date,
             )
         )
     opportunities.sort(key=lambda o: o.rating, reverse=True)

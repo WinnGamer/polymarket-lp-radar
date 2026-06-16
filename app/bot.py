@@ -109,6 +109,7 @@ LADDERS: dict[str, list[float]] = {
     "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
+    "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
 }
 
 
@@ -139,6 +140,17 @@ def _market_url(o: Opportunity) -> str:
     return f"https://polymarket.com/market/{o.slug}"
 
 
+def _fmt_ttc(hours: float | None) -> str:
+    """Human-friendly time-to-close (e.g. '5h', '2d'); '' when unknown."""
+    if hours is None:
+        return ""
+    if hours < 1:
+        return "<1h"
+    if hours < 48:
+        return f"{hours:.0f}h"
+    return f"{hours / 24:.0f}d"
+
+
 def _opp_block(o: Opportunity, idx: int) -> str:
     """One opportunity as a compact HTML block with a single inline link.
 
@@ -149,6 +161,9 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {o.question}"
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
+    ttc = _fmt_ttc(o.hours_to_close)
+    if ttc:
+        stats += f" · ⏳ {ttc}"
     if o.slug:
         return f'{head}\n{stats}\n<a href="{_market_url(o)}">🔗 Open market</a>'
     return f"{head}\n{stats}"
@@ -163,6 +178,7 @@ def _opps_message(opps: list[Opportunity], header: str) -> str:
 def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
+    ttc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -170,6 +186,7 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
+        f"⏳ Min time to close: <b>{ttc}</b>\n"
         f"🏷 Category: <b>{cat}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
         "Tap −/＋ to adjust."
@@ -198,6 +215,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         ]
 
     comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
+    ttc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -206,6 +224,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
+        row("min_hours_to_close", f"⏳ close {ttc}"),
         [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
         [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
@@ -511,7 +530,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         name = data[2:]
         if name in PRESETS:
             cur = await db.get_filters(chat_id)
-            p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category)
+            p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category,
+                        min_hours_to_close=cur.min_hours_to_close)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
             await _show_filters(update, await db.get_filters(chat_id))
