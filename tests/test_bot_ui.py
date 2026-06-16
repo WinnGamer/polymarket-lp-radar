@@ -1,5 +1,6 @@
 """Tests for the inline-keyboard UI helpers in bot.py."""
-from app.bot import LADDERS, _step_filter, _opp_card, _filters_text, _main_menu_kb
+from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
+                     _rewards_query, _filters_text, _main_menu_kb)
 from app.config import Filters
 from app.scanner import Opportunity
 
@@ -33,31 +34,49 @@ class TestOppCard:
             event_title=event_title, event_slug=event_slug,
         )
 
-    def test_card_has_buttons_when_slug(self):
-        text, kb = _opp_card(self._opp(slug="abc"))
-        assert "$1,140/day" in text and "est. ≈" not in text
-        assert kb is not None
-        rewards, market = kb.inline_keyboard[0]
-        # rewards button searches /rewards by event title (falls back to question)
-        assert rewards.url.startswith("https://polymarket.com/rewards?q=")
-        assert "Will%20X%20happen" in rewards.url
-        # market button falls back to /market/<slug> without event info
-        assert market.url.endswith("/market/abc")
+    def test_block_has_links_when_slug(self):
+        block = _opp_block(self._opp(slug="abc"), 1)
+        assert "$1,140/day" in block and "est. ≈" not in block
+        # rewards link searches /rewards (falls back to question without event)
+        assert 'href="https://polymarket.com/rewards?q=' in block
+        assert "🏆 Rewards" in block
+        # market link falls back to /market/<slug> without event info
+        assert "/market/abc" in block
 
-    def test_card_uses_event_info_when_present(self):
-        _, kb = _opp_card(self._opp(slug="abc", event_title="Big Event",
-                                    event_slug="big-event"))
-        rewards, market = kb.inline_keyboard[0]
-        assert "q=Big%20Event" in rewards.url
-        assert market.url == "https://polymarket.com/event/big-event/abc"
+    def test_block_uses_event_info_when_present(self):
+        block = _opp_block(self._opp(slug="abc", event_title="Big Event",
+                                     event_slug="big-event"), 2)
+        assert "q=Big%20Event" in block
+        assert "https://polymarket.com/event/big-event/abc" in block
 
-    def test_card_no_button_without_slug(self):
-        _, kb = _opp_card(self._opp(slug=""))
-        assert kb is None
+    def test_block_no_links_without_slug(self):
+        block = _opp_block(self._opp(slug=""), 1)
+        assert "🏆 Rewards" not in block and "🔗 Market" not in block
 
     def test_spread_is_floored(self):
-        text, _ = _opp_card(self._opp())
-        assert "≤2¢" in text  # 2.5 -> 2
+        block = _opp_block(self._opp(), 1)
+        assert "≤2¢" in block  # 2.5 -> 2
+
+    def test_opps_message_packs_all_in_one(self):
+        opps = [self._opp(slug=f"m{i}") for i in range(5)]
+        msg = _opps_message(opps, "🎯 <b>Top 5</b>")
+        # one message: header + every ranked entry present
+        assert msg.startswith("🎯 <b>Top 5</b>")
+        for i in range(1, 6):
+            assert f"{i}. Rating" in msg
+
+
+class TestRewardsQuery:
+    def test_strips_parens_punct_and_trailing_segment(self):
+        q = _rewards_query(
+            "Counter-Strike: KOLESIE vs GenOne (BO3) - CCT Europe Series #4 Group Stage")
+        assert q == "Counter Strike KOLESIE vs GenOne"
+
+    def test_keeps_short_clean_title(self):
+        assert _rewards_query("France vs. Senegal - Second Half Result") == "France vs Senegal"
+
+    def test_fallback_when_all_stripped(self):
+        assert _rewards_query("!!! ???") == "!!! ???"
 
 
 class TestKeyboards:

@@ -14,6 +14,7 @@ for power users.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import replace
 from urllib.parse import quote
 
@@ -124,30 +125,54 @@ def _step_filter(key: str, cur: float, direction: int) -> float:
 
 # --- formatting ---------------------------------------------------------
 
-def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
-    """An opportunity rendered as its own message + an Open button."""
+def _rewards_query(text: str) -> str:
+    """Turn an event title into a query the /rewards search actually matches.
+
+    Polymarket's rewards search chokes on long titles with punctuation
+    (parentheticals, '#', ':', a trailing ' - …' segment) — it then returns the
+    full default list instead of the target market. A short, clean token string
+    (e.g. 'Counter Strike KOLESIE vs GenOne') reliably collapses to the right
+    event. Verified live across politics/sports/esports.
+    """
+    t = re.sub(r"\(.*?\)", " ", text)   # drop parentheticals like (BO3)
+    t = t.split(" - ")[0]               # drop trailing " - CCT Europe Series …"
+    t = re.sub(r"[^\w\s]", " ", t)      # strip remaining punctuation
+    words = [w for w in t.split() if len(w) > 1]
+    return " ".join(words[:6]) or text
+
+
+def _rewards_url(o: Opportunity) -> str:
+    q = _rewards_query(o.event_title or o.question)
+    return f"https://polymarket.com/rewards?q={quote(q)}&id=market&desc=false"
+
+
+def _market_url(o: Opportunity) -> str:
+    if o.event_slug:
+        return f"https://polymarket.com/event/{o.event_slug}/{o.slug}"
+    return f"https://polymarket.com/market/{o.slug}"
+
+
+def _opp_block(o: Opportunity, idx: int) -> str:
+    """One opportunity as a compact HTML block with inline links.
+
+    Used to pack the whole top-N into a single message (no per-card spam).
+    """
     comp = f"{o.competition:,.0f} sh" if o.competition is not None else "n/a"
-    text = (
-        f"{o.tier_emoji} <b>Rating {o.rating:g}</b> · {o.tier}\n"
-        f"💰 <b>${o.pool:,.0f}/day</b> pool — {o.question}\n\n"
-        f"💵 price {o.price:.3f}   ·   📐 spread ≤{o.display_spread}¢\n"
-        f"📦 min {o.min_size:.0f} sh   ·   👥 comp {comp}\n"
-        f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
-    )
-    kb = None
+    cat = f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
+    head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {o.question}"
+    stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
+             f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
     if o.slug:
-        # The /rewards page is where you manage LP — it searches by event title.
-        rewards_q = o.event_title or o.question
-        market_url = (f"https://polymarket.com/event/{o.event_slug}/{o.slug}"
-                      if o.event_slug else f"https://polymarket.com/market/{o.slug}")
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                "🏆 Rewards (LP)",
-                url=f"https://polymarket.com/rewards?q={quote(rewards_q)}"
-                    "&id=market&desc=false"),
-            InlineKeyboardButton("🔗 Market", url=market_url),
-        ]])
-    return text, kb
+        links = (f'<a href="{_rewards_url(o)}">🏆 Rewards (LP)</a> · '
+                 f'<a href="{_market_url(o)}">🔗 Market</a>')
+        return f"{head}\n{stats}\n{links}"
+    return f"{head}\n{stats}"
+
+
+def _opps_message(opps: list[Opportunity], header: str) -> str:
+    """Pack a list of opportunities into one Telegram message body."""
+    body = "\n\n".join(_opp_block(o, i) for i, o in enumerate(opps, 1))
+    return f"{header}\n\n{body}"
 
 
 def _filters_text(f) -> str:
@@ -296,7 +321,7 @@ async def _show_help(update: Update) -> None:
 
 # --- scan (shared by command + callback) --------------------------------
 
-MAX_CARDS = 8
+MAX_CARDS = 5
 
 
 async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -316,14 +341,12 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     shown = opps[:MAX_CARDS]
     await enrich_events(pm, shown)
+    cat = (f"{categories.emoji_for(f.category)} {f.category}"
+           if f.category else "All categories")
+    header = f"🎯 <b>Top {len(shown)} LP opportunities</b> · {cat}"
     await ctx.bot.send_message(
-        chat_id, f"🎯 <b>Top {len(shown)} opportunities</b>",
-        parse_mode=ParseMode.HTML)
-    for o in shown:
-        text, kb = _opp_card(o)
-        await ctx.bot.send_message(
-            chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
-            disable_web_page_preview=True)
+        chat_id, _opps_message(shown, header), parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True)
 
 
 # --- command handlers ---------------------------------------------------
@@ -554,15 +577,12 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
         if not fresh:
             continue
+        fresh = fresh[:MAX_CARDS]
         await enrich_events(pm, fresh)
         try:
             await ctx.bot.send_message(
-                chat_id, "🚨 <b>New LP opportunities</b>", parse_mode=ParseMode.HTML)
-            for o in fresh:
-                text, kb = _opp_card(o)
-                await ctx.bot.send_message(
-                    chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb,
-                    disable_web_page_preview=True)
+                chat_id, _opps_message(fresh, "🚨 <b>New LP opportunities</b>"),
+                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         except Exception:  # noqa: BLE001
             log.exception("send_message failed for %s", chat_id)
 
