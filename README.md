@@ -1,36 +1,62 @@
 # polymarket-lp-radar
 
-24/7 detector that scans **all** Polymarket markets with an active LP-reward pool, scores each opportunity, and alerts via Telegram.
+24/7 detector that scans **all** Polymarket markets with an active LP-reward pool, scores each opportunity, and alerts you via Telegram. Public read-only API — **no wallet keys required**.
 
 ## What it does
 
-1. **Full sweep** — paginates the public Gamma API across every open market, keeps only those with an active CLOB reward pool (`clobRewards[].rewardsDailyRate > 0`).
-2. **User filters** — `min_shares`, `min_lp_pool`, `max_spread`, `price_range`, etc. (per-user presets).
-3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and estimates how much liquidity already sits inside the reward zone (`max_spread` from midpoint).
-4. **Opportunity score** — `dailyPool / (liquidityInZone + yourCapital) * fit`.
-5. **Alert** — pushes new/changed opportunities to Telegram, with dedup so it never spams.
-
-Public API only — **no wallet keys required** for the detector. Read-only.
+1. **Full sweep** — paginates the CLOB `GET /sampling-markets` feed (the canonical LP-reward list), keeping markets with an active reward pool (`rewards.rates[].rewards_daily_rate > 0`).
+2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, max competition, plus **duration (Term)** and an optional **min time-to-close** floor, category, alerts on/off.
+3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and estimates how much resting size already sits inside the reward zone (`max_spread` from the midpoint).
+4. **Opportunity score** — a 0–100 rating blending reward efficiency, expected earning, your share, spread cost, and access (min-size/price). Tiers: S 🔥 / A 🟢 / B 🔵 / C 🟡 / D ⚪.
+5. **Alerts** — pushes new/changed opportunities to Telegram on a periodic sweep, deduped per event so it never floods.
 
 ## Status
 
-MVP scaffold. See `PLAN.md` for full architecture, scoring math, and roadmap.
+**Live.** Free detector (Phase 1 in `PLAN.md`) is built and deployed 24/7 via Docker on a VPS. Paid auto-quoter / AI tiers are not built yet.
 
 ## Stack
 
-- Python core (`py-clob-client` + Gamma REST)
-- `python-telegram-bot` for the interface
-- PostgreSQL for users/filters/alert state
-- Docker for 24/7 deployment on a VPS
+- Python 3.12 core — `httpx` (Gamma + CLOB REST), async scanner
+- `python-telegram-bot` v21 for the Telegram interface (inline-keyboard control panel)
+- SQLite (`aiosqlite`) for users / filters / alert dedup state — persists in a Docker volume
+- Docker + docker-compose (`restart: always`) for 24/7 VPS deployment
 
-## Quick prototype (TypeScript)
+## Using the bot
 
-See `prototype/scan.ts` — fetches all reward markets right now and prints the top opportunities. No setup, no keys.
+Send `/start` to open the control panel. Key commands:
+
+- `/scan` — run a fresh scan now and show the top opportunities
+- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter)
+- `/set <key> <value>` — set a filter directly, e.g. `/set min_lp_pool 10`, `/set term short`
+- `/presets` — apply a built-in preset (`low-bankroll`, `balanced`, `high-pool`)
+- `/pause` · `/resume` — turn auto-alerts off / on
+- `/help` — command reference
+
+### Duration (Term) filter
+
+A single-select duration group based on each market's time-to-close:
+
+| Term | Window |
+|---|---|
+| ⚡ Closing soon | < 6h |
+| 📅 Short | 6h – 3 days |
+| 🗓 Medium | 3 – 14 days |
+| 📆 Long | 2 weeks – 2 months |
+| ♾ Open-ended | > 2 months / no end date |
+
+`Any` (default) spans all groups. Every opportunity card also shows its close timeframe (`⏳ 5h` / `⏳ 2d`, or `♾ no end date` when unknown).
+
+## Run it yourself
+
+See **`DEPLOY.md`** for the full DigitalOcean path. Quick version:
 
 ```bash
-npx tsx prototype/scan.ts
+git clone https://github.com/WinnGamer/polymarket-lp-radar.git
+cd polymarket-lp-radar
+cp .env.example .env   # paste your TELEGRAM_BOT_TOKEN
+docker compose up -d --build
 ```
 
 ## Disclaimer
 
-The detector only finds opportunities. Actually farming LP rewards (the paid auto-version) involves market-making risk (adverse selection) and is not guaranteed profit. Use at your own risk and check Polymarket availability in your jurisdiction.
+The detector only finds opportunities. Actually farming LP rewards involves market-making risk (adverse selection) and is not guaranteed profit. Use at your own risk and check Polymarket availability in your jurisdiction.

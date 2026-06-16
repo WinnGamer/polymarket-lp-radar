@@ -14,10 +14,10 @@ Full spec, scoring math, architecture, and roadmap live in **`PLAN.md`** (writte
 
 ## Current status (as of 2026-06-16)
 
-- Repo scaffolded. `README.md`, `PLAN.md`, `prototype/scan.ts` exist.
-- `prototype/scan.ts` is a working read-only TS script: sweeps all LP-reward markets via Gamma API, filters, prints top opportunities. Run: `npx tsx prototype/scan.ts`.
-- **Next milestone = Free MVP (Phase 1 in PLAN.md):** Python scanner + filter engine + Telegram bot + alert dedup, deployed 24/7.
-- Nothing else is built yet. No wallet, no quoter, no DB.
+- **Free MVP (Phase 1) is BUILT and DEPLOYED 24/7** on a DigitalOcean droplet via Docker. Python scanner + filter engine + Telegram bot + alert dedup are live.
+- Implementation lives under `app/` (see the BUILD STATUS UPDATE section at the bottom for the module map). Test suite under `tests/` (run `python3.12 -m pytest tests/ -q`).
+- `prototype/scan.ts` is a **legacy** read-only TS validation script (sweeps LP-reward markets, prints top opportunities). Superseded by the Python `app/` — kept only for reference; safe to ignore/remove.
+- NOT built yet: the paid auto-quoter and AI advisor tiers (Phases 2–3 in PLAN.md). No wallet/key handling anywhere.
 
 ## Verified API facts (don't re-discover these)
 
@@ -107,7 +107,8 @@ The Free detector is implemented in Python under `app/` and committed. Validated
 
 - **Canonical market source = CLOB `GET /sampling-markets`** (cursor-paginated, next_cursor, ends at "LTE="). This is the full LP sector with reward config inline — use this, NOT a Gamma full-scan (Gamma caps limit at 100 and lacks a clean reward list). Each entry: `rewards.rates[].rewards_daily_rate`, `rewards.min_size`, `rewards.max_spread`, `tokens[].{token_id,outcome,price}`, `condition_id`, `market_slug`.
 - Competition ("Comp.") = sum of resting share size within max_spread of the Yes price, via `GET /book?token_id=`.
-- Modules: `app/config.py` (filters + presets), `app/polymarket.py` (client + normalize), `app/scanner.py` (coarse filter + score), `app/db.py` (SQLite users/filters/alert dedup), `app/bot.py` (PTB handlers + run_repeating alert job), `app/main.py`.
-- Bot commands: /start /scan /filters /set <k> <v> /preset <name> /pause /resume. Presets: low-bankroll, balanced, high-pool.
+- Modules: `app/config.py` (filters + presets + Term groups), `app/polymarket.py` (client + normalize), `app/scanner.py` (coarse filter + score + term/time-to-close), `app/db.py` (SQLite users/filters/alert dedup), `app/categories.py` (category map), `app/bot.py` (PTB handlers + inline-keyboard panel + run_repeating alert job), `app/main.py`.
+- Bot commands: /start /menu /scan /filters /set <key> <value> /presets /pause /resume /help. Presets: low-bankroll, balanced, high-pool.
+- Filters (`config.Filters`): min_lp_pool, max_spread, max_min_shares, min_price, max_price, max_competition, **min_hours_to_close** (optional close floor, default off), **term** (duration group: soon/short/medium/long/open — see `config.TERMS`), category, enabled. Each opportunity card shows time-to-close (⏳/♾).
 - Deploy: Docker + docker-compose (restart: always). See `DEPLOY.md` for the DigitalOcean path. Needs only TELEGRAM_BOT_TOKEN in .env.
 - NOT yet done: actual deployment to the droplet; multi-language UI (bot text is English); the paid quoter/AI tiers (Phases 2-3 in PLAN.md).
