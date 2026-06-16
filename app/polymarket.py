@@ -134,6 +134,30 @@ class Polymarket:
             seen_cursors.add(cursor)
         return out
 
+    async def event_info(self, market_slug: str) -> tuple[str, str]:
+        """Return (event_title, event_slug) for a market, via the Gamma API.
+
+        Used to build the /rewards deep-link (which searches by event title)
+        and a clean /event/<event>/<market> page link. Returns ("","") on any
+        failure so callers fall back gracefully.
+        """
+        if not market_slug:
+            return "", ""
+        try:
+            r = await self._get(f"{config.GAMMA}/markets", params={"slug": market_slug})
+            if r.status_code != 200:
+                return "", ""
+            data = r.json()
+            if not data:
+                return "", ""
+            events = data[0].get("events") or []
+            if not events:
+                return "", ""
+            ev = events[0]
+            return str(ev.get("title") or ""), str(ev.get("slug") or "")
+        except (httpx.HTTPError, ValueError, KeyError, IndexError):
+            return "", ""
+
     async def get_book(self, token_id: str) -> dict[str, Any] | None:
         try:
             r = await self._get(f"{config.CLOB}/book", params={"token_id": token_id})

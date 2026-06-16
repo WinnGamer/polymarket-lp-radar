@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from urllib.parse import quote
 
 from telegram import (
     BotCommand,
@@ -34,7 +35,7 @@ from telegram.ext import (
 from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
-from .scanner import Opportunity, scan, scan_fresh
+from .scanner import Opportunity, enrich_events, scan, scan_fresh
 
 log = logging.getLogger("lpradar.bot")
 
@@ -135,10 +136,17 @@ def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
     )
     kb = None
     if o.slug:
-        kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔗 Open on Polymarket",
-                                   url=f"https://polymarket.com/market/{o.slug}")]]
-        )
+        # The /rewards page is where you manage LP — it searches by event title.
+        rewards_q = o.event_title or o.question
+        market_url = (f"https://polymarket.com/event/{o.event_slug}/{o.slug}"
+                      if o.event_slug else f"https://polymarket.com/market/{o.slug}")
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🏆 Rewards (LP)",
+                url=f"https://polymarket.com/rewards?q={quote(rewards_q)}"
+                    "&id=market&desc=false"),
+            InlineKeyboardButton("🔗 Market", url=market_url),
+        ]])
     return text, kb
 
 
@@ -307,6 +315,7 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             "Try /filters to loosen them.")
         return
     shown = opps[:MAX_CARDS]
+    await enrich_events(pm, shown)
     await ctx.bot.send_message(
         chat_id, f"🎯 <b>Top {len(shown)} opportunities</b>",
         parse_mode=ParseMode.HTML)
@@ -545,6 +554,7 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
         if not fresh:
             continue
+        await enrich_events(pm, fresh)
         try:
             await ctx.bot.send_message(
                 chat_id, "🚨 <b>New LP opportunities</b>", parse_mode=ParseMode.HTML)

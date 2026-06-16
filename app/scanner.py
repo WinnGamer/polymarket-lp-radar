@@ -93,6 +93,8 @@ class Opportunity:
     est_daily: float  # estimated $/day earnings placing the min qualifying size
     rating: float = 0.0  # composite 0–100 LP rating (see compute_rating)
     category: str = ""   # canonical top-level category
+    event_title: str = ""  # parent event title (for the /rewards deep-link)
+    event_slug: str = ""   # parent event slug (for a clean /event link)
 
     @property
     def display_spread(self) -> int:
@@ -281,6 +283,24 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
         )
     opportunities.sort(key=lambda o: o.rating, reverse=True)
     return opportunities
+
+
+async def enrich_events(pm: Polymarket, opps: list[Opportunity]) -> None:
+    """Fill event_title/event_slug for a (small) list of opportunities.
+
+    Called only on the handful of cards we're about to render, so the extra
+    Gamma lookups are cheap. Runs concurrently behind the same semaphore.
+    """
+    if not opps:
+        return
+    sem = asyncio.Semaphore(config.BOOK_CONCURRENCY)
+
+    async def one(o: Opportunity) -> None:
+        async with sem:
+            title, eslug = await pm.event_info(o.slug)
+            o.event_title, o.event_slug = title, eslug
+
+    await asyncio.gather(*(one(o) for o in opps))
 
 
 async def scan_fresh(pm: Polymarket, f: Filters) -> list[Opportunity]:

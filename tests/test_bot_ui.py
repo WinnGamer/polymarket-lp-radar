@@ -26,17 +26,30 @@ class TestStepFilter:
 
 
 class TestOppCard:
-    def _opp(self, slug="my-market", comp=None):
+    def _opp(self, slug="my-market", comp=None, event_title="", event_slug=""):
         return Opportunity(
             condition_id="c", question="Will X happen?", slug=slug, pool=1140.0,
             max_spread=2.5, min_size=250.0, price=0.5, competition=comp, est_daily=380.0,
+            event_title=event_title, event_slug=event_slug,
         )
 
-    def test_card_has_open_button_when_slug(self):
+    def test_card_has_buttons_when_slug(self):
         text, kb = _opp_card(self._opp(slug="abc"))
         assert "$1,140/day" in text and "est. ≈" not in text
         assert kb is not None
-        assert kb.inline_keyboard[0][0].url.endswith("/market/abc")
+        rewards, market = kb.inline_keyboard[0]
+        # rewards button searches /rewards by event title (falls back to question)
+        assert rewards.url.startswith("https://polymarket.com/rewards?q=")
+        assert "Will%20X%20happen" in rewards.url
+        # market button falls back to /market/<slug> without event info
+        assert market.url.endswith("/market/abc")
+
+    def test_card_uses_event_info_when_present(self):
+        _, kb = _opp_card(self._opp(slug="abc", event_title="Big Event",
+                                    event_slug="big-event"))
+        rewards, market = kb.inline_keyboard[0]
+        assert "q=Big%20Event" in rewards.url
+        assert market.url == "https://polymarket.com/event/big-event/abc"
 
     def test_card_no_button_without_slug(self):
         _, kb = _opp_card(self._opp(slug=""))
