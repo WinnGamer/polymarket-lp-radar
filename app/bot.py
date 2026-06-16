@@ -97,7 +97,7 @@ HELP_TEXT = (
     "🎛 <b>Filters</b> (/filters)\n"
     "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
     "competition. Tap 🗓 <b>Term</b> to see only one duration band "
-    "(⚡&lt;6h · 📅≤3d · 🗓3–14d · 📆2wk–2mo · ♾&gt;2mo), 🏷 <b>Category</b> for "
+    "(&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo), 🏷 <b>Category</b> for "
     "one market type, and 🔢 <b>Top</b> to choose how many results you get "
     "(5 / 10 / 15 / 20). /presets applies a full set in one tap.\n\n"
 
@@ -288,7 +288,7 @@ def _term_kb(f) -> InlineKeyboardMarkup:
     for key in config.TERM_ORDER:
         check = " ✓" if key == f.term else ""
         rows.append([InlineKeyboardButton(
-            f"{config.term_label(key)}{check}", callback_data=f"t:{key}")])
+            f"🗓 {config.term_label(key)}{check}", callback_data=f"t:{key}")])
     rows.append([InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")])
     return InlineKeyboardMarkup(rows)
 
@@ -354,11 +354,11 @@ async def _show_terms(update: Update, f) -> None:
         update,
         "🗓 <b>Term</b>\n\nShow only markets in one duration band (by time "
         "until the market closes), or <b>Any</b> for all:\n\n"
-        "⚡ <b>Closing soon</b> — &lt;6h\n"
-        "📅 <b>Short</b> — ≤3 days\n"
-        "🗓 <b>Medium</b> — 3–14 days\n"
-        "📆 <b>Long</b> — 2 weeks–2 months\n"
-        "♾ <b>Open-ended</b> — &gt;2 months / no end date\n\n"
+        "• <b>Closing soon</b> — &lt;6h\n"
+        "• <b>Short</b> — ≤3 days\n"
+        "• <b>Medium</b> — 3–14 days\n"
+        "• <b>Long</b> — 2 weeks–2 months\n"
+        "• <b>Open-ended</b> — &gt;2 months / no end date\n\n"
         f"Current: <b>{cur}</b>",
         _term_kb(f))
 

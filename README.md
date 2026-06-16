@@ -38,11 +38,11 @@ A single-select duration group based on each market's time-to-close:
 
 | Term | Window |
 |---|---|
-| ⚡ Closing soon | < 6h |
-| 📅 Short | 6h – 3 days |
-| 🗓 Medium | 3 – 14 days |
-| 📆 Long | 2 weeks – 2 months |
-| ♾ Open-ended | > 2 months / no end date |
+| Closing soon | < 6h |
+| Short | 6h – 3 days |
+| Medium | 3 – 14 days |
+| Long | 2 weeks – 2 months |
+| Open-ended | > 2 months / no end date |
 
 `Any` (default) spans all groups. Every opportunity card also shows its close timeframe (`⏳ 5h` / `⏳ 2d`, or `♾ no end date` when unknown).
 

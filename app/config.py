@@ -66,8 +66,10 @@ TERM_ORDER = ["soon", "short", "medium", "long", "open"]
 
 
 def term_label(key: str) -> str:
+    # No per-band emoji: the duration name is the meaning. A single shared 🗓
+    # marker is added in the keyboard for visual consistency.
     spec = TERMS.get(key)
-    return f"{spec[1]} {spec[0]}" if spec else "Any"
+    return spec[0] if spec else "Any"
 
 
 DEFAULT_FILTERS = Filters()
