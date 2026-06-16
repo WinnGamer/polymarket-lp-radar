@@ -68,7 +68,9 @@ HELP_TEXT = (
     "🚀 <b>Quick start</b>\n"
     "1️⃣ <b>/presets</b> — one tap sets sensible filters\n"
     "2️⃣ <b>/scan</b> — see the top opportunities right now\n"
-    "3️⃣ Tap 🔗 <b>Open on Polymarket</b> on a result to place orders there\n\n"
+    "3️⃣ Tap 🔗 <b>Open market</b> on a result to place orders there\n"
+    "4️⃣ Under the results: 🔄 <b>Scan again</b> refreshes the list in place, "
+    "🎛 <b>Filters</b> / 🏠 <b>Menu</b> are always one tap away\n\n"
 
     "🃏 <b>How to read a result</b>\n"
     "<code>🔥 Rating 82 · S\n"
@@ -83,7 +85,9 @@ HELP_TEXT = (
     "• <b>spread ≤N¢</b> — how close to mid your orders must sit to qualify\n"
     "• <b>min N sh</b> — smallest order size that earns rewards\n"
     "• <b>comp</b> — shares already resting in the zone; more = smaller cut for you\n"
-    "• <b>category</b> — the market's type (Sports, Politics, Crypto…)\n\n"
+    "• <b>category</b> — the market's type (Sports, Politics, Crypto…)\n"
+    "• <b>⏳ time-to-close</b> — how long until the market closes (⏳ 5h / 2d, "
+    "or ♾ if it has no end date)\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"
     "🔥 80+ <b>S</b> · 🟢 66+ <b>A</b> · 🔵 52+ <b>B</b> · 🟡 38+ <b>C</b> · ⚪ &lt;38 <b>D</b>\n"
@@ -92,15 +96,18 @@ HELP_TEXT = (
 
     "🎛 <b>Filters</b> (/filters)\n"
     "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
-    "competition, min time-to-close. Tap 🗓 <b>Term</b> to see only one "
-    "duration band (⚡&lt;6h · 📅≤3d · 🗓3–14d · 📆2wk–2mo · ♾&gt;2mo) and 🏷 "
-    "<b>Category</b> for one market type (e.g. Sports or Crypto). /presets "
-    "applies a full set in one tap.\n\n"
+    "competition. Tap 🗓 <b>Term</b> to see only one duration band "
+    "(⚡&lt;6h · 📅≤3d · 🗓3–14d · 📆2wk–2mo · ♾&gt;2mo), 🏷 <b>Category</b> for "
+    "one market type, and 🔢 <b>Top</b> to choose how many results you get "
+    "(5 / 10 / 15 / 20). /presets applies a full set in one tap.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
-    "/set &lt;key&gt; &lt;value&gt; — set one filter manually\n"
-    "/pause · /resume — mute / unmute alerts"
+    "/set &lt;key&gt; &lt;value&gt; — set one filter manually "
+    "(e.g. <code>/set top_n 10</code>, <code>/set term short</code>, "
+    "<code>/set min_hours_to_close 24</code>)\n"
+    "/pause · /resume — mute / unmute alerts\n"
+    "/help — this guide"
 )
 
 # Allowed values each filter steps through with the −/＋ buttons.

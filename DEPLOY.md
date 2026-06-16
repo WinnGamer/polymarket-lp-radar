@@ -44,7 +44,7 @@ The container has `restart: always`, so it survives reboots and crashes.
 
 ## 6. Use it
 
-Open Telegram, find your bot, send `/start` to get the control panel. Then e.g. `/presets` → pick `low-bankroll`, `/scan`, and you'll get auto-alerts every few minutes. Use `/filters` to fine-tune (pool, spread, price, competition, **Term** duration, category) and `/pause` / `/resume` to toggle alerts.
+Open Telegram, find your bot, send `/start` to get the control panel. Then e.g. `/presets` → pick `low-bankroll`, `/scan`, and you'll get auto-alerts every few minutes. Scan results carry `🔄 Scan again / 🎛 Filters / 🏠 Menu` buttons (Scan again refreshes the list in place). Use `/filters` to fine-tune (pool, spread, price, competition, **Term** duration, category, **🔢 Top: N** result count) and `/pause` / `/resume` to toggle alerts.
 
 ## Operations
 
