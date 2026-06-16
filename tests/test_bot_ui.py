@@ -1,8 +1,8 @@
 """Tests for the inline-keyboard UI helpers in bot.py."""
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
-                     _rewards_query, _filters_text, _main_menu_kb)
+                     _filters_text, _main_menu_kb)
 from app.config import Filters
-from app.scanner import Opportunity
+from app.scanner import Opportunity, dedupe_by_event
 
 
 class TestStepFilter:
@@ -34,24 +34,24 @@ class TestOppCard:
             event_title=event_title, event_slug=event_slug,
         )
 
-    def test_block_has_links_when_slug(self):
+    def test_block_has_single_market_link_when_slug(self):
         block = _opp_block(self._opp(slug="abc"), 1)
         assert "$1,140/day" in block and "est. ≈" not in block
-        # rewards link searches /rewards (falls back to question without event)
-        assert 'href="https://polymarket.com/rewards?q=' in block
-        assert "🏆 Rewards" in block
-        # market link falls back to /market/<slug> without event info
+        # exactly one link, to the market page; rewards button removed
+        assert "🔗 Open market" in block
+        assert "🏆 Rewards" not in block
+        assert block.count("<a href=") == 1
+        # without event info it falls back to /market/<slug>
         assert "/market/abc" in block
 
     def test_block_uses_event_info_when_present(self):
         block = _opp_block(self._opp(slug="abc", event_title="Big Event",
                                      event_slug="big-event"), 2)
-        assert "q=Big%20Event" in block
         assert "https://polymarket.com/event/big-event/abc" in block
 
-    def test_block_no_links_without_slug(self):
+    def test_block_no_link_without_slug(self):
         block = _opp_block(self._opp(slug=""), 1)
-        assert "🏆 Rewards" not in block and "🔗 Market" not in block
+        assert "🔗 Open market" not in block
 
     def test_spread_is_floored(self):
         block = _opp_block(self._opp(), 1)
@@ -66,17 +66,24 @@ class TestOppCard:
             assert f"{i}. Rating" in msg
 
 
-class TestRewardsQuery:
-    def test_strips_parens_punct_and_trailing_segment(self):
-        q = _rewards_query(
-            "Counter-Strike: KOLESIE vs GenOne (BO3) - CCT Europe Series #4 Group Stage")
-        assert q == "Counter Strike KOLESIE vs GenOne"
+class TestDedupeByEvent:
+    def _o(self, slug, eslug):
+        return Opportunity(
+            condition_id=slug, question="q", slug=slug, pool=100.0,
+            max_spread=2.0, min_size=100.0, price=0.5, competition=None,
+            est_daily=10.0, event_slug=eslug)
 
-    def test_keeps_short_clean_title(self):
-        assert _rewards_query("France vs. Senegal - Second Half Result") == "France vs Senegal"
+    def test_keeps_first_best_per_event(self):
+        # input pre-sorted by rating desc; same event repeated must collapse
+        opps = [self._o("a1", "ev-A"), self._o("a2", "ev-A"),
+                self._o("b1", "ev-B"), self._o("a3", "ev-A")]
+        out = dedupe_by_event(opps)
+        assert [o.slug for o in out] == ["a1", "b1"]
 
-    def test_fallback_when_all_stripped(self):
-        assert _rewards_query("!!! ???") == "!!! ???"
+    def test_falls_back_to_slug_without_event(self):
+        opps = [self._o("s1", ""), self._o("s1", ""), self._o("s2", "")]
+        out = dedupe_by_event(opps)
+        assert [o.slug for o in out] == ["s1", "s2"]
 
 
 class TestKeyboards:

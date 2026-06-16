@@ -303,6 +303,28 @@ async def enrich_events(pm: Polymarket, opps: list[Opportunity]) -> None:
     await asyncio.gather(*(one(o) for o in opps))
 
 
+def dedupe_by_event(opps: list[Opportunity]) -> list[Opportunity]:
+    """Keep only the single best-rated opportunity per parent event.
+
+    A hot match/event spawns many reward sub-markets (halves, totals, exact
+    score, map winners, …). Without this the top-N floods with several rows of
+    the *same* event, hiding genuinely different opportunities. We keep the
+    highest-rated sub-market per event so the shown top-N spans distinct
+    events — a true "best across all variants". Requires event_slug to be
+    populated (via enrich_events); falls back to the market slug otherwise.
+    Input is assumed already sorted by rating desc.
+    """
+    seen: set[str] = set()
+    out: list[Opportunity] = []
+    for o in opps:
+        key = o.event_slug or o.slug or o.condition_id
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(o)
+    return out
+
+
 async def scan_fresh(pm: Polymarket, f: Filters) -> list[Opportunity]:
     """Like scan() but always forces a fresh API fetch (used by /scan command)."""
     global _cache_ts

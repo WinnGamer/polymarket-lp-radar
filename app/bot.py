@@ -14,9 +14,7 @@ for power users.
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import replace
-from urllib.parse import quote
 
 from telegram import (
     BotCommand,
@@ -36,7 +34,8 @@ from telegram.ext import (
 from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
-from .scanner import Opportunity, enrich_events, scan, scan_fresh
+from .scanner import (Opportunity, dedupe_by_event, enrich_events, scan,
+                      scan_fresh)
 
 log = logging.getLogger("lpradar.bot")
 
@@ -125,35 +124,23 @@ def _step_filter(key: str, cur: float, direction: int) -> float:
 
 # --- formatting ---------------------------------------------------------
 
-def _rewards_query(text: str) -> str:
-    """Turn an event title into a query the /rewards search actually matches.
-
-    Polymarket's rewards search chokes on long titles with punctuation
-    (parentheticals, '#', ':', a trailing ' - …' segment) — it then returns the
-    full default list instead of the target market. A short, clean token string
-    (e.g. 'Counter Strike KOLESIE vs GenOne') reliably collapses to the right
-    event. Verified live across politics/sports/esports.
-    """
-    t = re.sub(r"\(.*?\)", " ", text)   # drop parentheticals like (BO3)
-    t = t.split(" - ")[0]               # drop trailing " - CCT Europe Series …"
-    t = re.sub(r"[^\w\s]", " ", t)      # strip remaining punctuation
-    words = [w for w in t.split() if len(w) > 1]
-    return " ".join(words[:6]) or text
-
-
-def _rewards_url(o: Opportunity) -> str:
-    q = _rewards_query(o.event_title or o.question)
-    return f"https://polymarket.com/rewards?q={quote(q)}&id=market&desc=false"
-
-
 def _market_url(o: Opportunity) -> str:
+    """Link to the Polymarket page for this market.
+
+    Polymarket has no standalone URL for granular sub-markets (sport halves,
+    map totals, exact score, …) — they live as tabs/rows inside the parent
+    match-event page, and both the /rewards search and a direct market URL
+    resolve there. So we link to the event page (the closest reachable target,
+    and where you actually place the LP limit orders); the card already names
+    the exact market so you open the matching tab.
+    """
     if o.event_slug:
         return f"https://polymarket.com/event/{o.event_slug}/{o.slug}"
     return f"https://polymarket.com/market/{o.slug}"
 
 
 def _opp_block(o: Opportunity, idx: int) -> str:
-    """One opportunity as a compact HTML block with inline links.
+    """One opportunity as a compact HTML block with a single inline link.
 
     Used to pack the whole top-N into a single message (no per-card spam).
     """
@@ -163,9 +150,7 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
     if o.slug:
-        links = (f'<a href="{_rewards_url(o)}">🏆 Rewards (LP)</a> · '
-                 f'<a href="{_market_url(o)}">🔗 Market</a>')
-        return f"{head}\n{stats}\n{links}"
+        return f'{head}\n{stats}\n<a href="{_market_url(o)}">🔗 Open market</a>'
     return f"{head}\n{stats}"
 
 
@@ -322,6 +307,9 @@ async def _show_help(update: Update) -> None:
 # --- scan (shared by command + callback) --------------------------------
 
 MAX_CARDS = 5
+# How many top-rated candidates to enrich+dedupe before picking the final
+# top MAX_CARDS (a hot event spawns many sub-markets; we want distinct events).
+DEDUPE_HEAD = 25
 
 
 async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -339,8 +327,9 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             chat_id, "Nothing matches your filters right now. "
             "Try /filters to loosen them.")
         return
-    shown = opps[:MAX_CARDS]
-    await enrich_events(pm, shown)
+    head = opps[:DEDUPE_HEAD]
+    await enrich_events(pm, head)
+    shown = dedupe_by_event(head)[:MAX_CARDS]
     cat = (f"{categories.emoji_for(f.category)} {f.category}"
            if f.category else "All categories")
     header = f"🎯 <b>Top {len(shown)} LP opportunities</b> · {cat}"
@@ -569,16 +558,17 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         except Exception:  # noqa: BLE001
             log.exception("alert scan failed for %s", chat_id)
             continue
-        fresh: list[Opportunity] = []
-        for o in opps[:10]:
+        candidates: list[Opportunity] = []
+        for o in opps[:DEDUPE_HEAD]:
             if await db.should_alert(chat_id, o.condition_id, o.pool):
-                fresh.append(o)
+                candidates.append(o)
+        if not candidates:
+            continue
+        await enrich_events(pm, candidates)
+        # One alert per event (best sub-market), capped — no per-event flood.
+        fresh = dedupe_by_event(candidates)[:MAX_CARDS]
         for o in fresh:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
-        if not fresh:
-            continue
-        fresh = fresh[:MAX_CARDS]
-        await enrich_events(pm, fresh)
         try:
             await ctx.bot.send_message(
                 chat_id, _opps_message(fresh, "🚨 <b>New LP opportunities</b>"),
