@@ -100,3 +100,14 @@ Notes:
 - Earnings + Percent are per-user (require the wallet address) — they map to the Data/Rewards user-earnings endpoints, used by the bot's /rewards and /pnl, not the detector sweep.
 - "Comp." confirms Polymarket itself surfaces a competition metric; replicate it (orderbook liquidity in the reward zone) or read it where exposed. Low competition + decent pool = the detector's highest-score signal.
 - The daily "<Asset> Up or Down on <date>?" markets are a recurring low-competition, low-pool (Reward=1) segment — good fit for low-bankroll users; the detector should surface these.
+
+## BUILD STATUS UPDATE (2026-06-16) — Free MVP detector is built
+
+The Free detector is implemented in Python under `app/` and committed. Validated against live API (7,186 reward markets enumerated; filters + competition + scoring working).
+
+- **Canonical market source = CLOB `GET /sampling-markets`** (cursor-paginated, next_cursor, ends at "LTE="). This is the full LP sector with reward config inline — use this, NOT a Gamma full-scan (Gamma caps limit at 100 and lacks a clean reward list). Each entry: `rewards.rates[].rewards_daily_rate`, `rewards.min_size`, `rewards.max_spread`, `tokens[].{token_id,outcome,price}`, `condition_id`, `market_slug`.
+- Competition ("Comp.") = sum of resting share size within max_spread of the Yes price, via `GET /book?token_id=`.
+- Modules: `app/config.py` (filters + presets), `app/polymarket.py` (client + normalize), `app/scanner.py` (coarse filter + score), `app/db.py` (SQLite users/filters/alert dedup), `app/bot.py` (PTB handlers + run_repeating alert job), `app/main.py`.
+- Bot commands: /start /scan /filters /set <k> <v> /preset <name> /pause /resume. Presets: low-bankroll, balanced, high-pool.
+- Deploy: Docker + docker-compose (restart: always). See `DEPLOY.md` for the DigitalOcean path. Needs only TELEGRAM_BOT_TOKEN in .env.
+- NOT yet done: actual deployment to the droplet; multi-language UI (bot text is English); the paid quoter/AI tiers (Phases 2-3 in PLAN.md).
