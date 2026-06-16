@@ -1,0 +1,58 @@
+# Deploy — LP Radar (24/7 detector)
+
+The detector is a single long-running process. It runs anywhere with Docker. Below is the DigitalOcean path.
+
+## 0. Prerequisites
+
+- A Telegram bot token from [@BotFather](https://t.me/BotFather).
+- A DigitalOcean account (already connected).
+
+## 1. Create a Droplet
+
+- Smallest size is enough: **Basic / Regular, 1 vCPU / 1 GB RAM** (~$6/mo).
+- Image: **Ubuntu 24.04 LTS**.
+- Add your SSH key.
+
+## 2. Install Docker on the Droplet
+
+```bash
+ssh root@<droplet-ip>
+curl -fsSL https://get.docker.com | sh
+```
+
+## 3. Get the code
+
+```bash
+git clone https://github.com/WinnGamer/polymarket-lp-radar.git
+cd polymarket-lp-radar
+```
+
+## 4. Configure
+
+```bash
+cp .env.example .env
+nano .env   # paste your TELEGRAM_BOT_TOKEN
+```
+
+## 5. Run 24/7
+
+```bash
+docker compose up -d --build
+```
+
+The container has `restart: always`, so it survives reboots and crashes.
+
+## 6. Use it
+
+Open Telegram, find your bot, send `/start`. Then `/preset low-bankroll`, `/scan`, and you'll get auto-alerts every few minutes.
+
+## Operations
+
+```bash
+docker compose logs -f         # tail logs
+docker compose restart         # restart
+docker compose pull && docker compose up -d --build   # update after git pull
+git pull && docker compose up -d --build              # deploy new code
+```
+
+Data (SQLite with users/filters/alert state) persists in the `lpradar-data` Docker volume.
