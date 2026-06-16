@@ -112,6 +112,7 @@ LADDERS: dict[str, list[float]] = {
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
+    "top_n": [5, 10, 15, 20],
 }
 
 
@@ -179,8 +180,9 @@ def _opps_message(opps: list[Opportunity], header: str) -> str:
 def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
-    ttc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     term = config.term_label(f.term) if f.term else "Any"
+    mh = ("" if f.min_hours_to_close == 0
+          else f"⏳ Min time to close: <b>≥{f.min_hours_to_close:g}h</b>\n")
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -188,9 +190,10 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
-        f"⏳ Min time to close: <b>{ttc}</b>\n"
         f"🗓 Term: <b>{term}</b>\n"
+        f"{mh}"
         f"🏷 Category: <b>{cat}</b>\n"
+        f"🔢 Show top: <b>{f.top_n:g}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
         "Tap −/＋ to adjust."
     )
@@ -218,7 +221,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         ]
 
     comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
-    ttc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -227,12 +229,12 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
-        row("min_hours_to_close", f"⏳ close {ttc}"),
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
         [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
+        row("top_n", f"🔢 Top: {f.top_n:g}"),
         [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
         [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
          InlineKeyboardButton("🔍 Scan", callback_data="act:scan")],
@@ -360,36 +362,68 @@ async def _show_help(update: Update) -> None:
 
 # --- scan (shared by command + callback) --------------------------------
 
-MAX_CARDS = 5
 # How many top-rated candidates to enrich+dedupe before picking the final
-# top MAX_CARDS (a hot event spawns many sub-markets; we want distinct events).
+# top-N (a hot event spawns many sub-markets; we want distinct events). Scales
+# with the user's top_n so a larger Top: N still yields N *distinct* events.
 DEDUPE_HEAD = 25
 
 
-async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+def _enrich_head(top_n: int) -> int:
+    return max(DEDUPE_HEAD, top_n * 2)
+
+
+def _scan_actions_kb() -> InlineKeyboardMarkup:
+    """Compact controls attached UNDER scan results so the panel is always
+    reachable at the bottom — no scrolling back up after a scan."""
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("🔄 Scan again", callback_data="act:rescan"),
+        InlineKeyboardButton("🎛 Filters", callback_data="menu:filters"),
+        InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
+    ]])
+
+
+async def _safe_edit(message, text: str, kb: InlineKeyboardMarkup | None) -> None:
+    try:
+        await message.edit_text(
+            text, reply_markup=kb, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True)
+    except BadRequest as e:
+        if "not modified" not in str(e).lower():
+            raise
+
+
+async def _scan_into(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, message) -> None:
+    """Run a fresh scan and render the result by editing *message* in place.
+
+    Editing in place means re-scans (the 🔄 button) refresh the same top by
+    our rating rather than spamming a new message each time.
+    """
     f = await db.get_filters(chat_id)
     pm: Polymarket = ctx.application.bot_data["pm"]
-    await ctx.bot.send_message(chat_id, "⏳ Scanning the LP sector…")
     try:
         opps = await scan_fresh(pm, f)
     except Exception as e:  # noqa: BLE001
         log.exception("scan failed")
-        await ctx.bot.send_message(chat_id, f"Scan failed: {e}")
+        await _safe_edit(message, f"Scan failed: {e}", _scan_actions_kb())
         return
     if not opps:
-        await ctx.bot.send_message(
-            chat_id, "Nothing matches your filters right now. "
-            "Try /filters to loosen them.")
+        await _safe_edit(
+            message, "Nothing matches your filters right now. "
+            "Try 🎛 Filters to loosen them.", _scan_actions_kb())
         return
-    head = opps[:DEDUPE_HEAD]
+    head = opps[:_enrich_head(f.top_n)]
     await enrich_events(pm, head)
-    shown = dedupe_by_event(head)[:MAX_CARDS]
+    shown = dedupe_by_event(head)[:f.top_n]
     cat = (f"{categories.emoji_for(f.category)} {f.category}"
            if f.category else "All categories")
     header = f"🎯 <b>Top {len(shown)} LP opportunities</b> · {cat}"
-    await ctx.bot.send_message(
-        chat_id, _opps_message(shown, header), parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True)
+    await _safe_edit(message, _opps_message(shown, header), _scan_actions_kb())
+
+
+async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Fresh scan as a NEW message (typed /scan or the Scan button)."""
+    msg = await ctx.bot.send_message(chat_id, "⏳ Scanning the LP sector…")
+    await _scan_into(ctx, chat_id, msg)
 
 
 # --- command handlers ---------------------------------------------------
@@ -559,6 +593,15 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await _do_scan(chat_id, ctx)
         return
 
+    if data == "act:rescan":
+        await q.answer("Refreshing…")
+        try:
+            await q.edit_message_text("⏳ Refreshing the top…")
+        except BadRequest:
+            pass
+        await _scan_into(ctx, chat_id, q.message)
+        return
+
     if data.startswith("act:toggle"):
         parts = data.split(":")
         origin = parts[2] if len(parts) > 2 else "main"
@@ -595,7 +638,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if name in PRESETS:
             cur = await db.get_filters(chat_id)
             p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category,
-                        min_hours_to_close=cur.min_hours_to_close, term=cur.term)
+                        min_hours_to_close=cur.min_hours_to_close, term=cur.term,
+                        top_n=cur.top_n)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
             await _show_filters(update, await db.get_filters(chat_id))
@@ -643,14 +687,14 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.exception("alert scan failed for %s", chat_id)
             continue
         candidates: list[Opportunity] = []
-        for o in opps[:DEDUPE_HEAD]:
+        for o in opps[:_enrich_head(f.top_n)]:
             if await db.should_alert(chat_id, o.condition_id, o.pool):
                 candidates.append(o)
         if not candidates:
             continue
         await enrich_events(pm, candidates)
         # One alert per event (best sub-market), capped — no per-event flood.
-        fresh = dedupe_by_event(candidates)[:MAX_CARDS]
+        fresh = dedupe_by_event(candidates)[:f.top_n]
         for o in fresh:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
         try:

@@ -25,8 +25,8 @@
 
 Send `/start` to open the control panel. Key commands:
 
-- `/scan` — run a fresh scan now and show the top opportunities
-- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter)
+- `/scan` — run a fresh scan now and show the top opportunities. Results carry `🔄 Scan again · 🎛 Filters · 🏠 Menu` buttons; `🔄 Scan again` refreshes the same list in place (by current rating)
+- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter), including `🔢 Top: N` to show 5 / 10 / 15 / 20 results
 - `/set <key> <value>` — set a filter directly, e.g. `/set min_lp_pool 10`, `/set term short`
 - `/presets` — apply a built-in preset (`low-bankroll`, `balanced`, `high-pool`)
 - `/pause` · `/resume` — turn auto-alerts off / on

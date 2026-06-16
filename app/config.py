@@ -46,6 +46,7 @@ class Filters:
     enabled: bool = True           # alerts on/off
     category: str = ""             # only this category ("" = all categories)
     term: str = ""                 # duration group key (see TERMS); "" = any
+    top_n: int = 5                 # how many opportunities to show (5/10/15/20)
 
     def to_dict(self) -> dict:
         return asdict(self)

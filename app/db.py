@@ -10,7 +10,9 @@ from .config import Filters
 
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
                 "min_price", "max_price", "max_competition", "enabled",
-                "min_hours_to_close"]
+                "min_hours_to_close", "top_n"]
+# Columns that must round-trip as ints (everything else is stored as REAL).
+_INT_COLS = {"enabled", "top_n"}
 
 
 async def init() -> None:
@@ -29,7 +31,8 @@ async def init() -> None:
                 enabled INTEGER,
                 min_hours_to_close REAL DEFAULT 0,
                 category TEXT DEFAULT '',
-                term TEXT DEFAULT ''
+                term TEXT DEFAULT '',
+                top_n INTEGER DEFAULT 5
             )"""
         )
         # Migrations for DBs created before a column existed.
@@ -37,6 +40,7 @@ async def init() -> None:
             "ALTER TABLE filters ADD COLUMN category TEXT DEFAULT ''",
             "ALTER TABLE filters ADD COLUMN min_hours_to_close REAL DEFAULT 0",
             "ALTER TABLE filters ADD COLUMN term TEXT DEFAULT ''",
+            "ALTER TABLE filters ADD COLUMN top_n INTEGER DEFAULT 5",
         ):
             try:
                 await db.execute(ddl)
@@ -63,7 +67,7 @@ async def upsert_user(chat_id: int) -> None:
             d = config.DEFAULT_FILTERS
             placeholders = ", ".join("?" * (len(_FILTER_COLS) + 1))
             vals = [chat_id] + [
-                int(getattr(d, c)) if c == "enabled" else getattr(d, c)
+                int(getattr(d, c)) if c in _INT_COLS else getattr(d, c)
                 for c in _FILTER_COLS
             ]
             await db.execute(
@@ -84,12 +88,12 @@ async def get_filters(chat_id: int) -> Filters:
         row = await cur.fetchone()
     if row is None:
         return Filters()
-    return Filters(
-        min_lp_pool=row[0], max_spread=row[1], max_min_shares=row[2],
-        min_price=row[3], max_price=row[4], max_competition=row[5],
-        enabled=bool(row[6]), min_hours_to_close=row[7], category=row[8] or "",
-        term=row[9] or "",
-    )
+    data = dict(zip(_FILTER_COLS, row))
+    data["enabled"] = bool(data["enabled"])
+    data["top_n"] = int(data["top_n"] or 5)
+    cat = row[len(_FILTER_COLS)]
+    term = row[len(_FILTER_COLS) + 1]
+    return Filters(category=cat or "", term=term or "", **data)
 
 
 async def set_filter(chat_id: int, key: str, value: float) -> None:
@@ -103,7 +107,7 @@ async def set_filter(chat_id: int, key: str, value: float) -> None:
 async def set_filters(chat_id: int, f: Filters) -> None:
     async with aiosqlite.connect(config.DB_PATH) as db:
         vals = [
-            int(getattr(f, c)) if c == "enabled" else getattr(f, c)
+            int(getattr(f, c)) if c in _INT_COLS else getattr(f, c)
             for c in _FILTER_COLS
         ] + [f.category, f.term, chat_id]
         await db.execute(

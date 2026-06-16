@@ -2,7 +2,8 @@
 import time
 
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
-                     _filters_text, _fmt_ttc, _main_menu_kb, _term_kb)
+                     _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
+                     _filters_kb, _scan_actions_kb, _enrich_head, DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER
 from app.scanner import Opportunity, dedupe_by_event
 
@@ -101,6 +102,36 @@ class TestKeyboards:
     def test_filters_text_shows_term(self):
         assert "Any" in _filters_text(Filters(term=""))
         assert "Medium" in _filters_text(Filters(term="medium"))
+
+    def test_top_n_ladder_and_steps(self):
+        assert LADDERS["top_n"] == [5, 10, 15, 20]
+        assert _step_filter("top_n", 5, +1) == 10
+        assert _step_filter("top_n", 20, +1) == 20   # clamps at top
+        assert _step_filter("top_n", 5, -1) == 5      # clamps at bottom
+
+    def test_filters_kb_has_top_n_and_no_close_row(self):
+        flat = [b.text for row in _filters_kb(Filters(top_n=15)).inline_keyboard
+                for b in row]
+        assert any("Top: 15" in t for t in flat)
+        # the standalone min-time-to-close stepper row is gone (Term owns duration)
+        assert not any("close" in t.lower() for t in flat)
+
+    def test_filters_text_shows_top_and_hides_off_min_hours(self):
+        txt = _filters_text(Filters(top_n=20, min_hours_to_close=0))
+        assert "Show top" in txt and "20" in txt
+        assert "Min time to close" not in txt          # hidden when off
+        # ...but still surfaced when a power user sets it via /set
+        assert "Min time to close" in _filters_text(Filters(min_hours_to_close=24))
+
+    def test_scan_actions_kb(self):
+        flat = [(b.text, b.callback_data)
+                for row in _scan_actions_kb().inline_keyboard for b in row]
+        cbs = [c for _, c in flat]
+        assert "act:rescan" in cbs and "menu:filters" in cbs and "menu:main" in cbs
+
+    def test_enrich_head_scales_with_top_n(self):
+        assert _enrich_head(5) == DEDUPE_HEAD          # small N keeps the floor
+        assert _enrich_head(20) == 40                  # large N widens the pool
 
     def test_term_kb_marks_active_and_lists_all(self):
         kb = _term_kb(Filters(term="long"))
