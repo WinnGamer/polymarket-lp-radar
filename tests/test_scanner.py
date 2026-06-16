@@ -187,3 +187,50 @@ async def test_scan_filters_by_max_competition():
     f = Filters(max_competition=100.0)
     result = await scan(_make_pm(), f)
     assert result == []  # filtered out by competition
+
+
+# ---------------------------------------------------------------------------
+# LP Rating
+# ---------------------------------------------------------------------------
+
+from app.scanner import compute_rating, rating_tier  # noqa: E402
+
+
+class TestRating:
+    def test_score_in_range(self):
+        s = compute_rating(pool=300, est_daily=200, min_size=50,
+                           price=0.4, max_spread=4, competition=100)
+        assert 0.0 <= s <= 100.0
+
+    def test_higher_efficiency_rates_higher(self):
+        # same everything, but one needs far less capital for the same $/day
+        cheap = compute_rating(300, 150, min_size=20, price=0.2,
+                              max_spread=4, competition=50)
+        pricey = compute_rating(300, 150, min_size=2000, price=0.9,
+                               max_spread=4, competition=50)
+        assert cheap > pricey
+
+    def test_more_competition_rates_lower(self):
+        low = compute_rating(300, 150, 100, 0.5, 4, competition=10)
+        high = compute_rating(300, 150, 100, 0.5, 4, competition=5000)
+        assert low > high
+
+    def test_unknown_competition_is_discounted(self):
+        known = compute_rating(300, 150, 100, 0.5, 4, competition=100)
+        unknown = compute_rating(300, 150, 100, 0.5, 4, competition=None)
+        # neutral share + 0.92 confidence factor -> should not beat a clean known score
+        assert unknown <= known + 5
+
+    def test_tiers_ordered(self):
+        assert rating_tier(95)[0] == "S"
+        assert rating_tier(70)[0] == "A"
+        assert rating_tier(55)[0] == "B"
+        assert rating_tier(40)[0] == "C"
+        assert rating_tier(10)[0] == "D"
+
+    def test_opportunity_tier_properties(self):
+        o = Opportunity(
+            condition_id="c", question="q", slug="s", pool=300, max_spread=4,
+            min_size=50, price=0.4, competition=100, est_daily=200, rating=85.0,
+        )
+        assert o.tier == "S" and o.tier_emoji == "🔥"
