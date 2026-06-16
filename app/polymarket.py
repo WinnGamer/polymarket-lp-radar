@@ -1,0 +1,129 @@
+"""Async Polymarket API client (public endpoints only — read-only, no keys).
+
+Primary source is the CLOB `/sampling-markets` endpoint, which lists exactly the
+markets currently being sampled for liquidity rewards (the whole LP sector),
+with each market's reward config, token prices and slug inline.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from . import config
+
+
+@dataclass
+class Market:
+    condition_id: str
+    question: str
+    slug: str
+    pool: float          # sum of active daily reward rates, USD/day
+    max_spread: float    # reward-eligible spread from midpoint, cents
+    min_size: float      # min order size to qualify, shares
+    price: float         # current "Yes" outcome price (0..1)
+    token_id_yes: str
+
+
+def _pool(rewards: dict[str, Any]) -> float:
+    total = 0.0
+    for rate in (rewards.get("rates") or []):
+        try:
+            total += float(rate.get("rewards_daily_rate") or 0)
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
+def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for t in tokens:
+        if str(t.get("outcome", "")).lower() == "yes":
+            return t
+    return tokens[0] if tokens else None
+
+
+def normalize(raw: dict[str, Any]) -> Market | None:
+    if not raw.get("accepting_orders", True) or raw.get("closed"):
+        return None
+    rewards = raw.get("rewards") or {}
+    pool = _pool(rewards)
+    if pool <= 0:
+        return None
+    yes = _yes_token(raw.get("tokens") or [])
+    if not yes:
+        return None
+    try:
+        price = float(yes.get("price"))
+    except (TypeError, ValueError):
+        return None
+    return Market(
+        condition_id=str(raw.get("condition_id") or ""),
+        question=raw.get("question") or "(no title)",
+        slug=raw.get("market_slug") or "",
+        pool=pool,
+        max_spread=float(rewards.get("max_spread") or 0),
+        min_size=float(rewards.get("min_size") or 0),
+        price=price,
+        token_id_yes=str(yes.get("token_id") or ""),
+    )
+
+
+class Polymarket:
+    def __init__(self, timeout: float = 25.0):
+        self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "lp-radar"})
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def fetch_reward_markets(self) -> list[Market]:
+        """Enumerate every market currently sampled for LP rewards."""
+        out: list[Market] = []
+        cursor = ""
+        seen_cursors: set[str] = set()
+        while True:
+            r = await self._client.get(f"{config.CLOB}/sampling-markets",
+                                       params={"next_cursor": cursor})
+            r.raise_for_status()
+            j = r.json()
+            for raw in j.get("data", []):
+                m = normalize(raw)
+                if m is not None:
+                    out.append(m)
+            cursor = j.get("next_cursor") or ""
+            if not cursor or cursor == "LTE=" or cursor in seen_cursors:
+                break
+            seen_cursors.add(cursor)
+        return out
+
+    async def get_book(self, token_id: str) -> dict[str, Any] | None:
+        try:
+            r = await self._client.get(f"{config.CLOB}/book", params={"token_id": token_id})
+            if r.status_code != 200:
+                return None
+            return r.json()
+        except httpx.HTTPError:
+            return None
+
+    async def competition_in_zone(self, m: Market) -> float | None:
+        """Total share size resting within max_spread of the midpoint.
+
+        Our replica of Polymarket's "Comp." column. Lower = less crowded.
+        """
+        if m.max_spread <= 0 or not m.token_id_yes:
+            return None
+        band = m.max_spread / 100.0  # cents -> price units
+        book = await self.get_book(m.token_id_yes)
+        if not book:
+            return None
+        total = 0.0
+        for side in ("bids", "asks"):
+            for lvl in book.get(side, []):
+                try:
+                    price = float(lvl["price"])
+                    size = float(lvl["size"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if abs(price - m.price) <= band:
+                    total += size
+        return total
