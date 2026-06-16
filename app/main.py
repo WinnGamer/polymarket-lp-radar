@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 
+from telegram import Update
+
 from . import config
 from .bot import build_application
 
@@ -23,7 +25,9 @@ def main() -> None:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set. See .env.example.")
     app = build_application()
     log.info("LP Radar starting. Scan interval=%ss", config.SCAN_INTERVAL_SEC)
-    app.run_polling(allowed_updates=["message"])
+    # Must include callback_query (and everything else) or inline-keyboard
+    # button presses never reach the bot — only messages do.
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":
