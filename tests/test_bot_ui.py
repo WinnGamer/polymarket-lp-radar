@@ -34,7 +34,7 @@ class TestOppCard:
 
     def test_card_has_open_button_when_slug(self):
         text, kb = _opp_card(self._opp(slug="abc"))
-        assert "est. ≈" in text and "$1,140/day" in text
+        assert "$1,140/day" in text and "est. ≈" not in text
         assert kb is not None
         assert kb.inline_keyboard[0][0].url.endswith("/market/abc")
 

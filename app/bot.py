@@ -72,12 +72,11 @@ HELP_TEXT = (
     "🃏 <b>How to read a result</b>\n"
     "<code>🔥 Rating 82 · S\n"
     "💰 $1,517/day pool — KOLESIE vs GenOne\n"
-    "📈 est. ≈ $379/day\n"
     "💵 price 0.500 · 📐 spread ≤2¢\n"
     "📦 min 250 sh · 👥 comp 0 sh</code>\n\n"
     "• <b>Rating</b> — my 0–100 quality score (see below)\n"
-    "• <b>$/day pool</b> — the total daily prize, split among <i>all</i> LPs\n"
-    "• <b>est. $/day</b> — your realistic cut at the min size (always &lt; pool)\n"
+    "• <b>$/day pool</b> — the total daily prize, split among <i>all</i> LPs "
+    "by share of liquidity; your actual earnings depend on how much you post\n"
     "• <b>price</b> — current first-outcome price (0–1)\n"
     "• <b>spread ≤N¢</b> — how close to mid your orders must sit to qualify\n"
     "• <b>min N sh</b> — smallest order size that earns rewards\n"
@@ -127,7 +126,6 @@ def _opp_card(o: Opportunity) -> tuple[str, InlineKeyboardMarkup | None]:
     text = (
         f"{o.tier_emoji} <b>Rating {o.rating:g}</b> · {o.tier}\n"
         f"💰 <b>${o.pool:,.0f}/day</b> pool — {o.question}\n\n"
-        f"📈 est. ≈ <b>${o.est_daily:,.0f}/day</b>\n"
         f"💵 price {o.price:.3f}   ·   📐 spread ≤{o.display_spread}¢\n"
         f"📦 min {o.min_size:.0f} sh   ·   👥 comp {comp}"
     )
