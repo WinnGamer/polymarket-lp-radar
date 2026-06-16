@@ -32,25 +32,6 @@ MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 BOOK_CONCURRENCY = int(os.environ.get("BOOK_CONCURRENCY", "8"))
 
 
-def _parse_ids(raw: str) -> frozenset[int]:
-    ids: set[int] = set()
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            ids.add(int(part))
-        except ValueError:
-            pass
-    return frozenset(ids)
-
-
-# Access control: only these Telegram chat IDs may control the bot.
-# Comma-separated, e.g. ADMIN_CHAT_IDS="123,456". Empty = allow everyone
-# (handy for local testing). In production this is set to the owner's id so
-# nobody else can change filters, run scans or receive alerts.
-ADMIN_CHAT_IDS = _parse_ids(os.environ.get("ADMIN_CHAT_IDS", ""))
-
 
 @dataclass
 class Filters:

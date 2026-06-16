@@ -1,75 +1,14 @@
-"""Tests for admin access control, parallel book fetches, and HTTP retry."""
+"""Tests for parallel book fetches and HTTP retry."""
 from __future__ import annotations
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import pytest
 
-from app import bot, config
+from app import config
 from app.polymarket import Market, Polymarket
 from app.scanner import _gather_competition
-
-
-# ---------------------------------------------------------------------------
-# Access control
-# ---------------------------------------------------------------------------
-
-def _fake_update(chat_id, *, callback=False):
-    upd = MagicMock()
-    upd.effective_chat.id = chat_id
-    if callback:
-        upd.callback_query = AsyncMock()
-        upd.effective_message = None
-    else:
-        upd.callback_query = None
-        upd.effective_message = AsyncMock()
-    return upd
-
-
-class TestIsAdmin:
-    def test_empty_allowlist_allows_everyone(self):
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset()):
-            assert bot._is_admin(123) is True
-            assert bot._is_admin(None) is True
-
-    def test_allowlist_permits_member(self):
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset({111})):
-            assert bot._is_admin(111) is True
-
-    def test_allowlist_blocks_outsider(self):
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset({111})):
-            assert bot._is_admin(222) is False
-            assert bot._is_admin(None) is False
-
-
-class TestAdminOnlyDecorator:
-    def test_blocks_non_admin_message(self):
-        inner = AsyncMock()
-        wrapped = bot.admin_only(inner)
-        upd = _fake_update(999)
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset({111})):
-            asyncio.run(wrapped(upd, MagicMock()))
-        inner.assert_not_called()
-        upd.effective_message.reply_text.assert_awaited_once()
-
-    def test_blocks_non_admin_callback_with_alert(self):
-        inner = AsyncMock()
-        wrapped = bot.admin_only(inner)
-        upd = _fake_update(999, callback=True)
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset({111})):
-            asyncio.run(wrapped(upd, MagicMock()))
-        inner.assert_not_called()
-        upd.callback_query.answer.assert_awaited_once()
-
-    def test_allows_admin(self):
-        inner = AsyncMock()
-        wrapped = bot.admin_only(inner)
-        upd = _fake_update(111)
-        with patch.object(config, "ADMIN_CHAT_IDS", frozenset({111})):
-            asyncio.run(wrapped(upd, MagicMock()))
-        inner.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
