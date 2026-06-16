@@ -1,0 +1,47 @@
+"""Configuration and default filter values."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, asdict
+
+# --- runtime config (from env) ---
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
+SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default
+# Re-alert the same market only after the pool changes by this fraction, or after cooldown.
+ALERT_COOLDOWN_SEC = int(os.environ.get("ALERT_COOLDOWN_SEC", "21600"))  # 6h
+POOL_CHANGE_REALERT = float(os.environ.get("POOL_CHANGE_REALERT", "0.25"))  # 25%
+
+GAMMA = "https://gamma-api.polymarket.com"
+CLOB = "https://clob.polymarket.com"
+
+# How many top markets to evaluate with the (expensive) orderbook competition pass.
+MAX_BOOKS_PER_SCAN = int(os.environ.get("MAX_BOOKS_PER_SCAN", "40"))
+
+
+@dataclass
+class Filters:
+    """Per-user market filters. Mirrors Polymarket's Rewards UI columns."""
+    min_lp_pool: float = 1.0       # Reward: min daily pool in USD
+    max_spread: float = 5.0        # Max Spread: only markets requiring <= this many cents
+    max_min_shares: float = 1000.0 # Min Shares: only markets whose min order size <= this
+    min_price: float = 0.05        # Price: outcome midpoint lower bound
+    max_price: float = 0.95        # Price: outcome midpoint upper bound
+    max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)
+    enabled: bool = True           # alerts on/off
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+DEFAULT_FILTERS = Filters()
+
+# Built-in presets the user can apply.
+PRESETS = {
+    "low-bankroll": Filters(min_lp_pool=1, max_spread=5, max_min_shares=100,
+                            min_price=0.05, max_price=0.20),
+    "balanced": Filters(min_lp_pool=10, max_spread=4, max_min_shares=500,
+                        min_price=0.10, max_price=0.90),
+    "high-pool": Filters(min_lp_pool=200, max_spread=4, max_min_shares=2000,
+                        min_price=0.10, max_price=0.90),
+}
