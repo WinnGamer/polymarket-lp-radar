@@ -52,3 +52,32 @@ Python core: `py-clob-client` + Gamma REST, `python-telegram-bot` v21+, FastAPI 
 ## Open questions for the owner (PLAN.md §11)
 
 Start capital for paid tests; custodial vs non-custodial; deploy target; monetization (Telegram Stars / crypto / Stripe).
+
+## Polymarket API map (3 separate APIs)
+
+- **Gamma** `https://gamma-api.polymarket.com` — markets, events, tags, search, public profiles. Fully public.
+- **Data** `https://data-api.polymarket.com` — user positions, trades, activity, leaderboards, builder analytics. Fully public.
+- **CLOB** `https://clob.polymarket.com` — orderbook, prices, midpoints, spreads, AND order placement/cancel. Public read endpoints; **trading endpoints need L2 auth** (API key/secret/passphrase derived from wallet).
+- Bridge `https://bridge.polymarket.com` — deposits/withdrawals (proxy of fun.xyz).
+
+Auth docs: https://docs.polymarket.com/api-reference/authentication — only needed for the PAID quoter, never the detector.
+
+## Reward-specific endpoints (use these for the detector instead of hand-filtering Gamma)
+
+- `GET` **current active rewards configurations** — /api-reference/rewards/get-current-active-rewards-configurations
+- `GET` **multiple markets with rewards** — /api-reference/rewards/get-multiple-markets-with-rewards (ready-made list of reward-eligible markets + config: max_spread, min_size, daily rate)
+- `GET` **raw rewards for a specific market** — /api-reference/rewards/get-raw-rewards-for-a-specific-market
+- `GET` **order scoring status** — /api-reference/trade/get-order-scoring-status (is a given order currently scoring? key sanity check for the PAID quoter)
+- `GET` **earnings for user by date** / **reward percentages for user** — for the bot's /rewards and /pnl views
+
+## Other useful endpoints
+
+- Orderbook: `GET https://clob.polymarket.com/book?token_id=...` (single) or `POST /books` (batch) — for the competition pass.
+- Midpoint/spread: `GET /midpoint`, `GET /spread` — cheaper than full book when you only need the center.
+- Orders (PAID): `POST /order`, `POST /orders` (batch), `DELETE` cancel single/multiple/all/by-market, `POST /heartbeat`.
+- WebSocket: Market channel (orderbook stream), User channel (your orders/fills), Sports channel.
+
+## Owner's Polymarket account (for the PAID phase only)
+
+- Owner has a Polymarket Builder profile (builder name: winngamer) with a Builder code and CLOB API keys already created in the Builders tab.
+- These are NOT needed for the detector. When the PAID phase starts, the owner will provide fresh CLOB API creds (key/secret/passphrase) and decide custodial vs non-custodial. Do not hardcode or commit any keys.
