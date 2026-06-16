@@ -6,12 +6,19 @@ with each market's reward config, token prices and slug inline.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from . import config
+
+log = logging.getLogger("lpradar.polymarket")
+
+# Status codes worth retrying (rate-limit + transient server errors).
+_RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 @dataclass
@@ -76,14 +83,42 @@ class Polymarket:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    async def _get(self, url: str, params: dict[str, Any] | None = None,
+                   attempts: int = 3) -> httpx.Response:
+        """GET with light exponential backoff on transient failures.
+
+        Retries network errors and 429/5xx responses so a single API blip
+        doesn't skip a whole scan cycle. Returns the last response on
+        exhaustion (caller decides what to do with the status code).
+        """
+        delay = 0.5
+        last_exc: Exception | None = None
+        resp: httpx.Response | None = None
+        for i in range(attempts):
+            try:
+                resp = await self._client.get(url, params=params)
+                if resp.status_code not in _RETRY_STATUS:
+                    return resp
+                last_exc = None
+            except httpx.HTTPError as e:
+                last_exc = e
+                resp = None
+            if i < attempts - 1:
+                await asyncio.sleep(delay)
+                delay *= 2
+        if resp is not None:
+            return resp
+        assert last_exc is not None
+        raise last_exc
+
     async def fetch_reward_markets(self) -> list[Market]:
         """Enumerate every market currently sampled for LP rewards."""
         out: list[Market] = []
         cursor = ""
         seen_cursors: set[str] = set()
         while True:
-            r = await self._client.get(f"{config.CLOB}/sampling-markets",
-                                       params={"next_cursor": cursor})
+            r = await self._get(f"{config.CLOB}/sampling-markets",
+                                 params={"next_cursor": cursor})
             r.raise_for_status()
             j = r.json()
             for raw in j.get("data", []):
@@ -98,7 +133,7 @@ class Polymarket:
 
     async def get_book(self, token_id: str) -> dict[str, Any] | None:
         try:
-            r = await self._client.get(f"{config.CLOB}/book", params={"token_id": token_id})
+            r = await self._get(f"{config.CLOB}/book", params={"token_id": token_id})
             if r.status_code != 200:
                 return None
             return r.json()

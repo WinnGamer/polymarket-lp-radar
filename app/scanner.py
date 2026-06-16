@@ -185,17 +185,34 @@ async def _refresh_cache(pm: Polymarket) -> None:
     global _cached_markets, _cache_competition, _cache_ts
 
     markets = await pm.fetch_reward_markets()
-    # Sort by pool descending so the expensive book pass hits the most
+    # Sort by pool descending so the (bounded) book pass hits the most
     # promising markets first.
     markets.sort(key=lambda m: m.pool, reverse=True)
 
-    comp: dict[str, float | None] = {}
-    for m in markets[: config.MAX_BOOKS_PER_SCAN]:
-        comp[m.token_id_yes] = await pm.competition_in_zone(m)
+    comp = await _gather_competition(pm, markets[: config.MAX_BOOKS_PER_SCAN])
 
     _cached_markets = markets
     _cache_competition = comp
     _cache_ts = time.monotonic()
+
+
+async def _gather_competition(
+    pm: Polymarket, markets: list[Market]
+) -> dict[str, float | None]:
+    """Fetch competition for many markets concurrently (bounded).
+
+    The competition pass is purely network-bound, so we run book fetches in
+    parallel behind a semaphore instead of awaiting them one-by-one. This is
+    the main latency win for /scan.
+    """
+    sem = asyncio.Semaphore(config.BOOK_CONCURRENCY)
+
+    async def one(m: Market) -> tuple[str, float | None]:
+        async with sem:
+            return m.token_id_yes, await pm.competition_in_zone(m)
+
+    results = await asyncio.gather(*(one(m) for m in markets))
+    return dict(results)
 
 
 async def get_cached_markets(pm: Polymarket) -> tuple[list[Market], dict[str, float | None]]:
@@ -218,14 +235,15 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
     the ratings the user sees rest on real data. Results land in the shared
     comp_map, benefiting every user this cycle.
     """
-    fetched = 0
+    todo: list[Market] = []
     for m in sorted(candidates, key=lambda x: x.pool, reverse=True):
-        if fetched >= limit:
+        if len(todo) >= limit:
             break
         if m.token_id_yes in comp_map:
             continue
-        comp_map[m.token_id_yes] = await pm.competition_in_zone(m)
-        fetched += 1
+        todo.append(m)
+    if todo:
+        comp_map.update(await _gather_competition(pm, todo))
 
 
 async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:

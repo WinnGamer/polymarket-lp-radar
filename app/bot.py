@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from functools import wraps
 
 from telegram import (
     BotCommand,
@@ -37,6 +38,40 @@ from .polymarket import Polymarket
 from .scanner import Opportunity, scan, scan_fresh
 
 log = logging.getLogger("lpradar.bot")
+
+
+# --- access control -----------------------------------------------------
+
+def _is_admin(chat_id: int | None) -> bool:
+    """True if this chat may control the bot.
+
+    When ADMIN_CHAT_IDS is empty the bot is open (useful for local testing);
+    in production it's set to the owner's id so nobody else can use it.
+    """
+    if not config.ADMIN_CHAT_IDS:
+        return True
+    return chat_id in config.ADMIN_CHAT_IDS
+
+
+def admin_only(handler):
+    """Decorator: politely refuse commands/callbacks from non-admin chats."""
+    @wraps(handler)
+    async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        chat = update.effective_chat
+        cid = chat.id if chat else None
+        if not _is_admin(cid):
+            log.info("blocked non-admin chat %s", cid)
+            if update.callback_query is not None:
+                await update.callback_query.answer(
+                    "⛔ Private bot — access is restricted.", show_alert=True)
+            elif update.effective_message is not None:
+                await update.effective_message.reply_text(
+                    "⛔ This is a private bot. Access is limited to its admins.")
+            return None
+        return await handler(update, ctx)
+
+    return wrapper
+
 
 # --- copy ---------------------------------------------------------------
 
@@ -282,6 +317,7 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # --- command handlers ---------------------------------------------------
 
+@admin_only
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -290,6 +326,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
 
 
+@admin_only
 async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -298,6 +335,7 @@ async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         _filters_text(f), reply_markup=_filters_kb(f), parse_mode=ParseMode.HTML)
 
 
+@admin_only
 async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -305,6 +343,7 @@ async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         PRESETS_TEXT, reply_markup=_presets_kb(), parse_mode=ParseMode.HTML)
 
 
+@admin_only
 async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -334,14 +373,17 @@ async def _toggle(update: Update, enabled: bool) -> None:
     await update.message.reply_text("🔔 Alerts ON" if enabled else "🔕 Alerts OFF")
 
 
+@admin_only
 async def cmd_pause(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _toggle(update, False)
 
 
+@admin_only
 async def cmd_resume(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _toggle(update, True)
 
 
+@admin_only
 async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -350,6 +392,7 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # --- callback router ----------------------------------------------------
 
+@admin_only
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     chat_id = update.effective_chat.id
@@ -456,6 +499,10 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not users:
         return
     for chat_id in users:
+        # Never alert chats that aren't authorised (defence in depth — they
+        # can't /start anyway, so they shouldn't be in the DB).
+        if not _is_admin(chat_id):
+            continue
         f = await db.get_filters(chat_id)
         if not f.enabled:
             continue
@@ -506,6 +553,7 @@ def build_application() -> Application:
     return app
 
 
+@admin_only
 async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(update.effective_chat.id)
     await update.effective_message.reply_text(

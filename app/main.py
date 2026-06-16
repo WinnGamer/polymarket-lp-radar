@@ -17,6 +17,11 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# httpx/httpcore log every request URL at INFO — and for Telegram those URLs
+# embed the full bot token. Raise them to WARNING so the token never lands in
+# the logs while still surfacing real HTTP problems.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 log = logging.getLogger("lpradar")
 
 
