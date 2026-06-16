@@ -167,8 +167,24 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 log.exception("send_message failed for %s", chat_id)
 
 
+async def _post_init(app: Application) -> None:
+    """Initialise the DB inside PTB's own event loop.
+
+    Doing DB init here (rather than a separate asyncio.run() in main) avoids
+    closing the event loop before Application.run_polling() sets one up, which
+    on Python 3.12 raised "There is no current event loop in thread 'MainThread'".
+    """
+    await db.init()
+    log.info("DB initialised")
+
+
 def build_application() -> Application:
-    app = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
+    app = (
+        Application.builder()
+        .token(config.TELEGRAM_BOT_TOKEN)
+        .post_init(_post_init)
+        .build()
+    )
     app.bot_data["pm"] = Polymarket()
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_start))
