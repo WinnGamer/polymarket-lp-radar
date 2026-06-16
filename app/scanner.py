@@ -20,7 +20,16 @@ class Opportunity:
     min_size: float
     price: float
     competition: float | None
-    score: float
+    est_daily: float  # estimated $/day earnings placing the min qualifying size
+
+    @property
+    def display_spread(self) -> int:
+        """Spread in whole cents, matching Polymarket's Rewards UI.
+
+        The API returns e.g. 2.5 while the UI shows ±2¢ — it floors the value.
+        The precise value is still used internally for the competition band.
+        """
+        return int(self.max_spread)
 
 
 def coarse_pass(m: Market, f: Filters) -> bool:
@@ -36,14 +45,24 @@ def coarse_pass(m: Market, f: Filters) -> bool:
     return True
 
 
-def score(pool: float, competition: float | None) -> float:
-    """Opportunity score: reward pool per unit of existing competition.
+def estimate_daily(pool: float, competition: float | None, min_size: float) -> float:
+    """Estimated $/day you'd earn placing the minimum qualifying size.
 
-    Higher = better. When competition is unknown, fall back to pool alone.
+    LP rewards are split pro-rata among shares resting in the reward zone, so
+    if you add ``min_size`` shares to a market that already has ``competition``
+    shares, your cut of the daily pool is roughly::
+
+        pool * min_size / (competition + min_size)
+
+    This is bounded by ``pool`` (you can't earn more than the whole pool), it
+    is a real dollar figure, and it naturally favours high-pool / low-competition
+    markets. When competition is unknown (orderbook not fetched), we optimistically
+    assume the full pool. ``min_size`` of 0 is treated as 1 share to avoid div-by-zero.
     """
+    size = max(min_size, 1.0)
     if competition is None:
         return pool
-    return pool / max(competition, 1.0) * 1000.0
+    return pool * size / (competition + size)
 
 
 # ---------------------------------------------------------------------------
@@ -116,10 +135,10 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
                 min_size=m.min_size,
                 price=m.price,
                 competition=comp,
-                score=score(m.pool, comp),
+                est_daily=estimate_daily(m.pool, comp, m.min_size),
             )
         )
-    opportunities.sort(key=lambda o: o.score, reverse=True)
+    opportunities.sort(key=lambda o: o.est_daily, reverse=True)
     return opportunities
 
 

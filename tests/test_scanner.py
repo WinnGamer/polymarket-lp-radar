@@ -13,10 +13,10 @@ from app.scanner import (
     Opportunity,
     _cache_ts,
     coarse_pass,
+    estimate_daily,
     get_cached_markets,
     scan,
     scan_fresh,
-    score,
 )
 
 
@@ -86,19 +86,45 @@ class TestCoarsePass:
 # score
 # ---------------------------------------------------------------------------
 
-class TestScore:
-    def test_no_competition_returns_pool(self):
-        assert score(100.0, None) == 100.0
+class TestEstimateDaily:
+    def test_unknown_competition_returns_pool(self):
+        assert estimate_daily(100.0, None, 250.0) == 100.0
 
-    def test_zero_competition_clamps_to_one(self):
-        # max(0, 1) = 1, so score = pool / 1 * 1000
-        assert score(50.0, 0.0) == pytest.approx(50000.0)
+    def test_zero_competition_returns_full_pool(self):
+        # comp=0: pool * size / (0 + size) == pool (you capture the whole pool)
+        assert estimate_daily(1140.0, 0.0, 250.0) == pytest.approx(1140.0)
 
-    def test_high_competition_lowers_score(self):
-        assert score(100.0, 1000.0) < score(100.0, 10.0)
+    def test_bounded_by_pool(self):
+        # est earnings can never exceed the pool
+        assert estimate_daily(100.0, 5.0, 250.0) <= 100.0
 
-    def test_higher_pool_raises_score(self):
-        assert score(200.0, 50.0) > score(100.0, 50.0)
+    def test_high_competition_lowers_estimate(self):
+        assert estimate_daily(100.0, 1000.0, 250.0) < estimate_daily(100.0, 10.0, 250.0)
+
+    def test_higher_pool_raises_estimate(self):
+        assert estimate_daily(200.0, 50.0, 250.0) > estimate_daily(100.0, 50.0, 250.0)
+
+    def test_zero_min_size_no_crash(self):
+        # min_size 0 is treated as 1 share, no div-by-zero
+        assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(100.0)
+
+
+class TestDisplaySpread:
+    def _opp(self, max_spread):
+        return Opportunity(
+            condition_id="x", question="q", slug="s", pool=1.0,
+            max_spread=max_spread, min_size=1.0, price=0.5,
+            competition=None, est_daily=1.0,
+        )
+
+    def test_floors_half_step(self):
+        # API 2.5 -> UI shows ±2¢
+        assert self._opp(2.5).display_spread == 2
+
+    def test_floors_other_values(self):
+        assert self._opp(3.5).display_spread == 3
+        assert self._opp(5.5).display_spread == 5
+        assert self._opp(0.2).display_spread == 0
 
 
 # ---------------------------------------------------------------------------
