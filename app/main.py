@@ -17,7 +17,8 @@ log = logging.getLogger("lpradar")
 def main() -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set. See .env.example.")
-    asyncio.get_event_loop().run_until_complete(db.init())
+    # asyncio.run() is the correct way in Python 3.10+ (get_event_loop is deprecated)
+    asyncio.run(db.init())
     app = build_application()
     log.info("LP Radar starting. Scan interval=%ss", config.SCAN_INTERVAL_SEC)
     app.run_polling(allowed_updates=["message"])

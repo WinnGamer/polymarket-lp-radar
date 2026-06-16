@@ -10,7 +10,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 from . import config, db
 from .config import Filters, PRESETS
 from .polymarket import Polymarket
-from .scanner import Opportunity, scan
+from .scanner import Opportunity, scan, scan_fresh
 
 log = logging.getLogger("lpradar.bot")
 
@@ -123,7 +123,7 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     f = await db.get_filters(chat_id)
     pm: Polymarket = ctx.application.bot_data["pm"]
     try:
-        opps = await scan(pm, f)
+        opps = await scan_fresh(pm, f)
     except Exception as e:  # noqa: BLE001
         log.exception("scan failed")
         await update.message.reply_text(f"Scan failed: {e}")
