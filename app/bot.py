@@ -6,8 +6,10 @@ UX overview
 * 🎛 Filters           → adjust every filter with −/＋ steppers (no typing)
 * ⚡ Presets           → one-tap preset application
 * 🔔/🔕 Alerts         → toggle auto-alerts in place
-* 🔍 Scan now          → fresh top opportunities, each as a card with an
-                         "Open on Polymarket" button
+* 🔍 Scan now          → top LP opportunities; edits the tracked panel in place
+                         (each result block has a "🔗 Open market" link)
+* All views share one "panel" message per user (tracked in bot_data); text
+  commands reuse it so the chat never fills with stale control messages.
 Slash commands (/set, /pause, /resume, /scan, /filters, /presets) still work
 for power users.
 """
@@ -73,21 +75,19 @@ HELP_TEXT = (
     "🎛 <b>Filters</b> / 🏠 <b>Menu</b> are always one tap away\n\n"
 
     "🃏 <b>How to read a result</b>\n"
-    "<code>🔥 Rating 82 · S\n"
-    "💰 $1,517/day pool — KOLESIE vs GenOne\n"
-    "💵 price 0.500 · 📐 spread ≤2¢\n"
-    "📦 min 250 sh · 👥 comp 0 sh\n"
-    "🎮 Esports</code>\n\n"
-    "• <b>Rating</b> — my 0–100 quality score (see below)\n"
-    "• <b>$/day pool</b> — the total daily prize, split among <i>all</i> LPs "
-    "by share of liquidity; your actual earnings depend on how much you post\n"
-    "• <b>price</b> — current first-outcome price (0–1)\n"
-    "• <b>spread ≤N¢</b> — how close to mid your orders must sit to qualify\n"
-    "• <b>min N sh</b> — smallest order size that earns rewards\n"
-    "• <b>comp</b> — shares already resting in the zone; more = smaller cut for you\n"
-    "• <b>category</b> — the market's type (Sports, Politics, Crypto…)\n"
-    "• <b>⏳ time-to-close</b> — how long until the market closes (⏳ 5h / 2d, "
-    "or ♾ if it has no end date)\n\n"
+    "<code>🔥 1. Rating 82 · S — KOLESIE vs GenOne\n"
+    "💰 $1,517/day · 💵 0.500 · 📐 ≤2¢ · 📦 min 250 · 👥 0 sh · 🎮 Esports · ⏳ 2d</code>\n"
+    "🔗 <i>Open market</i>  ← link below each result\n\n"
+    "• <b>#</b> — rank within the current top-N\n"
+    "• <b>Rating · tier</b> — 0–100 quality score; tier = S/A/B/C/D (see below)\n"
+    "• <b>market name</b> — the question / event title\n"
+    "• <b>💰 $/day</b> — total daily reward pool, split among <i>all</i> LPs "
+    "pro-rata; your cut depends on how much you post\n"
+    "• <b>💵 price</b> — current first-outcome price (0–1)\n"
+    "• <b>📐 ≤N¢</b> — orders must sit within N¢ of mid to score rewards\n"
+    "• <b>📦 min N</b> — smallest qualifying order size (shares)\n"
+    "• <b>👥 comp</b> — shares already resting in the zone; more = smaller cut\n"
+    "• <b>⏳ / ♾</b> — time until the market closes, or no end date\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"
     "🔥 80+ <b>S</b> · 🟢 66+ <b>A</b> · 🔵 52+ <b>B</b> · 🟡 38+ <b>C</b> · ⚪ &lt;38 <b>D</b>\n"
@@ -308,50 +308,85 @@ def _help_kb() -> InlineKeyboardMarkup:
     ])
 
 
-# --- screen helpers (work for both fresh messages and callback edits) ---
+# --- panel tracker (one active panel per user, reused across commands) ---
+# Maps chat_id → message_id of the current panel message.
+# Stored in bot_data so it resets on restart (acceptable: first command
+# after restart will just send a new message and start tracking again).
 
-async def _send_or_edit(update: Update, text: str, kb: InlineKeyboardMarkup) -> None:
-    if update.callback_query is not None:
+def _get_panel_id(bot_data: dict, chat_id: int) -> int | None:
+    return bot_data.get("panels", {}).get(chat_id)
+
+
+def _set_panel_id(bot_data: dict, chat_id: int, msg_id: int) -> None:
+    bot_data.setdefault("panels", {})[chat_id] = msg_id
+
+
+async def _show_panel(
+    update: Update | None,
+    ctx: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    text: str,
+    kb: InlineKeyboardMarkup,
+) -> None:
+    """Show *text+kb* by editing the tracked panel message, or sending a new one.
+
+    For callback queries the callback's own message is always the target (edits
+    in-place) and becomes the new tracked panel. For text commands we reuse the
+    previously tracked panel message so it never spawns a second panel.
+    """
+    kwargs = dict(reply_markup=kb, parse_mode=ParseMode.HTML,
+                  disable_web_page_preview=True)
+
+    if update is not None and update.callback_query is not None:
         try:
-            await update.callback_query.edit_message_text(
-                text, reply_markup=kb, parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+            await update.callback_query.edit_message_text(text, **kwargs)
         except BadRequest as e:
             if "not modified" not in str(e).lower():
                 raise
-    else:
-        await update.effective_message.reply_text(
-            text, reply_markup=kb, parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
+        _set_panel_id(ctx.application.bot_data, chat_id,
+                      update.callback_query.message.message_id)
+        return
+
+    # Text command path: try to reuse the tracked panel message.
+    panel_id = _get_panel_id(ctx.application.bot_data, chat_id)
+    if panel_id:
+        try:
+            await ctx.bot.edit_message_text(
+                text, chat_id=chat_id, message_id=panel_id, **kwargs)
+            return
+        except BadRequest:
+            pass  # Message deleted or too old → fall through
+
+    # No panel yet (or stale): send a new message and start tracking.
+    msg = await ctx.bot.send_message(chat_id, text, **kwargs)
+    _set_panel_id(ctx.application.bot_data, chat_id, msg.message_id)
 
 
-async def _show_main(update: Update, f) -> None:
-    await _send_or_edit(update, MAIN_TEXT, _main_menu_kb(f))
+async def _show_main(update: Update, ctx: ContextTypes.DEFAULT_TYPE, f) -> None:
+    await _show_panel(update, ctx, update.effective_chat.id, MAIN_TEXT, _main_menu_kb(f))
 
 
-async def _show_filters(update: Update, f) -> None:
-    await _send_or_edit(update, _filters_text(f), _filters_kb(f))
+async def _show_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE, f) -> None:
+    await _show_panel(update, ctx, update.effective_chat.id, _filters_text(f), _filters_kb(f))
 
 
-async def _show_presets(update: Update) -> None:
-    await _send_or_edit(update, PRESETS_TEXT, _presets_kb())
+async def _show_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_panel(update, ctx, update.effective_chat.id, PRESETS_TEXT, _presets_kb())
 
 
-async def _show_categories(update: Update, f) -> None:
+async def _show_categories(update: Update, ctx: ContextTypes.DEFAULT_TYPE, f) -> None:
     cur = f.category or "All"
-    await _send_or_edit(
-        update,
+    await _show_panel(
+        update, ctx, update.effective_chat.id,
         "🏷 <b>Category</b>\n\nShow only markets in one category, or "
         f"<b>All</b> for everything.\n\nCurrent: <b>{cur}</b>",
         _category_kb(f))
 
 
-async def _show_terms(update: Update, f) -> None:
+async def _show_terms(update: Update, ctx: ContextTypes.DEFAULT_TYPE, f) -> None:
     cur = config.term_label(f.term) if f.term else "Any"
-    await _send_or_edit(
-        update,
+    await _show_panel(
+        update, ctx, update.effective_chat.id,
         "🗓 <b>Term</b>\n\nShow only markets in one duration band (by time "
         "until the market closes), or <b>Any</b> for all:\n\n"
         "• <b>Closing soon</b> — &lt;6h\n"
@@ -363,20 +398,20 @@ async def _show_terms(update: Update, f) -> None:
         _term_kb(f))
 
 
-async def _show_help(update: Update) -> None:
-    await _send_or_edit(update, HELP_TEXT, _help_kb())
+async def _show_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_panel(update, ctx, update.effective_chat.id, HELP_TEXT, _help_kb())
 
 
 # --- scan (shared by command + callback) --------------------------------
 
 # How many top-rated candidates to enrich+dedupe before picking the final
-# top-N (a hot event spawns many sub-markets; we want distinct events). Scales
-# with the user's top_n so a larger Top: N still yields N *distinct* events.
-DEDUPE_HEAD = 25
+# top-N. Hot events spawn ~3-5 sub-markets each, so we need ~5x the desired
+# count to reliably yield top_n *distinct* events after deduplication.
+DEDUPE_HEAD = 50
 
 
 def _enrich_head(top_n: int) -> int:
-    return max(DEDUPE_HEAD, top_n * 2)
+    return max(DEDUPE_HEAD, top_n * 5)
 
 
 def _scan_actions_kb() -> InlineKeyboardMarkup:
@@ -428,8 +463,17 @@ async def _scan_into(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, message) -> N
 
 
 async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Fresh scan as a NEW message (typed /scan or the Scan button)."""
-    msg = await ctx.bot.send_message(chat_id, "⏳ Scanning the LP sector…")
+    """Scan using the tracked panel message (reuse or create)."""
+    panel_id = _get_panel_id(ctx.application.bot_data, chat_id)
+    if panel_id:
+        try:
+            msg = await ctx.bot.edit_message_text(
+                "⏳ Scanning the LP sector…", chat_id=chat_id, message_id=panel_id)
+        except BadRequest:
+            panel_id = None
+    if not panel_id:
+        msg = await ctx.bot.send_message(chat_id, "⏳ Scanning the LP sector…")
+        _set_panel_id(ctx.application.bot_data, chat_id, msg.message_id)
     await _scan_into(ctx, chat_id, msg)
 
 
@@ -439,23 +483,20 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
-    await update.effective_message.reply_text(
-        MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
+    await _show_main(update, ctx, f)
 
 
 async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
-    await update.effective_message.reply_text(
-        _filters_text(f), reply_markup=_filters_kb(f), parse_mode=ParseMode.HTML)
+    await _show_filters(update, ctx, f)
 
 
 async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
-    await update.effective_message.reply_text(
-        PRESETS_TEXT, reply_markup=_presets_kb(), parse_mode=ParseMode.HTML)
+    await _show_presets(update, ctx)
 
 
 async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -546,23 +587,23 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
     if data == "menu:main":
         await q.answer()
-        await _show_main(update, await db.get_filters(chat_id))
+        await _show_main(update, ctx, await db.get_filters(chat_id))
         return
     if data == "menu:filters":
         await q.answer()
-        await _show_filters(update, await db.get_filters(chat_id))
+        await _show_filters(update, ctx, await db.get_filters(chat_id))
         return
     if data == "menu:presets":
         await q.answer()
-        await _show_presets(update)
+        await _show_presets(update, ctx)
         return
     if data == "menu:cat":
         await q.answer()
-        await _show_categories(update, await db.get_filters(chat_id))
+        await _show_categories(update, ctx, await db.get_filters(chat_id))
         return
     if data == "menu:term":
         await q.answer()
-        await _show_terms(update, await db.get_filters(chat_id))
+        await _show_terms(update, ctx, await db.get_filters(chat_id))
         return
 
     if data.startswith("t:"):
@@ -573,7 +614,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await db.set_term(chat_id, new_term)
         await q.answer(f"Term: {config.term_label(new_term) if new_term else 'Any'} ✅")
-        await _show_terms(update, await db.get_filters(chat_id))
+        await _show_terms(update, ctx, await db.get_filters(chat_id))
         return
 
     if data.startswith("c:"):
@@ -588,20 +629,23 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 return
         await db.set_category(chat_id, new_cat)
         await q.answer(f"Category: {new_cat or 'All'} ✅")
-        await _show_categories(update, await db.get_filters(chat_id))
+        await _show_categories(update, ctx, await db.get_filters(chat_id))
         return
     if data == "menu:help":
         await q.answer()
-        await _show_help(update)
+        await _show_help(update, ctx)
         return
 
     if data == "act:scan":
         await q.answer("Scanning…")
+        # Register the callback message as the panel so _do_scan edits it.
+        _set_panel_id(ctx.application.bot_data, chat_id, q.message.message_id)
         await _do_scan(chat_id, ctx)
         return
 
     if data == "act:rescan":
         await q.answer("Refreshing…")
+        _set_panel_id(ctx.application.bot_data, chat_id, q.message.message_id)
         try:
             await q.edit_message_text("⏳ Refreshing the top…")
         except BadRequest:
@@ -618,9 +662,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer("🔔 Alerts ON" if newv else "🔕 Alerts OFF")
         f = await db.get_filters(chat_id)
         if origin == "filters":
-            await _show_filters(update, f)
+            await _show_filters(update, ctx, f)
         else:
-            await _show_main(update, f)
+            await _show_main(update, ctx, f)
         return
 
     if data.startswith("f:"):
@@ -637,7 +681,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await db.set_filter(chat_id, key, newv)
         await q.answer(f"{key} = {newv:g}")
-        await _show_filters(update, await db.get_filters(chat_id))
+        await _show_filters(update, ctx, await db.get_filters(chat_id))
         return
 
     if data.startswith("p:"):
@@ -649,7 +693,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                         top_n=cur.top_n)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
-            await _show_filters(update, await db.get_filters(chat_id))
+            await _show_filters(update, ctx, await db.get_filters(chat_id))
         else:
             await q.answer()
         return
@@ -736,5 +780,4 @@ def build_application() -> Application:
 
 async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(update.effective_chat.id)
-    await update.effective_message.reply_text(
-        HELP_TEXT, reply_markup=_help_kb(), parse_mode=ParseMode.HTML)
+    await _show_help(update, ctx)
