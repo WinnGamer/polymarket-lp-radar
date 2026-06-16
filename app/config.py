@@ -42,12 +42,31 @@ class Filters:
     min_price: float = 0.05        # Price: outcome midpoint lower bound
     max_price: float = 0.95        # Price: outcome midpoint upper bound
     max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)
-    min_hours_to_close: float = 6.0  # drop markets closing sooner than this (0 = ignore)
+    min_hours_to_close: float = 0.0  # drop markets closing sooner than this (0 = ignore)
     enabled: bool = True           # alerts on/off
     category: str = ""             # only this category ("" = all categories)
+    term: str = ""                 # duration group key (see TERMS); "" = any
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# Duration groups by time-to-close. key -> (label, emoji, min_hours, max_hours).
+# min_hours None = unbounded below; max_hours None = unbounded above.
+# The "open" group also captures markets with an unknown end date.
+TERMS: dict[str, tuple[str, str, float | None, float | None]] = {
+    "soon":   ("Closing soon", "⚡", None, 6.0),       # < 6h (incl. in-play / expired)
+    "short":  ("Short",        "📅", 6.0, 72.0),       # 6h – 3 days
+    "medium": ("Medium",       "🗓", 72.0, 336.0),     # 3 – 14 days
+    "long":   ("Long",         "📆", 336.0, 1440.0),   # 2 weeks – 2 months
+    "open":   ("Open-ended",   "♾", 1440.0, None),    # > 2 months / no end date
+}
+TERM_ORDER = ["soon", "short", "medium", "long", "open"]
+
+
+def term_label(key: str) -> str:
+    spec = TERMS.get(key)
+    return f"{spec[1]} {spec[0]}" if spec else "Any"
 
 
 DEFAULT_FILTERS = Filters()

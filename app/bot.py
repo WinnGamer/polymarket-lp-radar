@@ -92,8 +92,10 @@ HELP_TEXT = (
 
     "🎛 <b>Filters</b> (/filters)\n"
     "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
-    "competition. Tap 🏷 <b>Category</b> to see only one market type (e.g. just "
-    "Sports or Crypto). /presets applies a full set in one tap.\n\n"
+    "competition, min time-to-close. Tap 🗓 <b>Term</b> to see only one "
+    "duration band (⚡&lt;6h · 📅≤3d · 🗓3–14d · 📆2wk–2mo · ♾&gt;2mo) and 🏷 "
+    "<b>Category</b> for one market type (e.g. Sports or Crypto). /presets "
+    "applies a full set in one tap.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
@@ -179,6 +181,7 @@ def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     ttc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
+    term = config.term_label(f.term) if f.term else "Any"
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -187,6 +190,7 @@ def _filters_text(f) -> str:
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
         f"⏳ Min time to close: <b>{ttc}</b>\n"
+        f"🗓 Term: <b>{term}</b>\n"
         f"🏷 Category: <b>{cat}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
         "Tap −/＋ to adjust."
@@ -226,6 +230,9 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("max_competition", f"👥 comp ≤{comp}"),
         row("min_hours_to_close", f"⏳ close {ttc}"),
         [InlineKeyboardButton(
+            f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
+            callback_data="menu:term")],
+        [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
         [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
         [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
@@ -260,6 +267,20 @@ def _category_kb(f) -> InlineKeyboardMarkup:
             InlineKeyboardButton(label(names[j]), callback_data=f"c:{j}")
             for j in range(i, min(i + 2, len(names)))
         ])
+    rows.append([InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _term_kb(f) -> InlineKeyboardMarkup:
+    """Picker: 'Any' + each duration group, one per row. ✓ marks the active one."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(
+            f"🌐 Any{' ✓' if not f.term else ''}", callback_data="t:any")]
+    ]
+    for key in config.TERM_ORDER:
+        check = " ✓" if key == f.term else ""
+        rows.append([InlineKeyboardButton(
+            f"{config.term_label(key)}{check}", callback_data=f"t:{key}")])
     rows.append([InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")])
     return InlineKeyboardMarkup(rows)
 
@@ -317,6 +338,21 @@ async def _show_categories(update: Update, f) -> None:
         "🏷 <b>Category</b>\n\nShow only markets in one category, or "
         f"<b>All</b> for everything.\n\nCurrent: <b>{cur}</b>",
         _category_kb(f))
+
+
+async def _show_terms(update: Update, f) -> None:
+    cur = config.term_label(f.term) if f.term else "Any"
+    await _send_or_edit(
+        update,
+        "🗓 <b>Term</b>\n\nShow only markets in one duration band (by time "
+        "until the market closes), or <b>Any</b> for all:\n\n"
+        "⚡ <b>Closing soon</b> — &lt;6h\n"
+        "📅 <b>Short</b> — ≤3 days\n"
+        "🗓 <b>Medium</b> — 3–14 days\n"
+        "📆 <b>Long</b> — 2 weeks–2 months\n"
+        "♾ <b>Open-ended</b> — &gt;2 months / no end date\n\n"
+        f"Current: <b>{cur}</b>",
+        _term_kb(f))
 
 
 async def _show_help(update: Update) -> None:
@@ -388,9 +424,23 @@ async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if len(ctx.args) != 2:
         await update.message.reply_text(
             "Usage: /set <key> <value>\nKeys: " + ", ".join(LADDERS)
-            + ", enabled, category\nTip: use /filters for tap-to-adjust.")
+            + ", enabled, category, term\nTip: use /filters for tap-to-adjust.")
         return
     key, raw = ctx.args[0], ctx.args[1]
+    if key == "term":
+        want = raw.strip().lower()
+        if want in ("any", "all", "none", ""):
+            new_term = ""
+        elif want in config.TERMS:
+            new_term = want
+        else:
+            await update.message.reply_text(
+                "Unknown term. Options: Any, " + ", ".join(config.TERM_ORDER))
+            return
+        await db.set_term(chat_id, new_term)
+        await update.message.reply_text(
+            f"✅ term = {config.term_label(new_term) if new_term else 'Any'}")
+        return
     if key == "category":
         # accept "all"/"none"/"" to clear, or a (case-insensitive) category name
         want = raw.strip()
@@ -470,6 +520,21 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await _show_categories(update, await db.get_filters(chat_id))
         return
+    if data == "menu:term":
+        await q.answer()
+        await _show_terms(update, await db.get_filters(chat_id))
+        return
+
+    if data.startswith("t:"):
+        sel = data[2:]
+        new_term = "" if sel == "any" else sel
+        if new_term and new_term not in config.TERMS:
+            await q.answer()
+            return
+        await db.set_term(chat_id, new_term)
+        await q.answer(f"Term: {config.term_label(new_term) if new_term else 'Any'} ✅")
+        await _show_terms(update, await db.get_filters(chat_id))
+        return
 
     if data.startswith("c:"):
         sel = data[2:]
@@ -531,7 +596,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if name in PRESETS:
             cur = await db.get_filters(chat_id)
             p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category,
-                        min_hours_to_close=cur.min_hours_to_close)
+                        min_hours_to_close=cur.min_hours_to_close, term=cur.term)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
             await _show_filters(update, await db.get_filters(chat_id))

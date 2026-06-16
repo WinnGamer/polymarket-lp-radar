@@ -140,6 +140,29 @@ def coarse_pass(m: Market, f: Filters) -> bool:
     if f.min_hours_to_close > 0 and m.end_date > 0:
         if (m.end_date - time.time()) < f.min_hours_to_close * 3600:
             return False
+    # Duration group filter (single-select band by time-to-close).
+    if f.term and not matches_term(f.term, m.end_date):
+        return False
+    return True
+
+
+def matches_term(term: str, end_date: float, *, now: float | None = None) -> bool:
+    """Whether a market's ``end_date`` falls in the given duration group.
+
+    Unknown end dates (0) only match the open-ended group. Unknown term keys
+    impose no filter (return True).
+    """
+    spec = config.TERMS.get(term)
+    if spec is None:
+        return True
+    _, _, min_h, max_h = spec
+    if end_date <= 0:  # unknown close time → only "open-ended"
+        return term == "open"
+    hours = (end_date - (now if now is not None else time.time())) / 3600.0
+    if min_h is not None and hours < min_h:
+        return False
+    if max_h is not None and hours >= max_h:
+        return False
     return True
 
 
