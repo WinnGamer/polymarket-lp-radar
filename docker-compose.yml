@@ -1,0 +1,10 @@
+services:
+  lp-radar:
+    build: .
+    restart: always
+    env_file: .env
+    volumes:
+      - lpradar-data:/data
+
+volumes:
+  lpradar-data:
