@@ -81,3 +81,22 @@ Auth docs: https://docs.polymarket.com/api-reference/authentication — only nee
 
 - Owner has a Polymarket Builder profile (builder name: winngamer) with a Builder code and CLOB API keys already created in the Builders tab.
 - These are NOT needed for the detector. When the PAID phase starts, the owner will provide fresh CLOB API creds (key/secret/passphrase) and decide custodial vs non-custodial. Do not hardcode or commit any keys.
+
+## Confirmed: Polymarket's own Rewards UI column model (mirror these as the detector's filters)
+
+The official Rewards tab (polymarket.com -> Rewards) exposes exactly the fields our detector filters on. Build the filter schema 1:1 with these:
+
+| UI column | Meaning | Filter type |
+|---|---|---|
+| Max Spread | reward-eligible spread from midpoint, e.g. ±4c | market filter (`rewardsMaxSpread`) |
+| Min Shares | min order size to qualify, e.g. 20 | market filter (`rewardsMinSize`) |
+| Reward | size of the daily reward pool | market filter (`clobRewards[].rewardsDailyRate`) |
+| Comp. | competition indicator (Polymarket computes this; low = good) | market filter / ranking signal |
+| Price | outcome price (e.g. Up 50c / Down 50c) | market filter (price_range) |
+| Earnings | the logged-in user's current earnings on that market | personal, needs user address (PAID/bot /rewards) |
+| Percent | the user's % share of that market's pool | personal, needs user address |
+
+Notes:
+- Earnings + Percent are per-user (require the wallet address) — they map to the Data/Rewards user-earnings endpoints, used by the bot's /rewards and /pnl, not the detector sweep.
+- "Comp." confirms Polymarket itself surfaces a competition metric; replicate it (orderbook liquidity in the reward zone) or read it where exposed. Low competition + decent pool = the detector's highest-score signal.
+- The daily "<Asset> Up or Down on <date>?" markets are a recurring low-competition, low-pool (Reward=1) segment — good fit for low-bankroll users; the detector should surface these.
