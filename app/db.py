@@ -8,7 +8,7 @@ import aiosqlite
 from . import config
 from .config import Filters
 
-_FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
+_FILTER_COLS = ["min_lp_pool", "max_spread", "min_min_shares", "max_min_shares",
                 "min_price", "max_price", "max_competition", "enabled",
                 "top_n"]
 # Columns that must round-trip as ints (everything else is stored as REAL).
@@ -26,7 +26,8 @@ async def init() -> None:
         await db.execute(
             """CREATE TABLE IF NOT EXISTS filters (
                 chat_id INTEGER PRIMARY KEY,
-                min_lp_pool REAL, max_spread REAL, max_min_shares REAL,
+                min_lp_pool REAL, max_spread REAL,
+                min_min_shares REAL DEFAULT 0, max_min_shares REAL,
                 min_price REAL, max_price REAL, max_competition REAL,
                 enabled INTEGER,
                 category TEXT DEFAULT '',
@@ -37,6 +38,7 @@ async def init() -> None:
         # Migrations for DBs created before a column existed.
         for ddl in (
             "ALTER TABLE filters ADD COLUMN category TEXT DEFAULT ''",
+            "ALTER TABLE filters ADD COLUMN min_min_shares REAL DEFAULT 0",
             "ALTER TABLE filters ADD COLUMN term TEXT DEFAULT ''",
             "ALTER TABLE filters ADD COLUMN top_n INTEGER DEFAULT 5",
         ):

@@ -38,7 +38,8 @@ class Filters:
     """Per-user market filters. Mirrors Polymarket's Rewards UI columns."""
     min_lp_pool: float = 1.0       # Reward: min daily pool in USD
     max_spread: float = 5.0        # Max Spread: only markets requiring <= this many cents
-    max_min_shares: float = 1000.0 # Min Shares: only markets whose min order size <= this
+    min_min_shares: float = 0.0    # Min Shares lower bound (0 = off)
+    max_min_shares: float = 1000.0 # Min Shares upper bound
     min_price: float = 0.05        # Price: outcome midpoint lower bound
     max_price: float = 0.95        # Price: outcome midpoint upper bound
     max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)

@@ -130,6 +130,8 @@ def coarse_pass(m: Market, f: Filters) -> bool:
         return False
     if m.min_size > f.max_min_shares:
         return False
+    if f.min_min_shares > 0 and m.min_size < f.min_min_shares:
+        return False
     if m.price < f.min_price or m.price > f.max_price:
         return False
     if f.category and m.category != f.category:

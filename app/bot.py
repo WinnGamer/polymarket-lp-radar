@@ -113,6 +113,7 @@ HELP_TEXT = (
 LADDERS: dict[str, list[float]] = {
     "min_lp_pool": [1, 5, 10, 25, 50, 100, 200, 500, 1000],
     "max_spread": [1, 2, 3, 4, 5],
+    "min_min_shares": [0, 5, 10, 20, 50, 100, 250, 500],
     "max_min_shares": [50, 100, 250, 500, 1000, 2000, 5000],
     "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
@@ -190,7 +191,7 @@ def _filters_text(f) -> str:
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
         f"📐 Max spread: <b>≤{f.max_spread:g}¢</b>\n"
-        f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
+        f"📦 Shares: <b>{f.min_min_shares:g} – {f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
         f"🗓 Term: <b>{term}</b>\n"
@@ -227,7 +228,8 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
         row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
-        row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
+        row("min_min_shares", f"📦 sh ≥{f.min_min_shares:g}"),
+        row("max_min_shares", f"📦 sh ≤{f.max_min_shares:g}"),
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
@@ -673,6 +675,13 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         if key == "max_price" and newv <= f.min_price:
             await q.answer("Max price must stay above min")
+            return
+        # keep the shares band coherent
+        if key == "min_min_shares" and newv >= f.max_min_shares:
+            await q.answer("Min shares must stay below max")
+            return
+        if key == "max_min_shares" and newv <= f.min_min_shares:
+            await q.answer("Max shares must stay above min")
             return
         await db.set_filter(chat_id, key, newv)
         await q.answer(f"{key} = {newv:g}")
