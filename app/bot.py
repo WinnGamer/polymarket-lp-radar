@@ -13,6 +13,7 @@ for power users.
 """
 from __future__ import annotations
 
+import html
 import logging
 import secrets
 import time
@@ -179,7 +180,7 @@ def _fmt_ttc(hours: float | None) -> str:
     if hours is None:
         return ""
     if hours < 1:
-        return "<1h"
+        return "&lt;1h"  # HTML-escaped: cards render with parse_mode=HTML
     if hours < 48:
         return f"{hours:.0f}h"
     return f"{hours / 24:.0f}d"
@@ -191,7 +192,10 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     Used to pack the whole top-N into a single message (no per-card spam).
     """
     cat = f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
-    head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {o.question}"
+    # Market titles are free text (may contain <, >, &) and the card renders
+    # with parse_mode=HTML — escape so a stray '<' can't break Telegram parsing.
+    head = (f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — "
+            f"{html.escape(o.question)}")
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
