@@ -220,6 +220,23 @@ async def test_scan_fresh_forces_refresh():
 
 
 @pytest.mark.asyncio
+async def test_scan_fresh_reuses_recent_cache():
+    # A manual re-scan within SCAN_FRESH_MIN_AGE_SEC must NOT trigger a full
+    # market re-fetch — it reuses the warm cache.
+    import app.scanner as sc
+    m = make_market(pool=88.0, price=0.5)
+    sc._cached_markets = [m]
+    sc._cache_competition = {"tok_yes": 5.0}
+    sc._cache_ts = time.monotonic()  # just refreshed
+
+    pm = _make_pm()
+    result = await scan_fresh(pm, Filters())
+    pm.fetch_reward_markets.assert_not_called()
+    assert len(result) == 1
+    assert result[0].pool == 88.0
+
+
+@pytest.mark.asyncio
 async def test_scan_uses_cache_when_fresh():
     import app.scanner as sc
     m = make_market(pool=77.0, price=0.5)

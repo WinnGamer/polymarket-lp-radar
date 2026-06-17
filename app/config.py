@@ -10,6 +10,10 @@ DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
 ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID", "0"))
 MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
 SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default
+# A manual /scan ("Scan again") reuses the shared cache if it's younger than
+# this, instead of forcing a full market sweep. Keeps rapid re-scans and many
+# users from each triggering a fresh ~7k-market fetch; 20s is imperceptible.
+SCAN_FRESH_MIN_AGE_SEC = int(os.environ.get("SCAN_FRESH_MIN_AGE_SEC", "20"))
 # Re-alert the same market only after the pool changes by this fraction, or after cooldown.
 ALERT_COOLDOWN_SEC = int(os.environ.get("ALERT_COOLDOWN_SEC", "21600"))  # 6h
 POOL_CHANGE_REALERT = float(os.environ.get("POOL_CHANGE_REALERT", "0.25"))  # 25%
@@ -32,6 +36,11 @@ MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 # purely network-bound, so fetching books in parallel (bounded) makes /scan
 # many times faster without hammering the API.
 BOOK_CONCURRENCY = int(os.environ.get("BOOK_CONCURRENCY", "8"))
+
+# Event title/slug for a market barely change, so cache Gamma event_info
+# lookups this long. Avoids re-fetching the same event for every user and
+# every scan cycle (the per-card enrich pass is otherwise the heaviest Gamma load).
+EVENT_INFO_TTL_SEC = int(os.environ.get("EVENT_INFO_TTL_SEC", "3600"))  # 1h
 
 
 

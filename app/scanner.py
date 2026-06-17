@@ -295,11 +295,16 @@ async def _gather_competition(
     return dict(results)
 
 
-async def get_cached_markets(pm: Polymarket) -> tuple[list[Market], dict[str, float | None]]:
-    """Return (markets, competition_map), refreshing if the cache is stale."""
+async def get_cached_markets(
+    pm: Polymarket, max_age: float | None = None
+) -> tuple[list[Market], dict[str, float | None]]:
+    """Return (markets, competition_map), refreshing if the cache is older than
+    ``max_age`` seconds. Defaults to the normal scan-interval staleness window."""
+    if max_age is None:
+        max_age = config.SCAN_INTERVAL_SEC * 0.9
     lock = _get_lock()
     async with lock:
-        if time.monotonic() - _cache_ts > config.SCAN_INTERVAL_SEC * 0.9:
+        if time.monotonic() - _cache_ts > max_age:
             await _refresh_cache(pm)
     return _cached_markets, _cache_competition
 
@@ -325,9 +330,14 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
         comp_map.update(await _gather_competition(pm, todo))
 
 
-async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
-    """Return opportunities matching *f*, using the shared market cache."""
-    markets, comp_map = await get_cached_markets(pm)
+async def scan(pm: Polymarket, f: Filters, *,
+               max_age: float | None = None) -> list[Opportunity]:
+    """Return opportunities matching *f*, using the shared market cache.
+
+    ``max_age`` controls how stale the cache may be before a refresh; defaults
+    to the normal staleness window (see get_cached_markets).
+    """
+    markets, comp_map = await get_cached_markets(pm, max_age)
 
     candidates = [m for m in markets if coarse_pass(m, f)]
     # Make sure the markets we're about to rank have real competition data.
@@ -403,7 +413,10 @@ def dedupe_by_event(opps: list[Opportunity]) -> list[Opportunity]:
 
 
 async def scan_fresh(pm: Polymarket, f: Filters) -> list[Opportunity]:
-    """Like scan() but always forces a fresh API fetch (used by /scan command)."""
-    global _cache_ts
-    _cache_ts = 0.0  # invalidate cache
-    return await scan(pm, f)
+    """Like scan() but biased toward fresh data (used by the /scan button).
+
+    Refreshes the shared cache unless it's younger than SCAN_FRESH_MIN_AGE_SEC,
+    so rapid re-scans and many concurrent users don't each force a full
+    ~7k-market sweep. A sub-30s-old result is indistinguishable to the user.
+    """
+    return await scan(pm, f, max_age=config.SCAN_FRESH_MIN_AGE_SEC)

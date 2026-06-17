@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -98,8 +99,11 @@ def normalize(raw: dict[str, Any]) -> Market | None:
 
 
 class Polymarket:
-    def __init__(self, timeout: float = 25.0):
+    def __init__(self, timeout: float = 25.0, event_ttl: float | None = None):
         self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "lp-radar"})
+        self._event_ttl = config.EVENT_INFO_TTL_SEC if event_ttl is None else event_ttl
+        # market_slug -> (cached_at_monotonic, (event_title, event_slug))
+        self._event_cache: dict[str, tuple[float, tuple[str, str]]] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -158,23 +162,36 @@ class Polymarket:
         Used to build the /rewards deep-link (which searches by event title)
         and a clean /event/<event>/<market> page link. Returns ("","") on any
         failure so callers fall back gracefully.
+
+        Results are cached for ``self._event_ttl`` seconds (event title/slug are
+        effectively static), so the per-card enrich pass doesn't re-hit Gamma for
+        the same market on every scan and across every user. Transient failures
+        are NOT cached, so a blip is retried on the next call.
         """
         if not market_slug:
             return "", ""
+        now = time.monotonic()
+        hit = self._event_cache.get(market_slug)
+        if hit is not None and now - hit[0] < self._event_ttl:
+            return hit[1]
         try:
             r = await self._get(f"{config.GAMMA}/markets", params={"slug": market_slug})
             if r.status_code != 200:
                 return "", ""
             data = r.json()
             if not data:
-                return "", ""
-            events = data[0].get("events") or []
-            if not events:
-                return "", ""
-            ev = events[0]
-            return str(ev.get("title") or ""), str(ev.get("slug") or "")
+                result = ("", "")
+            else:
+                events = data[0].get("events") or []
+                if not events:
+                    result = ("", "")
+                else:
+                    ev = events[0]
+                    result = (str(ev.get("title") or ""), str(ev.get("slug") or ""))
         except (httpx.HTTPError, ValueError, KeyError, IndexError):
             return "", ""
+        self._event_cache[market_slug] = (now, result)
+        return result
 
     async def get_book(self, token_id: str) -> dict[str, Any] | None:
         try:

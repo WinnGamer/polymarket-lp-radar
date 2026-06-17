@@ -1,9 +1,13 @@
 """Tests for polymarket.py: normalization logic."""
 from __future__ import annotations
 
+import asyncio
+from unittest.mock import AsyncMock
+
+import httpx
 import pytest
 
-from app.polymarket import Market, _pool, _yes_token, normalize
+from app.polymarket import Market, Polymarket, _pool, _yes_token, normalize
 
 
 class TestPool:
@@ -74,3 +78,42 @@ class TestNormalize:
         raw = self._raw()
         raw["rewards"]["rates"] = []
         assert normalize(raw) is None
+
+
+def _event_resp():
+    return httpx.Response(
+        200,
+        json=[{"events": [{"title": "Big Match", "slug": "big-match"}]}],
+        request=httpx.Request("GET", "http://x"),
+    )
+
+
+class TestEventInfoCache:
+    def test_second_lookup_uses_cache(self):
+        pm = Polymarket()
+        pm._client.get = AsyncMock(return_value=_event_resp())
+        first = asyncio.run(pm.event_info("some-market"))
+        second = asyncio.run(pm.event_info("some-market"))
+        assert first == ("Big Match", "big-match")
+        assert second == first
+        pm._client.get.assert_awaited_once()  # cached on second call
+
+    def test_expired_cache_refetches(self):
+        pm = Polymarket(event_ttl=0.0)  # everything is immediately stale
+        pm._client.get = AsyncMock(return_value=_event_resp())
+        asyncio.run(pm.event_info("some-market"))
+        asyncio.run(pm.event_info("some-market"))
+        assert pm._client.get.await_count == 2
+
+    def test_transient_failure_not_cached(self):
+        pm = Polymarket()
+        err = httpx.Response(500, request=httpx.Request("GET", "http://x"))
+        # first call: persistent 5xx -> returns ("","") and must NOT cache;
+        # second call: success -> should hit the network again and succeed
+        pm._client.get = AsyncMock(side_effect=[err, err, err, _event_resp()])
+        from unittest.mock import patch
+        with patch("asyncio.sleep", new=AsyncMock()):
+            first = asyncio.run(pm.event_info("m"))
+            second = asyncio.run(pm.event_info("m"))
+        assert first == ("", "")
+        assert second == ("Big Match", "big-match")
