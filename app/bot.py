@@ -300,12 +300,6 @@ def _term_kb(f) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _back_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("🏠 Menu", callback_data="menu:main")]]
-    )
-
-
 def _help_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🔍 Scan now", callback_data="act:scan"),

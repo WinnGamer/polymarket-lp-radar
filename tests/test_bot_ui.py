@@ -129,7 +129,7 @@ class TestKeyboards:
 
     def test_enrich_head_scales_with_top_n(self):
         assert _enrich_head(5) == DEDUPE_HEAD          # small N keeps the floor
-        assert _enrich_head(20) == 40                  # large N widens the pool
+        assert _enrich_head(20) == 100                 # large N widens the pool (max(50, 20*5))
 
     def test_term_kb_marks_active_and_lists_all(self):
         kb = _term_kb(Filters(term="long"))
@@ -152,7 +152,7 @@ class TestTimeToClose:
 
     def test_fmt_ttc_bands(self):
         assert _fmt_ttc(None) == ""
-        assert _fmt_ttc(0.5) == "<1h"
+        assert _fmt_ttc(0.5) == "&lt;1h"  # HTML-escaped for safe embedding in HTML messages
         assert _fmt_ttc(5) == "5h"
         assert _fmt_ttc(72) == "3d"
 

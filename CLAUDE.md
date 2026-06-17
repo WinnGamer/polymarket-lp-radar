@@ -21,10 +21,10 @@ Full spec, scoring math, architecture, and roadmap live in **`PLAN.md`** (writte
 
 ## Verified API facts (don't re-discover these)
 
-All from the **public** Gamma API — no auth needed for the detector.
+No auth needed for the detector — all endpoints are public.
 
-- Markets endpoint: `GET https://gamma-api.polymarket.com/markets?closed=false&limit=500&offset=N` (paginate with offset; CLOB alternative uses cursor and returns ~1000/page).
-- Reward fields on each market object:
+- **Markets endpoint used by the detector:** CLOB `GET /sampling-markets` (cursor-paginated, active reward config inline — see BUILD STATUS UPDATE below). Gamma `GET /markets` is NOT used by the code: it caps `limit` at 100 and lacks reward fields. Documented here for reference only.
+- Reward fields on each market object (Gamma naming, mirrored in CLOB `/sampling-markets`):
   - `clobRewards`: array of `{ rewardsDailyRate, startDate, endDate, ... }`. **Daily pool = sum of rewardsDailyRate for entries active today.** (e.g. WC-winner markets ~$976/day.)
   - `rewardsMinSize`: min order size in shares (e.g. 200) to qualify.
   - `rewardsMaxSpread`: max spread from midpoint in cents (e.g. 4.5) within which orders score.
@@ -101,7 +101,7 @@ Notes:
 - "Comp." confirms Polymarket itself surfaces a competition metric; replicate it (orderbook liquidity in the reward zone) or read it where exposed. Low competition + decent pool = the detector's highest-score signal.
 - The daily "<Asset> Up or Down on <date>?" markets are a recurring low-competition, low-pool (Reward=1) segment — good fit for low-bankroll users; the detector should surface these.
 
-## BUILD STATUS UPDATE (2026-06-16) — Free MVP detector is built
+## BUILD STATUS UPDATE (2026-06-17) — Free MVP detector is built
 
 The Free detector is implemented in Python under `app/` and committed. Validated against live API (7,186 reward markets enumerated; filters + competition + scoring working).
 
