@@ -60,6 +60,23 @@ class TestOppCard:
         block = _opp_block(self._opp(), 1)
         assert "≤2¢" in block  # 2.5 -> 2
 
+    def test_sub_hour_close_is_html_escaped(self):
+        # A market closing in <1h must not emit a bare "<1h": the card renders
+        # with parse_mode=HTML and Telegram reads "<1h" as an opening tag,
+        # failing the whole send. Must be the escaped "&lt;1h".
+        o = self._opp()
+        o.end_date = time.time() + 1800  # 30 min -> hours_to_close < 1
+        block = _opp_block(o, 1)
+        assert "&lt;1h" in block
+        assert "<1h" not in block
+
+    def test_market_title_is_html_escaped(self):
+        o = self._opp()
+        o.question = "Will A < B & win?"
+        block = _opp_block(o, 1)
+        assert "Will A &lt; B &amp; win?" in block
+        assert "A < B" not in block
+
     def test_opps_message_packs_all_in_one(self):
         opps = [self._opp(slug=f"m{i}") for i in range(5)]
         msg = _opps_message(opps, "🎯 <b>Top 5</b>")
@@ -155,7 +172,7 @@ class TestTimeToClose:
 
     def test_fmt_ttc_bands(self):
         assert _fmt_ttc(None) == ""
-        assert _fmt_ttc(0.5) == "<1h"
+        assert _fmt_ttc(0.5) == "&lt;1h"  # HTML-escaped for parse_mode=HTML cards
         assert _fmt_ttc(5) == "5h"
         assert _fmt_ttc(72) == "3d"
 
