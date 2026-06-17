@@ -145,6 +145,13 @@ class TestEstimateDaily:
         # min_size 0 is treated as 1 share, no div-by-zero
         assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(25.0)
 
+    def test_unknown_more_pessimistic_than_confirmed_empty(self):
+        # n/a (None) assumes more competition than a confirmed-empty book (0),
+        # so its estimated earnings are lower.
+        na = estimate_daily(1000.0, None, 250.0)
+        empty = estimate_daily(1000.0, 0.0, 250.0)
+        assert na < empty
+
 
 class TestDisplayCompetition:
     def _opp(self, competition, min_size=100.0):
@@ -334,6 +341,14 @@ class TestRating:
         big = compute_rating(800, 200, 100, 0.5, 4, competition=50)
         tiny = compute_rating(8, 2, 100, 0.5, 4, competition=50)
         assert big > tiny
+
+    def test_na_market_rates_below_confirmed_empty_market(self):
+        # Same market, but one's competition is measured-empty and the other's
+        # is unknown — the unknown one must rate lower (caution about no data).
+        pool, ms = 1000.0, 250.0
+        na = compute_rating(pool, estimate_daily(pool, None, ms), ms, 0.5, 4, None)
+        empty = compute_rating(pool, estimate_daily(pool, 0.0, ms), ms, 0.5, 4, 0.0)
+        assert na < empty
 
     def test_tiers_ordered(self):
         assert rating_tier(95)[0] == "S"

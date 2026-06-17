@@ -96,7 +96,7 @@ HELP_TEXT = (
     "(more = smaller cut for you). Three states:\n"
     "   <b>N sh (live)</b> — measured from the live orderbook\n"
     "   <b>low</b> — book checked, (almost) nothing in the zone\n"
-    "   <b>n/a</b> — not measured yet (no live data)\n"
+    "   <b>n/a</b> — not measured yet (no live data) — rated cautiously\n"
     "• <b>⏳ / ♾</b> — time until market closes, or no end date\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"

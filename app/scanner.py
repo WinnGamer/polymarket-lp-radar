@@ -241,11 +241,19 @@ def effective_competition(competition: float | None, min_size: float) -> float:
     zone (thin book / momentary snapshot), which previously made the model
     hand you the *entire* pool — wildly optimistic. So we always add a baseline
     of ``ASSUMED_COMPETITORS`` minimum-size makers on top of whatever we
-    measured. When competition is unknown (book not fetched), we fall back to
-    that baseline alone rather than assuming you're unopposed.
+    measured.
+
+    Unknown competition (book not fetched, the "n/a" cards) is treated MORE
+    cautiously than a *confirmed* empty book: not having looked is not evidence
+    of low competition, so we assume a higher baseline
+    (``ASSUMED_COMPETITORS_UNKNOWN``). This flows through estimate_daily into
+    efficiency, earning and share, so n/a markets rank below otherwise-identical
+    markets we actually measured as empty.
     """
     size = max(min_size, 1.0)
-    measured = competition if competition and competition > 0 else 0.0
+    if competition is None:
+        return size * config.ASSUMED_COMPETITORS_UNKNOWN
+    measured = competition if competition > 0 else 0.0
     return measured + size * config.ASSUMED_COMPETITORS
 
 

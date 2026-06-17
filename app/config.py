@@ -30,6 +30,10 @@ MAX_BOOKS_PER_SCAN = int(os.environ.get("MAX_BOOKS_PER_SCAN", "40"))
 # all"), assume you still share the pool with this many minimum-size makers,
 # and never assume you capture more than MAX_CAPTURE of the pool.
 ASSUMED_COMPETITORS = float(os.environ.get("ASSUMED_COMPETITORS", "3"))
+# Unknown competition (book not fetched — the "n/a" cards) is treated more
+# cautiously than a *confirmed* empty book: not having looked isn't evidence of
+# low competition, so assume a higher baseline. Guess pending scan_log tuning.
+ASSUMED_COMPETITORS_UNKNOWN = float(os.environ.get("ASSUMED_COMPETITORS_UNKNOWN", "6"))
 MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 
 # How many orderbook fetches may run concurrently. The competition pass is
