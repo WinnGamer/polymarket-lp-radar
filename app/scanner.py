@@ -11,13 +11,15 @@ from .config import Filters
 from .polymarket import Market, Polymarket
 
 # --- LP Rating ------------------------------------------------------------
-# A single 0–100 "how good is this LP play" score — our price/quality index,
-# in the spirit of an HLTV Rating. It blends five signals:
+# A single 0–100 "how good is this LP play" score. It blends five signals:
 #   • efficiency  — estimated daily return on the capital you must post
 #   • earning     — absolute $/day on offer
 #   • share       — how much of the pool you actually capture (low competition)
 #   • spread_room — wider eligible band = easier/safer to stay qualified
 #   • access      — low capital barrier (friendly to small bankrolls)
+#
+# efficiency and earning are both multiplied by a horizon weight (0..1) so
+# markets closing in hours rank below equally-attractive long-running ones.
 RATING_WEIGHTS = {
     "efficiency": 0.40,
     "earning": 0.24,
@@ -35,6 +37,11 @@ RATING_TIERS = [
     (0.0, "D", "⚪"),
 ]
 
+# horizon_weight saturates at this many days — beyond it there's no bonus.
+_HORIZON_SAT_DAYS = 3.0
+# Markets with unknown end_date get this neutral weight.
+_HORIZON_UNKNOWN = 0.85
+
 
 def _sat(x: float, k: float) -> float:
     """Smooth saturating curve 0..1 (≈0.63 at x==k), diminishing returns."""
@@ -43,17 +50,38 @@ def _sat(x: float, k: float) -> float:
     return 1.0 - math.exp(-max(x, 0.0) / k)
 
 
+def _horizon_weight(end_date: float, *, now: float | None = None) -> float:
+    """Time-remaining factor (0..1) applied to earnings-based rating components.
+
+    A market closing in minutes has near-zero time to accumulate rewards —
+    even a fat daily pool is almost worthless. Markets with 7+ days remaining
+    receive no penalty; the curve tapers smoothly toward 0 as close-time nears.
+    Unknown end dates get a small discount vs. a confirmed long-running market.
+    """
+    if end_date <= 0:
+        return _HORIZON_UNKNOWN
+    t = now if now is not None else time.time()
+    days = max((end_date - t) / 86400.0, 0.0)
+    return _sat(days, _HORIZON_SAT_DAYS)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
-                   competition: float | None) -> float:
-    """Composite 0–100 LP rating. Robust to unknown competition."""
+                   competition: float | None,
+                   end_date: float = 0.0) -> float:
+    """Composite 0–100 LP rating. Robust to unknown competition and end date."""
     size = max(min_size, 1.0)
     capital = max(size * max(price, 0.0), 1.0)        # $ you must post (proxy)
+    hw = _horizon_weight(end_date)
+
     efficiency = _sat(est_daily / capital, 0.04)       # daily ROI on capital
     # A huge ROI on pennies isn't a real opportunity — dampen efficiency when
     # the absolute dollars on offer are tiny.
     efficiency *= 0.40 + 0.60 * _sat(est_daily, 40.0)
-    earning = _sat(est_daily, 150.0)                   # absolute $/day power
+    efficiency *= hw                                   # penalise near-expiry
+
+    earning = _sat(est_daily, 150.0) * hw              # absolute $/day, time-adjusted
+
     # Your realistic cut of the pool, sharing with other LPs (same model as
     # estimate_daily) — normalised onto 0..1 against the MAX_CAPTURE ceiling so
     # a near-zero orderbook snapshot no longer reads as "you own the pool".
@@ -313,7 +341,7 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
                 competition=comp,
                 est_daily=est,
                 rating=compute_rating(m.pool, est, m.min_size, m.price,
-                                      m.max_spread, comp),
+                                      m.max_spread, comp, m.end_date),
                 category=m.category,
                 end_date=m.end_date,
             )

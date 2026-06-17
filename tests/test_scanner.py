@@ -230,7 +230,26 @@ async def test_scan_filters_by_max_competition():
 # LP Rating
 # ---------------------------------------------------------------------------
 
-from app.scanner import compute_rating, rating_tier  # noqa: E402
+from app.scanner import compute_rating, rating_tier, _horizon_weight  # noqa: E402
+
+
+class TestHorizonWeight:
+    def test_unknown_end_date_is_neutral(self):
+        assert _horizon_weight(0) == pytest.approx(0.85)
+
+    def test_closing_in_one_hour_is_near_zero(self):
+        soon = time.time() + 3600
+        assert _horizon_weight(soon) < 0.15
+
+    def test_closing_in_two_weeks_is_near_one(self):
+        far = time.time() + 14 * 86400
+        assert _horizon_weight(far) > 0.95
+
+    def test_longer_horizon_scores_higher(self):
+        now = time.time()
+        short = _horizon_weight(now + 1 * 86400)
+        long_ = _horizon_weight(now + 10 * 86400)
+        assert long_ > short
 
 
 class TestRating:
@@ -255,8 +274,14 @@ class TestRating:
     def test_unknown_competition_is_discounted(self):
         known = compute_rating(300, 150, 100, 0.5, 4, competition=100)
         unknown = compute_rating(300, 150, 100, 0.5, 4, competition=None)
-        # neutral share + 0.92 confidence factor -> should not beat a clean known score
         assert unknown <= known + 5
+
+    def test_near_expiry_rates_much_lower_than_long_running(self):
+        far = time.time() + 14 * 86400
+        near = time.time() + 1 * 3600
+        r_far = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=far)
+        r_near = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=near)
+        assert r_far > r_near * 3  # at least 3× penalty for closing in 1h
 
     def test_tiers_ordered(self):
         assert rating_tier(95)[0] == "S"
