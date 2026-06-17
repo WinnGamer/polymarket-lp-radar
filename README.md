@@ -5,9 +5,9 @@
 ## What it does
 
 1. **Full sweep** — paginates the CLOB `GET /sampling-markets` feed (the canonical LP-reward list), keeping markets with an active reward pool (`rewards.rates[].rewards_daily_rate > 0`).
-2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, max competition, plus **duration (Term)** and an optional **min time-to-close** floor, category, alerts on/off.
-3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and estimates how much resting size already sits inside the reward zone (`max_spread` from the midpoint).
-4. **Opportunity score** — a 0–100 rating blending reward efficiency, expected earning, your share, spread cost, and access (min-size/price). Tiers: S 🔥 / A 🟢 / B 🔵 / C 🟡 / D ⚪.
+2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, max competition, **min rating**, plus **duration (Term)** and an optional **min time-to-close** floor, category, alerts on/off.
+3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and sums the resting size inside the reward zone (within `max_spread` of the **live midpoint** `(bestBid+bestAsk)/2`). Shown per card as `live` (measured), `thin book` (none in zone), or `~est` (not yet measured).
+4. **Opportunity score** — a 0–100 rating blending capital efficiency, pool size (the prize), your share vs competition, spread room, and entry cost — with markets closing soon penalised so a fat pool that expires in hours doesn't rank high. Tiers: S 🔥 / A 🟢 / B 🔵 / C 🟡 / D ⚪.
 5. **Alerts** — pushes new/changed opportunities to Telegram on a periodic sweep, deduped per event so it never floods.
 
 ## Status

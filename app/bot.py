@@ -100,8 +100,8 @@ HELP_TEXT = (
 
     "⭐ <b>The Rating (0–100)</b>\n"
     "🔥 80+ <b>S</b> · 🟢 66+ <b>A</b> · 🔵 52+ <b>B</b> · 🟡 38+ <b>C</b> · ⚪ &lt;38 <b>D</b>\n\n"
-    "Blends: ROI on posted capital (40%), raw $/day (24%), your share of the "
-    "pool vs competition (18%), spread width (9%), entry size (9%).\n"
+    "Blends: ROI on posted capital (40%), pool size / prize (24%), your share "
+    "of the pool vs competition (18%), spread width (9%), low entry cost (9%).\n"
     "Markets closing soon are penalised — a market closing in 2 hours scores "
     "near zero even with a large pool.\n\n"
 
