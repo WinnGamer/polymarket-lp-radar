@@ -62,7 +62,3 @@ def categorize(tags) -> str:
 def emoji_for(name: str) -> str:
     return _EMOJI.get(name, "📌")
 
-
-def is_valid(name: str) -> bool:
-    """True for a usable filter value ('' = all, or a known category)."""
-    return name == ALL or name in CATEGORY_NAMES

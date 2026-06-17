@@ -109,12 +109,16 @@ class TestKeyboards:
         assert _step_filter("top_n", 20, +1) == 20   # clamps at top
         assert _step_filter("top_n", 5, -1) == 5      # clamps at bottom
 
-    def test_filters_kb_has_top_n_and_no_close_row(self):
+    def test_filters_kb_has_top_n_and_close_row(self):
         flat = [b.text for row in _filters_kb(Filters(top_n=15)).inline_keyboard
                 for b in row]
         assert any("Top: 15" in t for t in flat)
-        # the standalone min-time-to-close stepper row is gone (Term owns duration)
-        assert not any("close" in t.lower() for t in flat)
+        assert any("Min close" in t for t in flat)
+        # shows "off" when zero, hours otherwise
+        assert any("off" in t for t in flat)
+        flat_on = [b.text for row in _filters_kb(Filters(top_n=5, min_hours_to_close=24)).inline_keyboard
+                   for b in row]
+        assert any("≥24h" in t for t in flat_on)
 
     def test_filters_text_shows_top_and_hides_off_min_hours(self):
         txt = _filters_text(Filters(top_n=20, min_hours_to_close=0))

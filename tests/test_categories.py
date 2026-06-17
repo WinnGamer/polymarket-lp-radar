@@ -33,11 +33,6 @@ class TestCategorize:
         assert categories.categorize(None) == "Other"
         assert categories.categorize([]) == "Other"
 
-    def test_is_valid(self):
-        assert categories.is_valid("")          # all
-        assert categories.is_valid("Sports")
-        assert not categories.is_valid("Nope")
-
 
 class TestCategoryFilter:
     def test_no_category_filter_passes_all(self):

@@ -244,6 +244,8 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
+        row("min_hours_to_close",
+            f"⏳ Min close: {'off' if f.min_hours_to_close == 0 else f'≥{f.min_hours_to_close:g}h'}"),
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
@@ -598,6 +600,11 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # --- admin commands -----------------------------------------------------
 
+_ADMIN_DEL_KB = InlineKeyboardMarkup([[
+    InlineKeyboardButton("🗑 Delete", callback_data="admin:del")
+]])
+
+
 def _gen_code() -> str:
     return secrets.token_hex(4).upper()  # e.g. "A3F7B29C"
 
@@ -615,7 +622,8 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 n = max(1, min(20, int(ctx.args[1])))
             except ValueError:
-                await update.message.reply_text("Usage: /admin invite [n]")
+                await update.message.reply_text("Usage: /admin invite [n]",
+                                                reply_markup=_ADMIN_DEL_KB)
                 return
         codes = [_gen_code() for _ in range(n)]
         await db.create_invite_codes(codes)
@@ -623,12 +631,13 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         lines = "\n".join(f"<code>{c}</code>" for c in codes)
         await update.message.reply_text(
             f"✅ Generated {n} code(s) ({total}/{config.MAX_USERS} spots used):\n\n{lines}",
-            parse_mode=ParseMode.HTML)
+            parse_mode=ParseMode.HTML, reply_markup=_ADMIN_DEL_KB)
         return
 
     if subcmd == "revoke":
         if len(ctx.args) < 2:
-            await update.message.reply_text("Usage: /admin revoke <code_or_chat_id>")
+            await update.message.reply_text("Usage: /admin revoke <code_or_chat_id>",
+                                            reply_markup=_ADMIN_DEL_KB)
             return
         arg = ctx.args[1]
         try:
@@ -643,7 +652,8 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             else:
                 msg = f"✅ Revoked code <code>{arg.upper()}</code>" + (
                     f" (was used by {uid})." if uid else " (unused).")
-        await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
+        await update.message.reply_text(msg, parse_mode=ParseMode.HTML,
+                                        reply_markup=_ADMIN_DEL_KB)
         return
 
     if subcmd == "users":
@@ -658,14 +668,16 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if unused:
             lines.append(f"\n<b>Unused codes ({len(unused)}):</b>")
             lines += [f"  <code>{c}</code>" for c in unused]
-        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
+                                        reply_markup=_ADMIN_DEL_KB)
         return
 
     await update.message.reply_text(
         "Admin commands:\n"
         "/admin invite [n] — generate n invite codes\n"
         "/admin revoke <code|chat_id> — revoke access\n"
-        "/admin users — list users and codes")
+        "/admin users — list users and codes",
+        reply_markup=_ADMIN_DEL_KB)
 
 
 # --- callback router ----------------------------------------------------
@@ -680,6 +692,15 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
     if data == "noop":
         await q.answer()
+        return
+
+    if data == "admin:del":
+        await q.answer()
+        if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
+            try:
+                await q.message.delete()
+            except BadRequest:
+                pass
         return
 
     if data == "menu:main":
