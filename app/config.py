@@ -7,6 +7,8 @@ from dataclasses import dataclass, asdict
 # --- runtime config (from env) ---
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
+ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID", "0"))
+MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
 SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default
 # Re-alert the same market only after the pool changes by this fraction, or after cooldown.
 ALERT_COOLDOWN_SEC = int(os.environ.get("ALERT_COOLDOWN_SEC", "21600"))  # 6h

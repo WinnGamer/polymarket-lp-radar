@@ -14,6 +14,7 @@ for power users.
 from __future__ import annotations
 
 import logging
+import secrets
 from dataclasses import replace
 
 from telegram import (
@@ -47,6 +48,13 @@ MAIN_TEXT = (
     "I watch every market with an active LP reward pool and ping you when one "
     "matches your filters. Read-only — no wallet, no keys.\n\n"
     "Pick an option below 👇"
+)
+
+INVITE_ONLY_TEXT = (
+    "🔒 <b>LP Radar is invite-only.</b>\n\n"
+    "Enter your invite code:\n"
+    "<code>/start YOUR_CODE</code>\n\n"
+    "Don't have a code? This is a closed beta."
 )
 
 PRESETS_TEXT = (
@@ -308,6 +316,21 @@ def _help_kb() -> InlineKeyboardMarkup:
     ])
 
 
+# --- access gate --------------------------------------------------------
+
+async def _gate(update: Update) -> bool:
+    """Return True if the user is allowed. Otherwise reply and return False."""
+    if await db.is_user_allowed(update.effective_chat.id):
+        return True
+    if update.callback_query:
+        await update.callback_query.answer(
+            "🔒 Invite-only. Send /start <code>", show_alert=True)
+    else:
+        await update.effective_message.reply_text(
+            INVITE_ONLY_TEXT, parse_mode=ParseMode.HTML)
+    return False
+
+
 # --- screen helpers (work for both fresh messages and callback edits) ---
 
 async def _send_or_edit(update: Update, text: str, kb: InlineKeyboardMarkup) -> None:
@@ -437,6 +460,37 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
+    code = ctx.args[0].strip() if ctx.args else ""
+
+    if code:
+        result = await db.use_invite_code(code, chat_id)
+        if result == "ok":
+            await db.upsert_user(chat_id)
+            f = await db.get_filters(chat_id)
+            await update.effective_message.reply_text(
+                "✅ <b>Access granted!</b> Welcome to LP Radar.\n\n" + MAIN_TEXT,
+                reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
+            return
+        if result == "already_member":
+            pass  # fall through to normal welcome below
+        elif result == "invalid":
+            await update.effective_message.reply_text(
+                "❌ Invalid invite code. Check for typos and try again.")
+            return
+        elif result == "used":
+            await update.effective_message.reply_text(
+                "❌ This invite code has already been used.")
+            return
+        elif result == "full":
+            await update.effective_message.reply_text(
+                "❌ Beta is full — no spots left right now.")
+            return
+
+    if not await db.is_user_allowed(chat_id):
+        await update.effective_message.reply_text(
+            INVITE_ONLY_TEXT, parse_mode=ParseMode.HTML)
+        return
+
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
     await update.effective_message.reply_text(
@@ -444,6 +498,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
@@ -452,6 +508,8 @@ async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     await update.effective_message.reply_text(
@@ -459,6 +517,8 @@ async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     if len(ctx.args) != 2:
@@ -512,6 +572,8 @@ async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def _toggle(update: Update, enabled: bool) -> None:
+    if not await _gate(update):
+        return
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     await db.set_filter(chat_id, "enabled", float(enabled))
@@ -527,14 +589,90 @@ async def cmd_resume(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     await _do_scan(chat_id, ctx)
 
 
+# --- admin commands -----------------------------------------------------
+
+def _gen_code() -> str:
+    return secrets.token_hex(4).upper()  # e.g. "A3F7B29C"
+
+
+async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    if not config.ADMIN_CHAT_ID or chat_id != config.ADMIN_CHAT_ID:
+        return  # silently ignore for non-admins
+
+    subcmd = ctx.args[0].lower() if ctx.args else ""
+
+    if subcmd == "invite":
+        n = 1
+        if len(ctx.args) > 1:
+            try:
+                n = max(1, min(20, int(ctx.args[1])))
+            except ValueError:
+                await update.message.reply_text("Usage: /admin invite [n]")
+                return
+        codes = [_gen_code() for _ in range(n)]
+        await db.create_invite_codes(codes)
+        total = await db.count_allowed_users()
+        lines = "\n".join(f"<code>{c}</code>" for c in codes)
+        await update.message.reply_text(
+            f"✅ Generated {n} code(s) ({total}/{config.MAX_USERS} spots used):\n\n{lines}",
+            parse_mode=ParseMode.HTML)
+        return
+
+    if subcmd == "revoke":
+        if len(ctx.args) < 2:
+            await update.message.reply_text("Usage: /admin revoke <code_or_chat_id>")
+            return
+        arg = ctx.args[1]
+        try:
+            # treat purely-numeric arg as chat_id
+            cid = int(arg)
+            removed = await db.revoke_by_chat_id(cid)
+            msg = f"✅ Revoked access for {cid}." if removed else f"No access found for {cid}."
+        except ValueError:
+            uid = await db.revoke_by_code(arg.upper())
+            if uid is None:
+                msg = "Code not found."
+            else:
+                msg = f"✅ Revoked code <code>{arg.upper()}</code>" + (
+                    f" (was used by {uid})." if uid else " (unused).")
+        await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
+        return
+
+    if subcmd == "users":
+        total = await db.count_allowed_users()
+        codes = await db.list_invite_codes()
+        used = [(c, uid) for c, _, uid, _ in codes if uid]
+        unused = [c for c, _, uid, _ in codes if not uid]
+        lines = [f"👥 <b>{total}/{config.MAX_USERS}</b> spots used\n"]
+        if used:
+            lines.append("<b>Active users:</b>")
+            lines += [f"  <code>{c}</code> → {uid}" for c, uid in used]
+        if unused:
+            lines.append(f"\n<b>Unused codes ({len(unused)}):</b>")
+            lines += [f"  <code>{c}</code>" for c in unused]
+        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+        return
+
+    await update.message.reply_text(
+        "Admin commands:\n"
+        "/admin invite [n] — generate n invite codes\n"
+        "/admin revoke <code|chat_id> — revoke access\n"
+        "/admin users — list users and codes")
+
+
 # --- callback router ----------------------------------------------------
 
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     q = update.callback_query
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
@@ -723,6 +861,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("menu", cmd_start))
     app.add_handler(CommandHandler("help", _help_cmd))
+    app.add_handler(CommandHandler("admin", cmd_admin))
     app.add_handler(CommandHandler("filters", cmd_filters))
     app.add_handler(CommandHandler("presets", cmd_presets))
     app.add_handler(CommandHandler("set", cmd_set))
@@ -735,6 +874,8 @@ def build_application() -> Application:
 
 
 async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _gate(update):
+        return
     await db.upsert_user(update.effective_chat.id)
     await update.effective_message.reply_text(
         HELP_TEXT, reply_markup=_help_kb(), parse_mode=ParseMode.HTML)
