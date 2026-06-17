@@ -154,17 +154,18 @@ class TestDisplayCompetition:
             competition=competition, est_daily=1.0,
         )
 
-    def test_known_competition_shows_exact(self):
-        assert self._opp(500).display_competition == "500 sh"
+    def test_known_competition_shows_live(self):
+        assert self._opp(500).display_competition == "500 sh (live)"
 
-    def test_unknown_shows_tilde_assumed(self):
+    def test_unknown_shows_tilde_assumed_est(self):
         # ASSUMED_COMPETITORS=3, min_size=100 → assumed = 300
         label = self._opp(None, min_size=100).display_competition
         assert label.startswith("~")
         assert "300" in label
+        assert "(est)" in label
 
-    def test_zero_competition_shows_zero(self):
-        assert self._opp(0).display_competition == "0 sh"
+    def test_zero_competition_shows_thin_book(self):
+        assert self._opp(0).display_competition == "low — thin book"
 
 
 class TestDisplaySpread:

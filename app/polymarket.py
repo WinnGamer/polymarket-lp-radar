@@ -63,6 +63,27 @@ def _parse_end(value: Any) -> float:
         return 0.0
 
 
+def _best_price(levels: list[dict[str, Any]], pick) -> float | None:
+    """Best price across one book side (pick=max for bids, min for asks)."""
+    prices = []
+    for lvl in levels:
+        try:
+            prices.append(float(lvl["price"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return pick(prices) if prices else None
+
+
+def _midpoint(bids: list[dict[str, Any]], asks: list[dict[str, Any]],
+              fallback: float) -> float:
+    """Live midpoint (best_bid + best_ask)/2; ``fallback`` if a side is empty."""
+    best_bid = _best_price(bids, max)
+    best_ask = _best_price(asks, min)
+    if best_bid is not None and best_ask is not None:
+        return (best_bid + best_ask) / 2.0
+    return fallback
+
+
 def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:
     for t in tokens:
         if str(t.get("outcome", "")).lower() == "yes":
@@ -206,6 +227,15 @@ class Polymarket:
         """Total share size resting within max_spread of the midpoint.
 
         Our replica of Polymarket's "Comp." column. Lower = less crowded.
+
+        The reward zone is centred on the *live* midpoint computed from the
+        book we just fetched — (best_bid + best_ask) / 2 — not on the market's
+        snapshot price, which can be stale or a last-trade price and would slide
+        the window off the real zone (counting the wrong levels). Falls back to
+        the snapshot price only when one side of the book is empty.
+
+        Returns None when there's no orderbook data (book fetch failed / no
+        token), 0.0 when the book is fetched but nothing rests in the zone.
         """
         if m.max_spread <= 0 or not m.token_id_yes:
             return None
@@ -213,14 +243,17 @@ class Polymarket:
         book = await self.get_book(m.token_id_yes)
         if not book:
             return None
+        bids = book.get("bids") or []
+        asks = book.get("asks") or []
+        center = _midpoint(bids, asks, m.price)
         total = 0.0
-        for side in ("bids", "asks"):
-            for lvl in book.get(side, []):
+        for levels in (bids, asks):
+            for lvl in levels:
                 try:
                     price = float(lvl["price"])
                     size = float(lvl["size"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if abs(price - m.price) <= band:
+                if abs(price - center) <= band:
                     total += size
         return total

@@ -153,11 +153,18 @@ class Opportunity:
 
     @property
     def display_competition(self) -> str:
-        """Competition label for UI: measured value or assumed estimate (~)."""
-        if self.competition is not None:
-            return f"{self.competition:,.0f} sh"
-        assumed = self.min_size * config.ASSUMED_COMPETITORS
-        return f"~{assumed:,.0f} sh"
+        """Competition label for UI — three explicit, honest states:
+
+        * live   — measured resting size from the orderbook
+        * thin   — book fetched but nothing rests in the reward zone
+        * est    — book not fetched; assumed floor (min_size × ASSUMED_COMPETITORS)
+        """
+        if self.competition is None:
+            assumed = self.min_size * config.ASSUMED_COMPETITORS
+            return f"~{assumed:,.0f} sh (est)"
+        if self.competition <= 0:
+            return "low — thin book"
+        return f"{self.competition:,.0f} sh (live)"
 
     @property
     def tier(self) -> str:

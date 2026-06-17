@@ -88,6 +88,46 @@ def _event_resp():
     )
 
 
+class TestCompetitionInZone:
+    def _mkt(self, price=0.50, max_spread=2.0, min_size=100.0):
+        return Market(condition_id="c", question="q", slug="s", pool=10.0,
+                      max_spread=max_spread, min_size=min_size, price=price,
+                      token_id_yes="t")
+
+    def test_centers_on_live_midpoint_not_snapshot_price(self):
+        # snapshot price says 0.50, but the live book sits around 0.60.
+        # mid = (0.59+0.61)/2 = 0.60, band 0.02 → window [0.58, 0.62]: both in.
+        # Centred (wrongly) on 0.50 the window would be [0.48,0.52]: both out.
+        book = {"bids": [{"price": "0.59", "size": "100"}],
+                "asks": [{"price": "0.61", "size": "200"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        total = asyncio.run(pm.competition_in_zone(self._mkt(price=0.50)))
+        assert total == 300.0  # both levels fall in the mid-centred window
+
+    def test_levels_outside_zone_excluded(self):
+        book = {"bids": [{"price": "0.40", "size": "999"}],   # far below mid
+                "asks": [{"price": "0.605", "size": "70"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        # mid = (0.40+0.605)/2 = 0.5025, band 0.02 → window [0.4825, 0.5225]
+        total = asyncio.run(pm.competition_in_zone(self._mkt(price=0.50)))
+        assert total == 0.0  # neither level lands in the zone
+
+    def test_falls_back_to_price_when_one_side_empty(self):
+        book = {"bids": [], "asks": [{"price": "0.51", "size": "80"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        # no bids → centre on snapshot price 0.50, band 0.02 → 0.51 is in-zone
+        total = asyncio.run(pm.competition_in_zone(self._mkt(price=0.50)))
+        assert total == 80.0
+
+    def test_no_book_returns_none(self):
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=None)
+        assert asyncio.run(pm.competition_in_zone(self._mkt())) is None
+
+
 class TestEventInfoCache:
     def test_second_lookup_uses_cache(self):
         pm = Polymarket()
