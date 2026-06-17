@@ -146,6 +146,27 @@ class TestEstimateDaily:
         assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(25.0)
 
 
+class TestDisplayCompetition:
+    def _opp(self, competition, min_size=100.0):
+        return Opportunity(
+            condition_id="x", question="q", slug="s", pool=1.0,
+            max_spread=3.0, min_size=min_size, price=0.5,
+            competition=competition, est_daily=1.0,
+        )
+
+    def test_known_competition_shows_exact(self):
+        assert self._opp(500).display_competition == "500 sh"
+
+    def test_unknown_shows_tilde_assumed(self):
+        # ASSUMED_COMPETITORS=3, min_size=100 → assumed = 300
+        label = self._opp(None, min_size=100).display_competition
+        assert label.startswith("~")
+        assert "300" in label
+
+    def test_zero_competition_shows_zero(self):
+        assert self._opp(0).display_competition == "0 sh"
+
+
 class TestDisplaySpread:
     def _opp(self, max_spread):
         return Opportunity(

@@ -142,6 +142,14 @@ class Opportunity:
         return int(self.max_spread)
 
     @property
+    def display_competition(self) -> str:
+        """Competition label for UI: measured value or assumed estimate (~)."""
+        if self.competition is not None:
+            return f"{self.competition:,.0f} sh"
+        assumed = self.min_size * config.ASSUMED_COMPETITORS
+        return f"~{assumed:,.0f} sh"
+
+    @property
     def tier(self) -> str:
         return rating_tier(self.rating)[0]
 
@@ -153,6 +161,8 @@ class Opportunity:
 def coarse_pass(m: Market, f: Filters) -> bool:
     """Cheap filter using only sampling-markets fields (no orderbook call)."""
     if m.pool < f.min_lp_pool:
+        return False
+    if m.max_spread <= 0:  # no reward zone defined — can't qualify as LP
         return False
     if m.max_spread > f.max_spread:
         return False

@@ -195,11 +195,10 @@ def _opp_block(o: Opportunity, idx: int) -> str:
 
     Used to pack the whole top-N into a single message (no per-card spam).
     """
-    comp = f"{o.competition:,.0f} sh" if o.competition is not None else "n/a"
     cat = f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
     head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {o.question}"
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
-             f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
+             f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
     stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
     if o.slug:
