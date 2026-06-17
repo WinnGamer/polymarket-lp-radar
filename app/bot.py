@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import time
 from dataclasses import replace
 
 from telegram import (
@@ -895,6 +896,33 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.exception("send_message failed for %s", chat_id)
 
 
+async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Background rating instrumentation: snapshot the top markets-by-rating to
+    scan_log so the formula's constants can later be tuned against real data.
+    Never user-facing; uses a permissive filter to span the whole sector."""
+    if not config.SCAN_LOG_ENABLED:
+        return
+    pm: Polymarket = ctx.application.bot_data["pm"]
+    try:
+        opps = await scan(pm, config.LOG_FILTERS)
+    except Exception:  # noqa: BLE001
+        log.exception("scan_log snapshot failed")
+        return
+    now = int(time.time())
+    rows = [
+        (now, o.condition_id, o.rating, o.pool, o.competition,
+         o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close)
+        for o in opps[:config.LOG_TOP_N]
+    ]
+    try:
+        await db.log_scan(rows)
+        await db.purge_scan_log(config.LOG_RETENTION_DAYS)
+    except Exception:  # noqa: BLE001
+        log.exception("scan_log write failed")
+        return
+    log.info("scan_log: wrote %d rows", len(rows))
+
+
 def build_application() -> Application:
     app = (
         Application.builder()
@@ -915,6 +943,8 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("scan", cmd_scan))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.job_queue.run_repeating(alert_job, interval=config.SCAN_INTERVAL_SEC, first=30)
+    if config.SCAN_LOG_ENABLED:
+        app.job_queue.run_repeating(log_job, interval=config.LOG_INTERVAL_SEC, first=60)
     return app
 
 

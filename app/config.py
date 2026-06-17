@@ -42,6 +42,15 @@ BOOK_CONCURRENCY = int(os.environ.get("BOOK_CONCURRENCY", "8"))
 # every scan cycle (the per-card enrich pass is otherwise the heaviest Gamma load).
 EVENT_INFO_TTL_SEC = int(os.environ.get("EVENT_INFO_TTL_SEC", "3600"))  # 1h
 
+# --- rating instrumentation (background scan_log) ---
+# Periodically snapshot the top markets-by-rating to a DB table so the rating
+# formula's constants can later be tuned against real data instead of by feel.
+# Read-only research feed; never touched by the user-facing flow.
+SCAN_LOG_ENABLED = os.environ.get("SCAN_LOG_ENABLED", "1") not in ("0", "false", "False", "")
+LOG_INTERVAL_SEC = int(os.environ.get("LOG_INTERVAL_SEC", "3600"))   # snapshot hourly
+LOG_TOP_N = int(os.environ.get("LOG_TOP_N", "100"))                  # rows per snapshot
+LOG_RETENTION_DAYS = int(os.environ.get("LOG_RETENTION_DAYS", "30")) # prune older rows
+
 
 
 @dataclass
@@ -95,3 +104,9 @@ PRESETS = {
     "high-pool": Filters(min_lp_pool=200, max_spread=4, max_min_shares=2000,
                          min_price=0.10, max_price=0.90, min_rating=66),
 }
+
+# Maximally permissive filter used only by the background scan_log snapshot, so
+# the research feed spans the whole reward sector (not one user's preferences).
+LOG_FILTERS = Filters(min_lp_pool=0.0, max_spread=100.0, max_min_shares=1e12,
+                      min_price=0.0, max_price=1.0, max_competition=0.0,
+                      min_rating=0.0)

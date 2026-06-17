@@ -62,6 +62,19 @@ async def init() -> None:
                 used_at INTEGER
             )"""
         )
+        # Rating instrumentation: one row per market per periodic snapshot, so
+        # the rating formula can later be validated/tuned against real data.
+        await db.execute(
+            """CREATE TABLE IF NOT EXISTS scan_log (
+                ts INTEGER NOT NULL,
+                condition_id TEXT NOT NULL,
+                rating REAL, pool REAL, competition REAL,
+                est_daily REAL, price REAL, min_size REAL,
+                max_spread REAL, hours_to_close REAL
+            )"""
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_scan_log_ts ON scan_log(ts)")
         await db.commit()
 
 
@@ -262,4 +275,41 @@ async def list_invite_codes() -> list[tuple]:
         cur = await db.execute(
             "SELECT code, created_at, used_by_chat_id, used_at "
             "FROM invite_codes ORDER BY created_at DESC")
+        return await cur.fetchall()
+
+
+# --- rating instrumentation (scan_log) -----------------------------------
+
+_SCAN_LOG_COLS = ("ts", "condition_id", "rating", "pool", "competition",
+                  "est_daily", "price", "min_size", "max_spread", "hours_to_close")
+
+
+async def log_scan(rows: list[tuple]) -> None:
+    """Append snapshot rows to scan_log. Each row matches _SCAN_LOG_COLS order."""
+    if not rows:
+        return
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.executemany(
+            f"INSERT INTO scan_log ({', '.join(_SCAN_LOG_COLS)}) "
+            f"VALUES ({', '.join('?' * len(_SCAN_LOG_COLS))})",
+            rows,
+        )
+        await db.commit()
+
+
+async def purge_scan_log(max_age_days: float) -> int:
+    """Delete scan_log rows older than max_age_days. Returns rows removed."""
+    cutoff = int(time.time()) - int(max_age_days * 86400)
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute("DELETE FROM scan_log WHERE ts < ?", (cutoff,))
+        await db.commit()
+        return cur.rowcount
+
+
+async def recent_scan_log(limit: int = 100) -> list[tuple]:
+    """Most-recent scan_log rows (newest first) — for the offline analysis script."""
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute(
+            f"SELECT {', '.join(_SCAN_LOG_COLS)} FROM scan_log "
+            "ORDER BY ts DESC LIMIT ?", (limit,))
         return await cur.fetchall()
