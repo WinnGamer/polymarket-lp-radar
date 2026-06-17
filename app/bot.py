@@ -14,7 +14,7 @@ Slash commands (/set, /pause, /resume, /scan, /filters, /presets) still work
 for power users.
 """
 from __future__ import annotations
-
+import html
 import logging
 from dataclasses import replace
 
@@ -164,7 +164,7 @@ def _fmt_ttc(hours: float | None) -> str:
     if hours is None:
         return ""
     if hours < 1:
-        return "<1h"
+        return "&lt;1h"
     if hours < 48:
         return f"{hours:.0f}h"
     return f"{hours / 24:.0f}d"
@@ -177,9 +177,9 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     """
     comp = f"{o.competition:,.0f} sh" if o.competition is not None else "n/a"
     cat = f"{categories.emoji_for(o.category)} {o.category or 'Other'}"
-    head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {o.question}"
+    head = f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — {html.escape(o.question)}"
     stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
-             f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
+             f"📐 ≤{html.escape(str(o.display_spread))}¢ · 📦 min {o.min_size:.0f} · 👥 {comp} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
     stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
     if o.slug:
@@ -761,12 +761,25 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         fresh = dedupe_by_event(candidates)[:f.top_n]
         for o in fresh:
             await db.mark_alerted(chat_id, o.condition_id, o.pool)
+        text = _opps_message(fresh, "🚨 <b>New LP opportunities</b>")
+        kb = _scan_actions_kb()
         try:
-            await ctx.bot.send_message(
-                chat_id, _opps_message(fresh, "🚨 <b>New LP opportunities</b>"),
-                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+            panel_id = _get_panel_id(ctx.application.bot_data, chat_id)
+            if panel_id:
+                try:
+                    await ctx.bot.edit_message_text(
+                        text, chat_id=chat_id, message_id=panel_id,
+                        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                        reply_markup=kb)
+                    continue
+                except BadRequest:
+                    pass
+            msg = await ctx.bot.send_message(
+                chat_id, text, parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True, reply_markup=kb)
+            _set_panel_id(ctx.application.bot_data, chat_id, msg.message_id)
         except Exception:  # noqa: BLE001
-            log.exception("send_message failed for %s", chat_id)
+            log.exception("alert send failed for %s", chat_id)
 
 
 def build_application() -> Application:
