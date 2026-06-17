@@ -117,7 +117,7 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
         + RATING_WEIGHTS["access"] * access
     )
     if competition is None:
-        score *= 0.92                                  # small confidence discount
+        score *= config.RATING_UNKNOWN_PENALTY         # unmeasured → rank lower
     return round(100.0 * score, 1)
 
 
@@ -383,8 +383,6 @@ async def scan(pm: Polymarket, f: Filters, *,
     opportunities: list[Opportunity] = []
     for m in candidates:
         comp = comp_map.get(m.token_id_yes)
-        if f.max_competition > 0 and comp is not None and comp > f.max_competition:
-            continue
         est = estimate_daily(m.pool, comp, m.min_size)
         opportunities.append(
             Opportunity(

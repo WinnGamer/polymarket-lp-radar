@@ -96,9 +96,6 @@ class TestKeyboards:
         assert "ON" in on.inline_keyboard[2][0].text
         assert "OFF" in off.inline_keyboard[2][0].text
 
-    def test_filters_text_shows_competition_off(self):
-        assert "off" in _filters_text(Filters(max_competition=0)).lower()
-
     def test_filters_text_shows_term(self):
         assert "Any" in _filters_text(Filters(term=""))
         assert "Medium" in _filters_text(Filters(term="medium"))
