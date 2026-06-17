@@ -768,7 +768,11 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
     if data == "act:scan":
         await q.answer("Scanning…")
-        await _do_scan(chat_id, ctx)
+        try:
+            await q.edit_message_text("⏳ Scanning the LP sector…")
+        except BadRequest:
+            pass
+        await _scan_into(ctx, chat_id, q.message)
         return
 
     if data == "act:rescan":
