@@ -111,7 +111,8 @@ HELP_TEXT = (
     "• 📐 <b>Max spread</b> — skip markets where qualifying requires tighter than N¢ from mid\n"
     "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
     "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
-    "• 👥 <b>Max competition</b> — skip overcrowded markets (0 = off)\n"
+    "• 👥 <b>Max competition</b> — skip crowded markets above N resting shares "
+    "(0 = off). Only bites on markets with live data; <b>n/a</b> markets pass.\n"
     "• ⭐ <b>Min rating</b> — hide markets below this quality tier (off = show all)\n"
     "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n"
     "• 🗓 <b>Term</b> — show only one duration band: "
@@ -255,7 +256,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
             InlineKeyboardButton("➕", callback_data=f"f:{key}:+"),
         ]
 
-    comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
+    comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -263,7 +264,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
-        row("max_competition", f"👥 comp ≤{comp}"),
+        row("max_competition", f"👥 Max comp: {comp}"),
         row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         row("min_hours_to_close",
             f"⏳ Min close: {'off' if f.min_hours_to_close == 0 else f'≥{f.min_hours_to_close:g}h'}"),
