@@ -26,7 +26,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, Forbidden
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -890,6 +890,13 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await ctx.bot.send_message(
                 chat_id, _opps_message(fresh, "🚨 <b>New LP opportunities</b>"),
                 parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        except Forbidden:
+            # The user blocked (or deleted/deactivated) the bot. Auto-pause their
+            # alerts so we stop trying every cycle and stop spamming tracebacks —
+            # a single quiet line instead. They drop out of enabled_users() next
+            # cycle; sending /resume after unblocking re-enables them.
+            await db.set_filter(chat_id, "enabled", 0.0)
+            log.info("auto-paused alerts for %s (bot blocked by user)", chat_id)
         except Exception:  # noqa: BLE001
             log.exception("send_message failed for %s", chat_id)
 
