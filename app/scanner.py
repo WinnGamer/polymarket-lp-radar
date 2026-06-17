@@ -69,9 +69,19 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
                    end_date: float = 0.0) -> float:
-    """Composite 0–100 LP rating. Robust to unknown competition and end date."""
+    """Composite 0–100 LP rating. Robust to unknown competition and end date.
+
+    ``price`` is currently unused in the capital estimate (see below) but kept
+    in the signature for a future price-extremity risk term.
+    """
     size = max(min_size, 1.0)
-    capital = max(size * max(price, 0.0), 1.0)        # $ you must post (proxy)
+    # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
+    # near mid (mandatory at extreme prices), and a matched Yes+No pair always
+    # costs $1 — so two-sided ``size``-share quoting locks up ~``size`` dollars
+    # regardless of price. The old ``size*price`` proxy assumed one-sided entry
+    # and badly under-counted capital on cheap longshots (price 0.05–0.20),
+    # double-inflating both their efficiency and access scores.
+    capital = max(size, 1.0)
     hw = _horizon_weight(end_date)
 
     efficiency = _sat(est_daily / capital, 0.04)       # daily ROI on capital
