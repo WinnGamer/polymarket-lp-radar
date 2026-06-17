@@ -61,7 +61,7 @@ INVITE_ONLY_TEXT = (
 
 PRESETS_TEXT = (
     "⚡ <b>Presets</b> — one tap sets all your filters.\n\n"
-    "🪙 <b>Low-bankroll</b> — small entry (≤100 sh), full price range, no rating floor\n"
+    "🪙 <b>Low-bankroll</b> — minimal entry (≤50 sh), cheap outcomes (price ≤0.40), widest spread, no rating floor\n"
     "⚖️ <b>Balanced</b> — pool ≥$10, spread ≤4¢, min rating 🔵 B+\n"
     "🐳 <b>High-pool</b> — pool ≥$200/day, min rating 🟢 A+\n"
 )
