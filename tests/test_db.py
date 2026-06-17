@@ -50,3 +50,46 @@ class TestScanLog:
         assert removed == 1
         got = await db.recent_scan_log()
         assert len(got) == 1 and got[0][1] == "new"
+
+
+class TestAlertJobBlockedUser:
+    @pytest.mark.asyncio
+    async def test_forbidden_autopauses_user(self, tmp_db, monkeypatch):
+        """If a user blocked the bot, alert_job auto-pauses their alerts instead
+        of throwing a Forbidden traceback every cycle."""
+        import types
+        from telegram.error import Forbidden
+        from app import bot
+        from app.scanner import Opportunity
+
+        await db.init()
+        chat_id = 555
+        await db.upsert_user(chat_id)  # default filters -> enabled
+        assert chat_id in await db.enabled_users()
+
+        opp = Opportunity(condition_id="c1", question="Q?", slug="s", pool=100.0,
+                          max_spread=2.0, min_size=100.0, price=0.5,
+                          competition=10.0, est_daily=10.0, rating=70.0)
+
+        async def fake_scan(pm, f, **kw):
+            return [opp]
+
+        async def fake_enrich(pm, opps):
+            return None
+
+        monkeypatch.setattr(bot, "scan", fake_scan)
+        monkeypatch.setattr(bot, "enrich_events", fake_enrich)
+
+        class FakeBot:
+            async def send_message(self, *a, **k):
+                raise Forbidden("Forbidden: bot was blocked by the user")
+
+        ctx = types.SimpleNamespace(
+            application=types.SimpleNamespace(bot_data={"pm": object()}),
+            bot=FakeBot())
+
+        await bot.alert_job(ctx)  # must NOT raise
+
+        f = await db.get_filters(chat_id)
+        assert f.enabled is False
+        assert chat_id not in await db.enabled_users()
