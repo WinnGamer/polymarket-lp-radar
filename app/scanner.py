@@ -11,12 +11,14 @@ from .config import Filters
 from .polymarket import Market, Polymarket
 
 # --- LP Rating ------------------------------------------------------------
-# A single 0–100 "how good is this LP play" score. It blends five signals:
+# A single 0–100 "how good is this LP play" score. It blends five signals,
+# kept as orthogonal as possible so each weight means what it says:
 #   • efficiency  — estimated daily return on the capital you must post
-#   • earning     — absolute $/day on offer
-#   • share       — how much of the pool you actually capture (low competition)
+#   • earning     — size of the daily reward pool (the prize, before your cut)
+#   • share       — how much of that pool you actually capture (low competition)
 #   • spread_room — wider eligible band = easier/safer to stay qualified
-#   • access      — low capital barrier (friendly to small bankrolls)
+#   • access      — low capital barrier (friendly to small bankrolls), gated by
+#                   real earnings so trivial pools don't score for free
 #
 # efficiency and earning are both multiplied by a horizon weight (0..1) so
 # markets closing in hours rank below equally-attractive long-running ones.
@@ -90,14 +92,23 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     efficiency *= 0.40 + 0.60 * _sat(est_daily, 40.0)
     efficiency *= hw                                   # penalise near-expiry
 
-    earning = _sat(est_daily, 150.0) * hw              # absolute $/day, time-adjusted
+    # Prize size — the *pool*, not your share of it. ``share`` below already
+    # accounts for your realistic cut, so feeding share-adjusted est_daily here
+    # (as before) double-counted competition: it hit earning AND share for the
+    # same reason. Decoupled: pool → earning (prize), competition → share (cut).
+    # k=300 keeps the old scale (old est_daily ≤ 0.5·pool saturated at 150).
+    earning = _sat(pool, 300.0) * hw                   # prize size, time-adjusted
 
     # Your realistic cut of the pool, sharing with other LPs (same model as
     # estimate_daily) — normalised onto 0..1 against the MAX_CAPTURE ceiling so
     # a near-zero orderbook snapshot no longer reads as "you own the pool".
     share = capture_share(competition, min_size) / max(config.MAX_CAPTURE, 1e-6)
     spread_room = min(max(max_spread, 0.0) / 5.0, 1.0)
-    access = 1.0 - min(capital / 500.0, 1.0)
+    # Low capital barrier (friendly to small bankrolls), but gated by whether
+    # real money is actually on offer — without the gate a $1/day micro-pool
+    # earned ~8 free points just for a cheap entry. Now affordability only
+    # scores when est_daily is non-trivial.
+    access = (1.0 - min(capital / 500.0, 1.0)) * _sat(est_daily, 40.0)
     score = (
         RATING_WEIGHTS["efficiency"] * efficiency
         + RATING_WEIGHTS["earning"] * earning

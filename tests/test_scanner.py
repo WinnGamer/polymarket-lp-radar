@@ -322,6 +322,21 @@ class TestRating:
         r_near = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=near)
         assert r_far > r_near * 3  # at least 3× penalty for closing in 1h
 
+    def test_trivial_pool_not_propped_up_by_access(self):
+        # Cheap entry but a $1/day pool earns pennies — accessibility is now
+        # gated by real earnings, so this stays D-tier instead of riding the
+        # old flat ~8-point access boost up into C.
+        s = compute_rating(pool=1, est_daily=0.5, min_size=20,
+                           price=0.5, max_spread=4, competition=0)
+        assert s < 25
+
+    def test_big_pool_outranks_tiny_pool_same_share(self):
+        # earning now tracks pool size (not your share), so a fat pool beats a
+        # tiny one when competition/entry are equal.
+        big = compute_rating(800, 200, 100, 0.5, 4, competition=50)
+        tiny = compute_rating(8, 2, 100, 0.5, 4, competition=50)
+        assert big > tiny
+
     def test_tiers_ordered(self):
         assert rating_tier(95)[0] == "S"
         assert rating_tier(70)[0] == "A"
