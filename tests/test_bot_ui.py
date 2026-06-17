@@ -4,7 +4,7 @@ import time
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
                      _filters_kb, _scan_actions_kb, _enrich_head, DEDUPE_HEAD)
-from app.config import Filters, TERM_ORDER
+from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
 
 
@@ -84,6 +84,21 @@ class TestOppCard:
         assert msg.startswith("🎯 <b>Top 5</b>")
         for i in range(1, 6):
             assert f"{i}. Rating" in msg
+
+
+class TestPresets:
+    def test_low_bankroll_is_minimal_footprint(self):
+        p = PRESETS["low-bankroll"]
+        assert p.max_min_shares == 50          # minimal qualifying size
+        assert p.max_spread == 5               # widest reward zone (most permissive)
+        assert p.max_price <= 0.40             # cheap low-price outcomes
+        assert p.min_rating == 0               # no rating floor (keep tiny pools)
+        assert p.min_lp_pool <= 1              # include the small daily pools
+
+    def test_presets_get_progressively_stricter_pool(self):
+        assert (PRESETS["low-bankroll"].min_lp_pool
+                < PRESETS["balanced"].min_lp_pool
+                < PRESETS["high-pool"].min_lp_pool)
 
 
 class TestDedupeByEvent:
