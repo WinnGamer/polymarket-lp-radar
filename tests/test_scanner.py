@@ -157,15 +157,13 @@ class TestDisplayCompetition:
     def test_known_competition_shows_live(self):
         assert self._opp(500).display_competition == "500 sh (live)"
 
-    def test_unknown_shows_tilde_assumed_est(self):
-        # ASSUMED_COMPETITORS=3, min_size=100 → assumed = 300
+    def test_unknown_shows_na_not_a_made_up_number(self):
+        # No live data → "n/a", never a fabricated figure.
         label = self._opp(None, min_size=100).display_competition
-        assert label.startswith("~")
-        assert "300" in label
-        assert "(est)" in label
+        assert label == "n/a"
 
-    def test_zero_competition_shows_thin_book(self):
-        assert self._opp(0).display_competition == "low — thin book"
+    def test_zero_competition_shows_low(self):
+        assert self._opp(0).display_competition == "low"
 
 
 class TestDisplaySpread:

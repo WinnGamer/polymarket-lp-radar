@@ -95,8 +95,8 @@ HELP_TEXT = (
     "• <b>👥 competition</b> — shares already resting in the reward zone "
     "(more = smaller cut for you). Three states:\n"
     "   <b>N sh (live)</b> — measured from the live orderbook\n"
-    "   <b>low — thin book</b> — book checked, nothing in the zone right now\n"
-    "   <b>~N sh (est)</b> — not measured yet; conservative estimate\n"
+    "   <b>low</b> — book checked, (almost) nothing in the zone\n"
+    "   <b>n/a</b> — not measured yet (no live data)\n"
     "• <b>⏳ / ♾</b> — time until market closes, or no end date\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"

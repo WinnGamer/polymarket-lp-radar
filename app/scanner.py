@@ -164,17 +164,18 @@ class Opportunity:
 
     @property
     def display_competition(self) -> str:
-        """Competition label for UI — three explicit, honest states:
+        """Competition label for UI — honest about data availability:
 
-        * live   — measured resting size from the orderbook
-        * thin   — book fetched but nothing rests in the reward zone
-        * est    — book not fetched; assumed floor (min_size × ASSUMED_COMPETITORS)
+        * "N sh (live)" — measured resting size from the orderbook
+        * "low"         — book fetched, (almost) nothing rests in the zone
+        * "n/a"         — book not fetched, no live data (we don't show a
+                          made-up number; the rating still uses a conservative
+                          internal assumption to score it)
         """
         if self.competition is None:
-            assumed = self.min_size * config.ASSUMED_COMPETITORS
-            return f"~{assumed:,.0f} sh (est)"
+            return "n/a"
         if self.competition <= 0:
-            return "low — thin book"
+            return "low"
         return f"{self.competition:,.0f} sh (live)"
 
     @property
