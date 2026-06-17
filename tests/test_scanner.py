@@ -78,13 +78,6 @@ class TestCoarsePass:
                     min_price=0.05, max_price=0.95)
         assert coarse_pass(m, f) is True
 
-    def test_min_hours_to_close_drops_imminent(self):
-        soon = make_market(end_date=time.time() + 2 * 3600)
-        assert coarse_pass(soon, default_filters(min_hours_to_close=6)) is False
-        # unknown end date is kept (don't hide on missing data)
-        unknown = make_market(end_date=0)
-        assert coarse_pass(unknown, default_filters(min_hours_to_close=6)) is True
-
     def test_term_band_filters(self):
         soon = make_market(end_date=time.time() + 2 * 3600)
         far = make_market(end_date=time.time() + 30 * 24 * 3600)

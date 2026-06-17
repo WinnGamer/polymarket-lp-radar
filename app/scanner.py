@@ -137,9 +137,6 @@ def coarse_pass(m: Market, f: Filters) -> bool:
     # Drop markets about to close — LPing into a market that resolves in
     # minutes/an hour is high risk (price gaps to 0/1, little time to earn).
     # end_date == 0 means unknown → keep (don't hide on missing data).
-    if f.min_hours_to_close > 0 and m.end_date > 0:
-        if (m.end_date - time.time()) < f.min_hours_to_close * 3600:
-            return False
     # Duration group filter (single-select band by time-to-close).
     if f.term and not matches_term(f.term, m.end_date):
         return False

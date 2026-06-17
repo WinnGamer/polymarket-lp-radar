@@ -116,12 +116,10 @@ class TestKeyboards:
         # the standalone min-time-to-close stepper row is gone (Term owns duration)
         assert not any("close" in t.lower() for t in flat)
 
-    def test_filters_text_shows_top_and_hides_off_min_hours(self):
-        txt = _filters_text(Filters(top_n=20, min_hours_to_close=0))
+    def test_filters_text_shows_top(self):
+        txt = _filters_text(Filters(top_n=20))
         assert "Show top" in txt and "20" in txt
-        assert "Min time to close" not in txt          # hidden when off
-        # ...but still surfaced when a power user sets it via /set
-        assert "Min time to close" in _filters_text(Filters(min_hours_to_close=24))
+        assert "Min time to close" not in txt
 
     def test_scan_actions_kb(self):
         flat = [(b.text, b.callback_data)

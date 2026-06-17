@@ -42,7 +42,6 @@ class Filters:
     min_price: float = 0.05        # Price: outcome midpoint lower bound
     max_price: float = 0.95        # Price: outcome midpoint upper bound
     max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)
-    min_hours_to_close: float = 0.0  # drop markets closing sooner than this (0 = ignore)
     enabled: bool = True           # alerts on/off
     category: str = ""             # only this category ("" = all categories)
     term: str = ""                 # duration group key (see TERMS); "" = any

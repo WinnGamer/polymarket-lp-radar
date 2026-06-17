@@ -104,8 +104,7 @@ HELP_TEXT = (
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
     "/set &lt;key&gt; &lt;value&gt; — set one filter manually "
-    "(e.g. <code>/set top_n 10</code>, <code>/set term short</code>, "
-    "<code>/set min_hours_to_close 24</code>)\n"
+    "(e.g. <code>/set top_n 10</code>, <code>/set term short</code>)\n"
     "/pause · /resume — mute / unmute alerts\n"
     "/help — this guide"
 )
@@ -118,7 +117,6 @@ LADDERS: dict[str, list[float]] = {
     "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
-    "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
     "top_n": [5, 10, 15, 20],
 }
 
@@ -188,7 +186,6 @@ def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
-    mh = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -196,7 +193,6 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
-        f"⏳ Min time to close: <b>{mh}</b>\n"
         f"🗓 Term: <b>{term}</b>\n"
         f"🏷 Category: <b>{cat}</b>\n"
         f"🔢 Show top: <b>{f.top_n:g}</b>\n"
@@ -227,7 +223,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         ]
 
     comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
-    mhtc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -236,7 +231,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
-        row("min_hours_to_close", f"⏳ min close: {mhtc}"),
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
@@ -690,8 +684,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if name in PRESETS:
             cur = await db.get_filters(chat_id)
             p = replace(PRESETS[name], enabled=cur.enabled, category=cur.category,
-                        min_hours_to_close=cur.min_hours_to_close, term=cur.term,
-                        top_n=cur.top_n)
+                        term=cur.term, top_n=cur.top_n)
             await db.set_filters(chat_id, p)
             await q.answer(f"Applied '{name}' ✅")
             await _show_filters(update, ctx, await db.get_filters(chat_id))
