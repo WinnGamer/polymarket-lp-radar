@@ -53,9 +53,13 @@ MAIN_TEXT = (
 
 PRESETS_TEXT = (
     "⚡ <b>Presets</b> — one tap sets all your filters.\n\n"
-    "🪙 <b>Low-bankroll</b> — small orders, cheap longshots (≤100 sh, price 0.05–0.20)\n"
-    "⚖️ <b>Balanced</b> — sensible all-rounder (pool ≥$10, spread ≤4¢)\n"
-    "🐳 <b>High-pool</b> — only fat pools (≥$200/day)\n"
+    "🪙 <b>Low-bankroll</b> — cheap entry: price 0.05–0.20, max 100 sh, any pool.\n"
+    "  Targets low-price markets where each share costs little — easy to meet the "
+    "minimum order size with a small bankroll. Competition is usually thin here.\n\n"
+    "⚖️ <b>Balanced</b> — sensible all-rounder: pool ≥$10, spread ≤4¢, price 0.10–0.90.\n"
+    "  Filters out tiny pools and extreme prices, good starting point.\n\n"
+    "🐳 <b>High-pool</b> — fat rewards only: pool ≥$200/day, max 2000 sh.\n"
+    "  For users who can deploy meaningful capital and want maximum absolute earnings.\n"
 )
 
 HELP_TEXT = (
@@ -95,11 +99,17 @@ HELP_TEXT = (
     "tie up, real $/day, low competition, a wide spread band, and a small entry.\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
-    "Tap −/＋ to tune: min pool, max spread, max min-shares, price range, max "
-    "competition. Tap 🗓 <b>Term</b> to see only one duration band "
-    "(&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo), 🏷 <b>Category</b> for "
-    "one market type, and 🔢 <b>Top</b> to choose how many results you get "
-    "(5 / 10 / 15 / 20). /presets applies a full set in one tap.\n\n"
+    "Tap −/＋ to tune each filter:\n"
+    "• <b>💰 Min pool</b> — skip markets with a tiny reward\n"
+    "• <b>📐 Max spread</b> — how tight your orders must be to qualify\n"
+    "• <b>📦 Shares ≥ / ≤</b> — range for the market's min order size "
+    "(≥ floor keeps out micro markets; ≤ ceiling limits capital needed)\n"
+    "• <b>💵 Price ≥ / ≤</b> — outcome price band\n"
+    "• <b>👥 Max competition</b> — skip crowded reward zones (0 = off)\n"
+    "• <b>🗓 Term</b> — duration band (&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo)\n"
+    "• <b>🏷 Category</b> — one market type or all\n"
+    "• <b>🔢 Top</b> — how many results to show (5 / 10 / 15 / 20)\n"
+    "/presets applies a full preset in one tap.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"

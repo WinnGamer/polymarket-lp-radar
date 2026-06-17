@@ -5,7 +5,7 @@
 ## What it does
 
 1. **Full sweep** — paginates the CLOB `GET /sampling-markets` feed (the canonical LP-reward list), keeping markets with an active reward pool (`rewards.rates[].rewards_daily_rate > 0`).
-2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, max competition, plus **duration (Term)** and an optional **min time-to-close** floor, category, alerts on/off.
+2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, **shares range** (min and max of the market's min order size), price range, max competition, plus **duration (Term)**, category, alerts on/off.
 3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and estimates how much resting size already sits inside the reward zone (`max_spread` from the midpoint).
 4. **Opportunity score** — a 0–100 rating blending reward efficiency, expected earning, your share, spread cost, and access (min-size/price). Tiers: S 🔥 / A 🟢 / B 🔵 / C 🟡 / D ⚪.
 5. **Alerts** — pushes new/changed opportunities to Telegram on a periodic sweep, deduped per event so it never floods.
@@ -26,7 +26,7 @@
 Send `/start` to open the control panel. Key commands:
 
 - `/scan` — run a fresh scan now and show the top opportunities. Results carry `🔄 Scan again · 🎛 Filters · 🏠 Menu` buttons; `🔄 Scan again` refreshes the same list in place (by current rating)
-- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter), including `🔢 Top: N` to show 5 / 10 / 15 / 20 results
+- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter): pool, spread, shares range (≥ floor / ≤ ceiling), price range, competition, term, category, `🔢 Top: N` (5/10/15/20)
 - `/set <key> <value>` — set a filter directly, e.g. `/set min_lp_pool 10`, `/set term short`
 - `/presets` — apply a built-in preset (`low-bankroll`, `balanced`, `high-pool`)
 - `/pause` · `/resume` — turn auto-alerts off / on
