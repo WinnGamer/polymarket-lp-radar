@@ -80,9 +80,9 @@ DEFAULT_FILTERS = Filters()
 # Built-in presets the user can apply.
 PRESETS = {
     "low-bankroll": Filters(min_lp_pool=1, max_spread=5, max_min_shares=100,
-                            min_price=0.05, max_price=0.20),
+                            min_price=0.05, max_price=0.95),
     "balanced": Filters(min_lp_pool=10, max_spread=4, max_min_shares=500,
-                        min_price=0.10, max_price=0.90),
+                        min_price=0.10, max_price=0.90, min_rating=52),
     "high-pool": Filters(min_lp_pool=200, max_spread=4, max_min_shares=2000,
-                        min_price=0.10, max_price=0.90),
+                         min_price=0.10, max_price=0.90, min_rating=66),
 }
