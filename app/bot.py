@@ -188,8 +188,7 @@ def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
-    mh = ("" if f.min_hours_to_close == 0
-          else f"⏳ Min time to close: <b>≥{f.min_hours_to_close:g}h</b>\n")
+    mh = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     return (
         "🎛 <b>Your filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -197,8 +196,8 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
+        f"⏳ Min time to close: <b>{mh}</b>\n"
         f"🗓 Term: <b>{term}</b>\n"
-        f"{mh}"
         f"🏷 Category: <b>{cat}</b>\n"
         f"🔢 Show top: <b>{f.top_n:g}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
@@ -228,6 +227,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         ]
 
     comp = "off" if f.max_competition == 0 else f"{f.max_competition:g}"
+    mhtc = "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -236,6 +236,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
+        row("min_hours_to_close", f"⏳ min close: {mhtc}"),
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
