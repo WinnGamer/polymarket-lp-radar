@@ -35,6 +35,13 @@ ASSUMED_COMPETITORS = float(os.environ.get("ASSUMED_COMPETITORS", "3"))
 # low competition, so assume a higher baseline. Guess pending scan_log tuning.
 ASSUMED_COMPETITORS_UNKNOWN = float(os.environ.get("ASSUMED_COMPETITORS_UNKNOWN", "6"))
 MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
+# Flat confidence haircut applied to the rating when competition is unknown
+# (the "n/a" cards — book not fetched). "Not measured" is weaker evidence than
+# a confirmed-empty book, so an unmeasured market should rank clearly below an
+# otherwise-identical measured one — not just a token nudge. This is on top of
+# the higher ASSUMED_COMPETITORS_UNKNOWN baseline (which dampens the share side);
+# together they push n/a markets down a tier. Guess pending scan_log tuning.
+RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 
 # How many orderbook fetches may run concurrently. The competition pass is
 # purely network-bound, so fetching books in parallel (bounded) makes /scan
@@ -65,7 +72,6 @@ class Filters:
     max_min_shares: float = 1000.0 # Min Shares: only markets whose min order size <= this
     min_price: float = 0.05        # Price: outcome midpoint lower bound
     max_price: float = 0.95        # Price: outcome midpoint upper bound
-    max_competition: float = 0.0   # Comp.: max shares already resting in reward zone (0 = ignore)
     min_rating: float = 0.0        # hide markets scoring below this rating (0 = no filter)
     min_hours_to_close: float = 0.0  # drop markets closing sooner than this (0 = ignore)
     enabled: bool = True           # alerts on/off
@@ -112,5 +118,4 @@ PRESETS = {
 # Maximally permissive filter used only by the background scan_log snapshot, so
 # the research feed spans the whole reward sector (not one user's preferences).
 LOG_FILTERS = Filters(min_lp_pool=0.0, max_spread=100.0, max_min_shares=1e12,
-                      min_price=0.0, max_price=1.0, max_competition=0.0,
-                      min_rating=0.0)
+                      min_price=0.0, max_price=1.0, min_rating=0.0)

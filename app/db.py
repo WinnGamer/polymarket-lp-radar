@@ -9,7 +9,7 @@ from . import config
 from .config import Filters
 
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
-                "min_price", "max_price", "max_competition", "min_rating",
+                "min_price", "max_price", "min_rating",
                 "enabled", "min_hours_to_close", "top_n"]
 # Columns that must round-trip as ints (everything else is stored as REAL).
 _INT_COLS = {"enabled", "top_n"}
@@ -27,7 +27,7 @@ async def init() -> None:
             """CREATE TABLE IF NOT EXISTS filters (
                 chat_id INTEGER PRIMARY KEY,
                 min_lp_pool REAL, max_spread REAL, max_min_shares REAL,
-                min_price REAL, max_price REAL, max_competition REAL,
+                min_price REAL, max_price REAL,
                 enabled INTEGER,
                 min_hours_to_close REAL DEFAULT 0,
                 category TEXT DEFAULT '',

@@ -111,8 +111,6 @@ HELP_TEXT = (
     "• 📐 <b>Max spread</b> — skip markets where qualifying requires tighter than N¢ from mid\n"
     "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
     "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
-    "• 👥 <b>Max competition</b> — skip crowded markets above N resting shares "
-    "(0 = off). Only bites on markets with live data; <b>n/a</b> markets pass.\n"
     "• ⭐ <b>Min rating</b> — hide markets below this quality tier (off = show all)\n"
     "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n"
     "• 🗓 <b>Term</b> — show only one duration band: "
@@ -135,7 +133,6 @@ LADDERS: dict[str, list[float]] = {
     "max_min_shares": [50, 100, 250, 500, 1000, 2000, 5000],
     "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
-    "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
     "min_rating": [0, 38, 52, 66, 80],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
     "top_n": [5, 10, 15, 20],
@@ -211,7 +208,6 @@ def _opps_message(opps: list[Opportunity], header: str) -> str:
 
 
 def _filters_text(f) -> str:
-    comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
     mr = ("" if f.min_rating <= 0
@@ -224,7 +220,6 @@ def _filters_text(f) -> str:
         f"📐 Max spread: <b>≤{f.max_spread:g}¢</b>\n"
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
-        f"👥 Competition: <b>{comp}</b>\n"
         f"{mr}"
         f"🗓 Term: <b>{term}</b>\n"
         f"{mh}"
@@ -256,7 +251,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
             InlineKeyboardButton("➕", callback_data=f"f:{key}:+"),
         ]
 
-    comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     toggle = "🔔 Alerts: ON" if f.enabled else "🔕 Alerts: OFF"
     return InlineKeyboardMarkup([
         row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
@@ -264,7 +258,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
-        row("max_competition", f"👥 Max comp: {comp}"),
         row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         row("min_hours_to_close",
             f"⏳ Min close: {'off' if f.min_hours_to_close == 0 else f'≥{f.min_hours_to_close:g}h'}"),

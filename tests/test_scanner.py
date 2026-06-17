@@ -257,19 +257,6 @@ async def test_scan_uses_cache_when_fresh():
     assert result[0].pool == 77.0
 
 
-@pytest.mark.asyncio
-async def test_scan_filters_by_max_competition():
-    import app.scanner as sc
-    m = make_market(pool=50.0, price=0.5, token_id_yes="tok")
-    sc._cached_markets = [m]
-    sc._cache_competition = {"tok": 999.0}
-    sc._cache_ts = time.monotonic()
-
-    f = Filters(max_competition=100.0)
-    result = await scan(_make_pm(), f)
-    assert result == []  # filtered out by competition
-
-
 # ---------------------------------------------------------------------------
 # LP Rating
 # ---------------------------------------------------------------------------
@@ -316,9 +303,19 @@ class TestRating:
         assert low > high
 
     def test_unknown_competition_is_discounted(self):
+        # n/a (book not fetched) is weaker evidence than a measured book, so an
+        # unmeasured market must rate strictly below an otherwise-identical
+        # measured one — both via the higher assumed-competitors baseline and
+        # the flat RATING_UNKNOWN_PENALTY haircut.
         known = compute_rating(300, 150, 100, 0.5, 4, competition=100)
         unknown = compute_rating(300, 150, 100, 0.5, 4, competition=None)
-        assert unknown <= known + 5
+        assert unknown < known
+
+    def test_unknown_competition_rates_below_confirmed_empty(self):
+        # "not looked" should rank below a confirmed-empty book, never above it.
+        empty = compute_rating(300, 150, 100, 0.5, 4, competition=0)
+        unknown = compute_rating(300, 150, 100, 0.5, 4, competition=None)
+        assert unknown < empty
 
     def test_near_expiry_rates_much_lower_than_long_running(self):
         far = time.time() + 14 * 86400
