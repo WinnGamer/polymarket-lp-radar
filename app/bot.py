@@ -35,8 +35,8 @@ from telegram.ext import (
 from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
-from .scanner import (Opportunity, dedupe_by_event, enrich_events, scan,
-                      scan_fresh)
+from .scanner import (Opportunity, dedupe_by_event, enrich_events, rating_tier,
+                      scan, scan_fresh)
 
 log = logging.getLogger("lpradar.bot")
 
@@ -138,6 +138,7 @@ LADDERS: dict[str, list[float]] = {
     "min_price": [0.01, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50],
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "max_competition": [0, 100, 250, 500, 1000, 2000, 5000],
+    "min_rating": [0, 38, 52, 66, 80],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
     "top_n": [5, 10, 15, 20],
 }
@@ -151,6 +152,14 @@ def _step_filter(key: str, cur: float, direction: int) -> float:
         return float(higher[0] if higher else ladder[-1])
     lower = [v for v in ladder if v < cur - 1e-9]
     return float(lower[-1] if lower else ladder[0])
+
+
+def _rating_label(v: float) -> str:
+    """Human label for a min_rating value: 'off' or 'tier+ emoji'."""
+    if v <= 0:
+        return "off"
+    tier, emoji = rating_tier(v)
+    return f"{emoji} {tier}+"
 
 
 # --- formatting ---------------------------------------------------------
@@ -208,6 +217,8 @@ def _filters_text(f) -> str:
     comp = "off" if f.max_competition == 0 else f"≤{f.max_competition:g} sh"
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
+    mr = ("" if f.min_rating <= 0
+          else f"⭐ Min rating: <b>{_rating_label(f.min_rating)}</b>\n")
     mh = ("" if f.min_hours_to_close == 0
           else f"⏳ Min time to close: <b>≥{f.min_hours_to_close:g}h</b>\n")
     return (
@@ -217,6 +228,7 @@ def _filters_text(f) -> str:
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"👥 Competition: <b>{comp}</b>\n"
+        f"{mr}"
         f"🗓 Term: <b>{term}</b>\n"
         f"{mh}"
         f"🏷 Category: <b>{cat}</b>\n"
@@ -256,6 +268,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         row("min_price", f"💵 price ≥{f.min_price:g}"),
         row("max_price", f"💵 price ≤{f.max_price:g}"),
         row("max_competition", f"👥 comp ≤{comp}"),
+        row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         row("min_hours_to_close",
             f"⏳ Min close: {'off' if f.min_hours_to_close == 0 else f'≥{f.min_hours_to_close:g}h'}"),
         [InlineKeyboardButton(

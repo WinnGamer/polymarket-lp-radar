@@ -347,6 +347,8 @@ async def scan(pm: Polymarket, f: Filters) -> list[Opportunity]:
             )
         )
     opportunities.sort(key=lambda o: o.rating, reverse=True)
+    if f.min_rating > 0:
+        opportunities = [o for o in opportunities if o.rating >= f.min_rating]
     return opportunities
 
 

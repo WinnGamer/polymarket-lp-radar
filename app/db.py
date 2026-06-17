@@ -9,8 +9,8 @@ from . import config
 from .config import Filters
 
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
-                "min_price", "max_price", "max_competition", "enabled",
-                "min_hours_to_close", "top_n"]
+                "min_price", "max_price", "max_competition", "min_rating",
+                "enabled", "min_hours_to_close", "top_n"]
 # Columns that must round-trip as ints (everything else is stored as REAL).
 _INT_COLS = {"enabled", "top_n"}
 
@@ -41,6 +41,7 @@ async def init() -> None:
             "ALTER TABLE filters ADD COLUMN min_hours_to_close REAL DEFAULT 0",
             "ALTER TABLE filters ADD COLUMN term TEXT DEFAULT ''",
             "ALTER TABLE filters ADD COLUMN top_n INTEGER DEFAULT 5",
+            "ALTER TABLE filters ADD COLUMN min_rating REAL DEFAULT 0",
         ):
             try:
                 await db.execute(ddl)
