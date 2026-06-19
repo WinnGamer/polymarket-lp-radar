@@ -52,6 +52,42 @@ class TestScanLog:
         assert len(got) == 1 and got[0][1] == "new"
 
 
+class TestAlertDedup:
+    @pytest.mark.asyncio
+    async def test_new_markets_alert_then_marked_go_quiet(self, tmp_db):
+        await db.init()
+        items = [("a", 100.0), ("b", 200.0)]
+        # Nothing recorded yet → both warrant a ping.
+        assert await db.should_alert_many(1, items) == {"a", "b"}
+        # Empty input is a no-op (no query, no rows).
+        assert await db.should_alert_many(1, []) == set()
+        # After marking, within cooldown and pool unchanged → silent.
+        await db.mark_alerted_many(1, items)
+        assert await db.should_alert_many(1, items) == set()
+
+    @pytest.mark.asyncio
+    async def test_pool_move_re_alerts(self, tmp_db, monkeypatch):
+        await db.init()
+        await db.mark_alerted_many(1, [("a", 100.0)])
+        monkeypatch.setattr(config, "POOL_CHANGE_REALERT", 0.25)
+        assert await db.should_alert_many(1, [("a", 130.0)]) == {"a"}   # +30%
+        assert await db.should_alert_many(1, [("a", 110.0)]) == set()   # +10%
+
+    @pytest.mark.asyncio
+    async def test_cooldown_elapsed_re_alerts(self, tmp_db, monkeypatch):
+        await db.init()
+        await db.mark_alerted_many(1, [("a", 100.0)])
+        monkeypatch.setattr(config, "ALERT_COOLDOWN_SEC", 0)  # already elapsed
+        assert await db.should_alert_many(1, [("a", 100.0)]) == {"a"}
+
+    @pytest.mark.asyncio
+    async def test_dedup_is_per_user(self, tmp_db):
+        await db.init()
+        await db.mark_alerted_many(1, [("a", 100.0)])
+        # User 2 never alerted on "a" → still alertable for them.
+        assert await db.should_alert_many(2, [("a", 100.0)]) == {"a"}
+
+
 class TestAlertJobBlockedUser:
     @pytest.mark.asyncio
     async def test_forbidden_autopauses_user(self, tmp_db, monkeypatch):
