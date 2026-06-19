@@ -377,31 +377,57 @@ async def scan(pm: Polymarket, f: Filters, *,
     markets, comp_map = await get_cached_markets(pm, max_age)
 
     candidates = [m for m in markets if coarse_pass(m, f)]
-    # Make sure the markets we're about to rank have real competition data.
+    by_cond = {m.condition_id: m for m in candidates}
+    # First pass: book the highest-pool candidates so the bulk of the ranking
+    # rests on real data.
     await _ensure_competition(pm, candidates, comp_map, config.MAX_BOOKS_PER_SCAN)
 
-    opportunities: list[Opportunity] = []
-    for m in candidates:
+    def build(m: Market) -> Opportunity:
         comp = comp_map.get(m.token_id_yes)
         est = estimate_daily(m.pool, comp, m.min_size)
-        opportunities.append(
-            Opportunity(
-                condition_id=m.condition_id,
-                question=m.question,
-                slug=m.slug,
-                pool=m.pool,
-                max_spread=m.max_spread,
-                min_size=m.min_size,
-                price=m.price,
-                competition=comp,
-                est_daily=est,
-                rating=compute_rating(m.pool, est, m.min_size, m.price,
-                                      m.max_spread, comp, m.end_date),
-                category=m.category,
-                end_date=m.end_date,
-            )
+        return Opportunity(
+            condition_id=m.condition_id,
+            question=m.question,
+            slug=m.slug,
+            pool=m.pool,
+            max_spread=m.max_spread,
+            min_size=m.min_size,
+            price=m.price,
+            competition=comp,
+            est_daily=est,
+            rating=compute_rating(m.pool, est, m.min_size, m.price,
+                                  m.max_spread, comp, m.end_date),
+            category=m.category,
+            end_date=m.end_date,
         )
+
+    opportunities = [build(m) for m in candidates]
     opportunities.sort(key=lambda o: o.rating, reverse=True)
+
+    # Second pass: we book by POOL but display by RATING, so a high-rated
+    # mid-pool market can still read n/a (and gets the cautious unknown-comp
+    # baseline). Book the still-unmeasured ones among the top slice we actually
+    # show, then re-rate + re-sort so no shown card is n/a on stale guesswork.
+    head_unmeasured = [
+        by_cond[o.condition_id]
+        for o in opportunities[: config.MAX_BOOKS_PER_SCAN]
+        if o.competition is None and o.condition_id in by_cond
+    ]
+    if head_unmeasured:
+        comp_map.update(await _gather_competition(pm, head_unmeasured))
+        for o in opportunities:
+            if o.competition is not None:
+                continue
+            m = by_cond.get(o.condition_id)
+            if m is None or comp_map.get(m.token_id_yes) is None:
+                continue
+            comp = comp_map[m.token_id_yes]
+            o.competition = comp
+            o.est_daily = estimate_daily(m.pool, comp, m.min_size)
+            o.rating = compute_rating(m.pool, o.est_daily, m.min_size, m.price,
+                                      m.max_spread, comp, m.end_date)
+        opportunities.sort(key=lambda o: o.rating, reverse=True)
+
     if f.min_rating > 0:
         opportunities = [o for o in opportunities if o.rating >= f.min_rating]
     return opportunities

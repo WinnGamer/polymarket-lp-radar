@@ -243,6 +243,39 @@ async def test_scan_fresh_reuses_recent_cache():
 
 
 @pytest.mark.asyncio
+async def test_scan_books_displayed_market_not_just_top_pool(monkeypatch):
+    """Regression: we book competition by POOL but display by RATING. A
+    high-rated but mid-pool market must still get its book measured (not left
+    n/a) — the second pass books the slice we actually show.
+
+    Setup: a fat-pool market that closes in an hour (horizon ~0 → rating in the
+    floor) outranks-by-pool a smaller far-dated market that rates higher. With
+    the book cap at 1, the first (pool-ordered) pass only books the fat one; the
+    far-dated market must be picked up by the rating-ordered second pass."""
+    import app.scanner as sc
+    from app import config
+
+    monkeypatch.setattr(config, "MAX_BOOKS_PER_SCAN", 1)
+    now = time.time()
+    fat_soon = make_market(condition_id="0xfat", token_id_yes="tok_fat",
+                           pool=1000.0, price=0.5, end_date=now + 3600)
+    lean_far = make_market(condition_id="0xlean", token_id_yes="tok_lean",
+                           pool=200.0, price=0.5, end_date=now + 14 * 86400)
+    sc._cached_markets = [fat_soon, lean_far]
+    sc._cache_competition = {}
+    sc._cache_ts = time.monotonic()  # fresh, no re-fetch
+
+    pm = _make_pm(comp=7.0)
+    result = await scan(pm, Filters())
+
+    by_cond = {o.condition_id: o for o in result}
+    # The lean-far market rates above the about-to-close fat one and is shown…
+    assert result[0].condition_id == "0xlean"
+    # …so its competition is measured, NOT left as n/a.
+    assert by_cond["0xlean"].competition == 7.0
+
+
+@pytest.mark.asyncio
 async def test_scan_uses_cache_when_fresh():
     import app.scanner as sc
     m = make_market(pool=77.0, price=0.5)
