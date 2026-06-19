@@ -164,19 +164,29 @@ class Opportunity:
 
     @property
     def display_competition(self) -> str:
-        """Competition label for UI — honest about data availability:
+        """Competition label for UI — mirrors Polymarket's Comp. column vocabulary.
 
-        * "N sh (live)" — measured resting size from the orderbook
-        * "low"         — book fetched, (almost) nothing rests in the zone
-        * "n/a"         — book not fetched, no live data (we don't show a
-                          made-up number; the rating still uses a conservative
-                          internal assumption to score it)
+        Levels (relative to min_size, the natural unit):
+        * "n/a"     — book not fetched; rating uses a conservative internal estimate
+        * "Low"     — book checked, (almost) nothing rests in the reward zone
+        * "Mild"    — light depth (<= COMP_MILD_X × min_size)
+        * "Medium"  — moderate depth (<= COMP_MEDIUM_X × min_size)
+        * "High"    — substantial depth (<= COMP_HIGH_X × min_size)
+        * "Intense" — crowded zone (> COMP_HIGH_X × min_size)
         """
         if self.competition is None:
             return "n/a"
         if self.competition <= 0:
-            return "low"
-        return f"{self.competition:,.0f} sh (live)"
+            return "Low"
+        size = max(self.min_size, 1.0)
+        x = self.competition / size
+        if x <= config.COMP_MILD_X:
+            return "Mild"
+        if x <= config.COMP_MEDIUM_X:
+            return "Medium"
+        if x <= config.COMP_HIGH_X:
+            return "High"
+        return "Intense"
 
     @property
     def tier(self) -> str:

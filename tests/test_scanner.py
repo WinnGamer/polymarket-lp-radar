@@ -161,16 +161,21 @@ class TestDisplayCompetition:
             competition=competition, est_daily=1.0,
         )
 
-    def test_known_competition_shows_live(self):
-        assert self._opp(500).display_competition == "500 sh (live)"
-
-    def test_unknown_shows_na_not_a_made_up_number(self):
-        # No live data → "n/a", never a fabricated figure.
-        label = self._opp(None, min_size=100).display_competition
-        assert label == "n/a"
+    def test_unknown_shows_na(self):
+        assert self._opp(None, min_size=100).display_competition == "n/a"
 
     def test_zero_competition_shows_low(self):
-        assert self._opp(0).display_competition == "low"
+        assert self._opp(0).display_competition == "Low"
+
+    def test_competition_levels_by_min_size_multiple(self):
+        # min_size=100; thresholds: Mild<=300, Medium<=1500, High<=5000, Intense>5000
+        assert self._opp(100).display_competition == "Mild"      # 1× = 1.0 ≤ 3
+        assert self._opp(300).display_competition == "Mild"      # 3× boundary
+        assert self._opp(301).display_competition == "Medium"    # just above Mild
+        assert self._opp(1500).display_competition == "Medium"   # 15× boundary
+        assert self._opp(1501).display_competition == "High"     # just above Medium
+        assert self._opp(5000).display_competition == "High"     # 50× boundary
+        assert self._opp(5001).display_competition == "Intense"  # above High
 
 
 class TestDisplaySpread:

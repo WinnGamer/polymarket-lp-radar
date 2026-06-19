@@ -55,6 +55,15 @@ MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 # together they push n/a markets down a tier. Guess pending scan_log tuning.
 RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 
+# Competition level thresholds (multiples of min_size) for the UI label.
+# Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
+# Thresholds are relative to min_size so they scale naturally across markets
+# (a 20-share market and a 500-share market have very different absolute depths).
+COMP_MILD_X   = float(os.environ.get("COMP_MILD_X",   "3"))    # <= 3× → Mild
+COMP_MEDIUM_X = float(os.environ.get("COMP_MEDIUM_X", "15"))   # <= 15× → Medium
+COMP_HIGH_X   = float(os.environ.get("COMP_HIGH_X",   "50"))   # <= 50× → High
+                                                                 # >  50× → Intense
+
 # How many orderbook fetches may run concurrently. The competition pass is
 # purely network-bound, so fetching books in parallel (bounded) makes /scan
 # many times faster without hammering the API.
