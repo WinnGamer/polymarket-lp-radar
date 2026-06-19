@@ -23,6 +23,10 @@ log = logging.getLogger("lpradar.polymarket")
 # Status codes worth retrying (rate-limit + transient server errors).
 _RETRY_STATUS = {429, 500, 502, 503, 504}
 
+# Sentinel so competition_in_zone can tell "no book passed, go fetch it" apart
+# from "book passed but it was None/empty" (→ n/a).
+_UNSET = object()
+
 
 @dataclass
 class Market:
@@ -125,6 +129,8 @@ class Polymarket:
         self._event_ttl = config.EVENT_INFO_TTL_SEC if event_ttl is None else event_ttl
         # market_slug -> (cached_at_monotonic, (event_title, event_slug))
         self._event_cache: dict[str, tuple[float, tuple[str, str]]] = {}
+        # Count of HTTP round-trips issued — used by the book-batch benchmark.
+        self.requests = 0
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -142,7 +148,31 @@ class Polymarket:
         resp: httpx.Response | None = None
         for i in range(attempts):
             try:
+                self.requests += 1
                 resp = await self._client.get(url, params=params)
+                if resp.status_code not in _RETRY_STATUS:
+                    return resp
+                last_exc = None
+            except httpx.HTTPError as e:
+                last_exc = e
+                resp = None
+            if i < attempts - 1:
+                await asyncio.sleep(delay)
+                delay *= 2
+        if resp is not None:
+            return resp
+        assert last_exc is not None
+        raise last_exc
+
+    async def _post(self, url: str, json_body: Any, attempts: int = 3) -> httpx.Response:
+        """POST with the same light backoff as :meth:`_get`."""
+        delay = 0.5
+        last_exc: Exception | None = None
+        resp: httpx.Response | None = None
+        for i in range(attempts):
+            try:
+                self.requests += 1
+                resp = await self._client.post(url, json=json_body)
                 if resp.status_code not in _RETRY_STATUS:
                     return resp
                 last_exc = None
@@ -223,7 +253,42 @@ class Polymarket:
         except httpx.HTTPError:
             return None
 
-    async def competition_in_zone(self, m: Market) -> float | None:
+    async def get_books(self, token_ids: list[str]) -> dict[str, dict[str, Any] | None]:
+        """Fetch many orderbooks in one batched call via ``POST /books``.
+
+        Returns ``asset_id -> book`` (None for any token the API didn't return).
+        Replaces N single ``GET /book`` round-trips with
+        ``ceil(N / BOOKS_BATCH_SIZE)`` POSTs — the main network win for the
+        competition pass. Chunks are fetched concurrently (bounded), and any
+        failed chunk just leaves its tokens as None (treated as n/a downstream).
+        """
+        ids = [t for t in dict.fromkeys(token_ids) if t]  # de-dupe, drop empties
+        if not ids:
+            return {}
+        out: dict[str, dict[str, Any] | None] = {t: None for t in ids}
+        size = max(1, config.BOOKS_BATCH_SIZE)
+        chunks = [ids[i:i + size] for i in range(0, len(ids), size)]
+        sem = asyncio.Semaphore(config.BOOK_CONCURRENCY)
+
+        async def one(chunk: list[str]) -> None:
+            async with sem:
+                try:
+                    r = await self._post(f"{config.CLOB}/books",
+                                         [{"token_id": t} for t in chunk])
+                    if r.status_code != 200:
+                        return
+                    for item in r.json() or []:
+                        aid = str(item.get("asset_id") or "")
+                        if aid in out:
+                            out[aid] = item
+                except (httpx.HTTPError, ValueError):
+                    return
+
+        await asyncio.gather(*(one(c) for c in chunks))
+        return out
+
+    async def competition_in_zone(self, m: Market,
+                                  book: Any = _UNSET) -> float | None:
         """Total share size resting within max_spread of the midpoint.
 
         Our replica of Polymarket's "Comp." column. Lower = less crowded.
@@ -236,11 +301,16 @@ class Polymarket:
 
         Returns None when there's no orderbook data (book fetch failed / no
         token), 0.0 when the book is fetched but nothing rests in the zone.
+
+        ``book`` may be passed in pre-fetched (e.g. from a batched
+        :meth:`get_books` call) to skip the per-market round-trip; left unset it
+        fetches the single book as before.
         """
         if m.max_spread <= 0 or not m.token_id_yes:
             return None
         band = m.max_spread / 100.0  # cents -> price units
-        book = await self.get_book(m.token_id_yes)
+        if book is _UNSET:
+            book = await self.get_book(m.token_id_yes)
         if not book:
             return None
         bids = book.get("bids") or []

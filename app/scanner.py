@@ -316,20 +316,19 @@ async def _refresh_cache(pm: Polymarket) -> None:
 async def _gather_competition(
     pm: Polymarket, markets: list[Market]
 ) -> dict[str, float | None]:
-    """Fetch competition for many markets concurrently (bounded).
+    """Compute competition for many markets from a single batched book fetch.
 
-    The competition pass is purely network-bound, so we run book fetches in
-    parallel behind a semaphore instead of awaiting them one-by-one. This is
-    the main latency win for /scan.
+    All orderbooks are pulled in one (chunked) ``POST /books`` call, then the
+    in-zone resting size is measured locally per market — turning dozens of
+    single ``GET /book`` round-trips into one request. This is the main network
+    win for the scan/alert loop.
     """
-    sem = asyncio.Semaphore(config.BOOK_CONCURRENCY)
-
-    async def one(m: Market) -> tuple[str, float | None]:
-        async with sem:
-            return m.token_id_yes, await pm.competition_in_zone(m)
-
-    results = await asyncio.gather(*(one(m) for m in markets))
-    return dict(results)
+    books = await pm.get_books([m.token_id_yes for m in markets])
+    out: dict[str, float | None] = {}
+    for m in markets:
+        out[m.token_id_yes] = await pm.competition_in_zone(
+            m, book=books.get(m.token_id_yes))
+    return out
 
 
 async def get_cached_markets(

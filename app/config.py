@@ -53,6 +53,11 @@ RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 # many times faster without hammering the API.
 BOOK_CONCURRENCY = int(os.environ.get("BOOK_CONCURRENCY", "8"))
 
+# Orderbooks are fetched via the batched POST /books endpoint — this many token
+# ids per request. One request covers the whole MAX_BOOKS_PER_SCAN pass at the
+# default, collapsing dozens of single GET /book round-trips into one.
+BOOKS_BATCH_SIZE = int(os.environ.get("BOOKS_BATCH_SIZE", "50"))
+
 # Event title/slug for a market barely change, so cache Gamma event_info
 # lookups this long. Avoids re-fetching the same event for every user and
 # every scan cycle (the per-card enrich pass is otherwise the heaviest Gamma load).
