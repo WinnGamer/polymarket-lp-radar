@@ -1150,6 +1150,22 @@ async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     log.info("scan_log: wrote %d rows", len(rows))
 
 
+async def heartbeat_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Touch the liveness file so the Docker healthcheck can detect a hung loop.
+
+    Runs on PTB's job queue, so if the event loop stalls the file stops being
+    refreshed and the container is flagged unhealthy. No-op when
+    HEARTBEAT_FILE is unset (local/dev/tests)."""
+    path = config.HEARTBEAT_FILE
+    if not path:
+        return
+    try:
+        with open(path, "w") as fh:
+            fh.write(str(int(time.time())))
+    except OSError:
+        log.warning("heartbeat write failed: %s", path)
+
+
 def build_application() -> Application:
     app = (
         Application.builder()
@@ -1172,6 +1188,9 @@ def build_application() -> Application:
     app.job_queue.run_repeating(alert_job, interval=config.ALERT_JOB_TICK_SEC, first=30)
     if config.SCAN_LOG_ENABLED:
         app.job_queue.run_repeating(log_job, interval=config.LOG_INTERVAL_SEC, first=60)
+    if config.HEARTBEAT_FILE:
+        app.job_queue.run_repeating(
+            heartbeat_job, interval=config.HEARTBEAT_INTERVAL_SEC, first=5)
     return app
 
 
