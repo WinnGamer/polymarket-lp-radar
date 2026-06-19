@@ -5,10 +5,10 @@
 ## What it does
 
 1. **Full sweep** — paginates the CLOB `GET /sampling-markets` feed (the canonical LP-reward list), keeping markets with an active reward pool (`rewards.rates[].rewards_daily_rate > 0`).
-2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, max competition, **min rating**, plus **duration (Term)** and an optional **min time-to-close** floor, category, alerts on/off.
+2. **User filters** — per-user, mirror Polymarket's Rewards columns: min daily pool, max spread, min shares, price range, **min rating**, plus **duration (Term)** and an optional **min time-to-close** floor, category, result count (**Top N**), **alert cadence** (⏱ Alert every), alerts on/off. (Competition is no longer a standalone filter — it still drives the rating; see step 3.)
 3. **Competition pass** — for markets passing coarse filters, pulls the orderbook and sums the resting size inside the reward zone (within `max_spread` of the **live midpoint** `(bestBid+bestAsk)/2`). Shown per card as `N sh (live)` (measured), `low` (almost none in zone), or `n/a` (not measured yet).
 4. **Opportunity score** — a 0–100 rating blending capital efficiency, pool size (the prize), your share vs competition, spread room, and entry cost — with markets closing soon penalised so a fat pool that expires in hours doesn't rank high. Tiers: S 🔥 / A 🟢 / B 🔵 / C 🟡 / D ⚪.
-5. **Alerts** — pushes new/changed opportunities to Telegram on a periodic sweep, deduped per event so it never floods.
+5. **Alerts** — a **single self-updating board** per user, deduped per event. Routine refreshes edit the same message in place (no flood, the control panel stays put); a genuinely new/changed market re-posts it so it pings. Cadence is per-user via the **⏱ Alert every** filter (5m–6h, default 30m).
 
 ## Status
 
@@ -26,7 +26,7 @@
 Send `/start` to open the control panel. Key commands:
 
 - `/scan` — run a fresh scan now and show the top opportunities. Results carry `🔄 Scan again · 🎛 Filters · 🏠 Menu` buttons; `🔄 Scan again` refreshes the same list in place (by current rating)
-- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter), including `🔢 Top: N` to show 5 / 10 / 15 / 20 results
+- `/filters` — open the filter panel (tap ➖/➕ to adjust each filter), including `🔢 Top: N` (5 / 10 / 15 / 20 results) and `⏱ Alert every` (how often the alert board refreshes)
 - `/set <key> <value>` — set a filter directly, e.g. `/set min_lp_pool 10`, `/set term short`
 - `/presets` — apply a built-in preset (`low-bankroll`, `balanced`, `high-pool`)
 - `/pause` · `/resume` — turn auto-alerts off / on
