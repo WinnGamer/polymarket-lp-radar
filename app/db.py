@@ -10,7 +10,8 @@ from .config import Filters
 
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
                 "min_price", "max_price", "min_rating",
-                "enabled", "min_hours_to_close", "top_n"]
+                "enabled", "min_hours_to_close", "top_n",
+                "alert_interval_sec"]
 # Columns that must round-trip as ints (everything else is stored as REAL).
 _INT_COLS = {"enabled", "top_n"}
 
@@ -32,7 +33,8 @@ async def init() -> None:
                 min_hours_to_close REAL DEFAULT 0,
                 category TEXT DEFAULT '',
                 term TEXT DEFAULT '',
-                top_n INTEGER DEFAULT 5
+                top_n INTEGER DEFAULT 5,
+                alert_interval_sec REAL DEFAULT 1800
             )"""
         )
         # Migrations for DBs created before a column existed.
@@ -42,6 +44,7 @@ async def init() -> None:
             "ALTER TABLE filters ADD COLUMN term TEXT DEFAULT ''",
             "ALTER TABLE filters ADD COLUMN top_n INTEGER DEFAULT 5",
             "ALTER TABLE filters ADD COLUMN min_rating REAL DEFAULT 0",
+            "ALTER TABLE filters ADD COLUMN alert_interval_sec REAL DEFAULT 1800",
         ):
             try:
                 await db.execute(ddl)
@@ -52,6 +55,18 @@ async def init() -> None:
                 chat_id INTEGER, condition_id TEXT,
                 last_pool REAL, alerted_at INTEGER,
                 PRIMARY KEY (chat_id, condition_id)
+            )"""
+        )
+        # Per-user alert board: the single self-updating digest message we edit
+        # in place. msg_id = the Telegram message to edit; last_ts = when we last
+        # ran a digest for this user (drives the per-user interval gate); sig =
+        # signature of the last board content (skip no-op edits / detect change).
+        await db.execute(
+            """CREATE TABLE IF NOT EXISTS alert_state (
+                chat_id INTEGER PRIMARY KEY,
+                msg_id INTEGER,
+                last_ts INTEGER,
+                sig TEXT
             )"""
         )
         await db.execute(
@@ -185,6 +200,34 @@ async def mark_alerted(chat_id: int, condition_id: str, pool: float) -> None:
             "INSERT OR REPLACE INTO alerts (chat_id, condition_id, last_pool, alerted_at) "
             "VALUES (?, ?, ?, ?)",
             (chat_id, condition_id, pool, int(time.time())),
+        )
+        await db.commit()
+
+
+async def get_alert_state(chat_id: int) -> tuple[int | None, int, str]:
+    """Return (msg_id, last_ts, sig) for the user's alert board.
+
+    Defaults to (None, 0, "") when the user has no board yet, so the first
+    alert cycle posts a fresh message and isn't gated by the interval.
+    """
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT msg_id, last_ts, sig FROM alert_state WHERE chat_id = ?",
+            (chat_id,),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        return None, 0, ""
+    return row[0], int(row[1] or 0), row[2] or ""
+
+
+async def set_alert_state(chat_id: int, msg_id: int | None,
+                          last_ts: int, sig: str) -> None:
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "INSERT OR REPLACE INTO alert_state (chat_id, msg_id, last_ts, sig) "
+            "VALUES (?, ?, ?, ?)",
+            (chat_id, msg_id, last_ts, sig),
         )
         await db.commit()
 
