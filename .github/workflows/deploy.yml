@@ -19,7 +19,6 @@ jobs:
           script: |
             cd /opt/lp-radar
             git pull origin main
-            echo "TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}" > .env
             docker compose down
             docker compose up -d --build
             echo "Deploy done!"
