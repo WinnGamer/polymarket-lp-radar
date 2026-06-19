@@ -9,5 +9,8 @@ COPY app ./app
 
 RUN mkdir -p /data
 ENV DB_PATH=/data/lpradar.db
+# Enable the liveness heartbeat (written to the persistent volume); the
+# compose healthcheck reads this file's freshness.
+ENV HEARTBEAT_FILE=/data/heartbeat
 
 CMD ["python", "-m", "app.main"]

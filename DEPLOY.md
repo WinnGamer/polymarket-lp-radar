@@ -40,7 +40,32 @@ nano .env   # paste your TELEGRAM_BOT_TOKEN
 docker compose up -d --build
 ```
 
-The container has `restart: always`, so it survives reboots and crashes.
+The container has `restart: always`, so it survives reboots and crashes. It also
+exposes a Docker **healthcheck**: a background job rewrites `/data/heartbeat`
+every minute, and the healthcheck flags the container unhealthy (visible in
+`docker ps`) if that file goes stale — catching a hung event loop that
+`restart: always` alone would miss.
+
+## 5b. Automatic deploys (CI/CD)
+
+Pushes to `main` deploy automatically via GitHub Actions
+(`.github/workflows/deploy.yml`): the workflow SSHes into the droplet, runs
+`git pull` + `docker compose up -d --build`, and prunes old images. It does
+**not** run `compose down` first, so a broken build leaves the running bot
+untouched instead of taking it offline.
+
+One-time setup — add these repo secrets (Settings → Secrets and variables →
+Actions):
+
+| Secret | Value |
+|---|---|
+| `DO_HOST` | droplet public IPv4 |
+| `DO_USER` | `root` (or your deploy user) |
+| `DO_SSH_KEY` | a private key whose public half is in the droplet's `~/.ssh/authorized_keys` |
+| `TELEGRAM_BOT_TOKEN` | kept for reference; the live token lives in the droplet's `.env` |
+
+The deploy never overwrites the droplet's `.env`, so all runtime config
+(`TELEGRAM_BOT_TOKEN`, `ADMIN_CHAT_ID`, scan tuning, …) is managed on the server.
 
 ## 6. Use it
 

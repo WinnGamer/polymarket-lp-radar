@@ -26,6 +26,13 @@ POOL_CHANGE_REALERT = float(os.environ.get("POOL_CHANGE_REALERT", "0.25"))  # 25
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 
+# Liveness heartbeat: a background job rewrites this file every
+# HEARTBEAT_INTERVAL_SEC seconds; the Docker healthcheck reads its freshness to
+# detect a hung (not merely crashed) process. Empty = disabled (the default for
+# local/dev and tests); the container sets it to /data/heartbeat.
+HEARTBEAT_FILE = os.environ.get("HEARTBEAT_FILE", "")
+HEARTBEAT_INTERVAL_SEC = int(os.environ.get("HEARTBEAT_INTERVAL_SEC", "60"))
+
 # How many top markets to evaluate with the (expensive) orderbook competition pass.
 MAX_BOOKS_PER_SCAN = int(os.environ.get("MAX_BOOKS_PER_SCAN", "40"))
 

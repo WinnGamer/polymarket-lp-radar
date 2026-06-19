@@ -1,0 +1,21 @@
+# The image only COPYs `app/` + requirements.txt — everything else is build
+# context noise. Keep it out so builds are faster and smaller.
+.git
+.github
+.gitignore
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+tests/
+prototype/
+scripts/
+*.md
+.env
+.env.example
+.dockerignore
+Dockerfile
+docker-compose.yml
+pyproject.toml
