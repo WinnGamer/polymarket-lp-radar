@@ -33,13 +33,23 @@ class Market:
     condition_id: str
     question: str
     slug: str
-    pool: float          # sum of active daily reward rates, USD/day
+    pool: float          # native daily reward rate, USD/day (from /sampling-markets)
     max_spread: float    # reward-eligible spread from midpoint, cents
     min_size: float      # min order size to qualify, shares
     price: float         # current "Yes" outcome price (0..1)
     token_id_yes: str
     category: str = ""   # canonical top-level category (see categories.py)
     end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
+    # Enriched from /rewards/markets/* (optional — set to sensible defaults when
+    # the enrichment call fails or a market isn't in the rewards response).
+    total_pool: float = 0.0        # native + sponsored daily rate; 0 → fall back to pool
+    api_competition: float | None = None  # Polymarket's market_competitiveness score
+    remaining_reward: float | None = None  # remaining budget (fixed-budget programs)
+
+    @property
+    def effective_pool(self) -> float:
+        """Total daily pool including sponsored rewards (falls back to native pool)."""
+        return self.total_pool if self.total_pool > 0 else self.pool
 
 
 def _pool(rewards: dict[str, Any]) -> float:
@@ -50,6 +60,16 @@ def _pool(rewards: dict[str, Any]) -> float:
         except (TypeError, ValueError):
             pass
     return total
+
+
+def _safe_float(v: Any) -> float | None:
+    """Return float(v) or None when v is None/unparseable."""
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _parse_end(value: Any) -> float:

@@ -1,0 +1,245 @@
+# Polymarket API — Verified Facts for LP Radar
+
+Verified by reading docs.polymarket.com via MCP on 2026-06-19.
+Use this as the authoritative reference for all API work in this project.
+
+---
+
+## LP Rewards — Scoring Formula
+
+Confirmed (matches CLAUDE.md):
+
+- Score: `S(v, s) = ((v - s) / v)² × b`
+  - `v` = market max_spread (cents)
+  - `s` = your order's spread from the adjusted midpoint
+  - `b` = in-game multiplier
+- Two-sided liquidity multiplier `c = 3.0` (applies to all markets).
+- At extreme prices (`< 0.10` or `> 0.90`) two-sided is **mandatory** — one-sided scores 0.
+- Book sampled **10,080 times/epoch** (once per minute, 7-day epoch).
+- Rewards paid daily at **00:00 UTC**, pro-rata by share of total epoch score.
+- **Minimum payout: $1/day** — earnings below this threshold are not paid out.
+
+### New detail (not in CLAUDE.md):
+
+**`oas` — minimum order age (seconds).** Field on `GET /clob-markets/{condition_id}`.
+An order only starts scoring after it has been live on the book for `oas` seconds.
+Critical for PAID phase: placing and immediately cancelling an order earns nothing.
+
+---
+
+## Rewards Pool — Native vs Sponsored
+
+`/sampling-markets` returns `rewards.rates[].rewards_daily_rate` which is **only the native (Polymarket) portion** of the pool.
+
+`/rewards/markets/current` returns three separate fields:
+
+| Field | Meaning |
+|---|---|
+| `native_daily_rate` | Polymarket's own contribution |
+| `sponsored_daily_rate` | External sponsor contribution |
+| `total_daily_rate` | **What the LP actually earns** (native + sponsored) |
+| `sponsors_count` | How many sponsors are active |
+
+**Impact:** For sponsored markets (e.g. World Cup), our `pool` from `/sampling-markets` understates the real reward. The `earning` component of the rating should use `total_daily_rate`.
+
+**Open question:** Does `rewards_daily_rate` in `/sampling-markets` equal `native_daily_rate` or `total_daily_rate`? Needs empirical check on a live sponsored market.
+
+---
+
+## market_competitiveness Field
+
+Field `market_competitiveness: number<double>` is present in responses from:
+- `GET /rewards/markets/multi`
+- `GET /rewards/markets/{condition_id}`
+- `GET /rewards/user/markets`
+
+This is Polymarket's own "Comp." column value. Description: "Competitiveness score of the market" — **no formula published**.
+
+Our code computes competition as sum of resting share size within `max_spread` of the live midpoint (via `competition_in_zone()`). This may be a different metric. **Needs empirical comparison**: take several live markets, check our computed value vs `market_competitiveness` from the API.
+
+---
+
+## /rewards/markets/multi Endpoint
+
+Rich endpoint that returns per-market rewards data in one call.
+
+**Available fields:** `question`, `tokens+price`, `rewards_config`, `market_competitiveness`, `current spread`, `volume_24hr`, `one_day_price_change`, `end_date`
+
+**Supports:**
+- Sorting by: `competitiveness`, `rate_per_day`, `spread`, `volume_24hr`
+- Filtering by: text, tags, price range, volume
+
+**vs `/sampling-markets`:**
+- ✅ Has `market_competitiveness`, `volume_24hr`
+- ❌ No `tags[]`, no `end_date_iso` (has `end_date` instead)
+
+Additional fields in `/rewards/markets/multi` and `/rewards/markets/{condition_id}`:
+- `remaining_reward_amount` — how much budget remains (for fixed-budget programs)
+- `total_days` — full duration of the reward program
+
+---
+
+## Rate Limits (Confirmed from Docs)
+
+| Endpoint | Limit |
+|---|---|
+| `POST /books` (batch orderbook) | 500 req / 10s |
+| `GET /book` (single) | 1500 req / 10s |
+| `POST /order` | 5,000 burst / 120k per 10 min |
+| `POST /orders` (batch) | 2,000 burst / 21k per 10 min |
+| `DELETE /cancel-all` | 250 req / 10s |
+| `GET /markets` (Gamma) | 300 req / 10s |
+| Rewards endpoints | ~1,000 req / 10s (general CLOB limit) |
+
+---
+
+## Maker Rebates — Separate Program
+
+Different from LP Rewards. Maker Rebates require actual fills (not just resting orders).
+No reward zone requirement — just need to be the maker side of a trade.
+
+| Category | Taker Fee Rate | Maker Rebate Share |
+|---|---|---|
+| Crypto | 7% | 20% |
+| Sports | 3% | 25% |
+| Finance / Politics / Tech | 4% | 25% |
+| Economics / Culture / Weather / Other | 5% | 25% |
+| **Geopolitics** | **0%** | **— (no rebate)** |
+
+Formula: `fee_equivalent = C × feeRate × p × (1 - p)`, rebate proportional to maker's share.
+
+**Geopolitics markets are fee-free and receive neither LP Rewards nor Maker Rebates.**
+They should not appear in `/sampling-markets` (no rewards), but worth checking.
+
+---
+
+## Taker Rebate Program (from May 2026)
+
+Seven tiers: Bronze → Silver → Gold → Platinum → Diamond → Ruby → Obsidian.
+Cashback: 3% (Bronze) to 50% (Obsidian) on taker trades.
+`Weighted Volume = size × (1 − price) × category_weight`
+
+Relevant for PAID phase: if the bot occasionally takes liquidity, it may accumulate tier.
+
+---
+
+## Rewards Endpoints — Detector (Public, No Auth)
+
+| Endpoint | Returns |
+|---|---|
+| `GET /rewards/markets/current` | All active reward configs with `native/sponsored/total_daily_rate` |
+| `GET /rewards/markets/multi` | Rich per-market data incl. `market_competitiveness`, `volume_24hr` |
+| `GET /rewards/markets/{condition_id}` | Single market rewards config + competitiveness |
+
+---
+
+## Rewards Endpoints — PAID Phase (Require CLOB L2 Auth)
+
+| Endpoint | Returns |
+|---|---|
+| `GET /rewards/user` | Earnings per market for a specific day |
+| `GET /rewards/user/total` | Total earnings for a day (by asset) |
+| `GET /rewards/user/percentages` | `{condition_id → % of pool}` in real time |
+| `GET /rewards/user/markets` | Everything: config + earnings + `earning_percentage` |
+| `GET /order-scoring` | Is a specific order currently scoring? |
+
+`/rewards/user/markets` accepts `no_competition=true` — Polymarket's own filter for "markets without competitors".
+
+---
+
+## WebSocket Channels (PAID Phase)
+
+### Market channel
+`wss://ws-subscriptions-clob.polymarket.com/ws/market`
+
+| Event | Trigger |
+|---|---|
+| `book` | Snapshot on subscribe + after each trade |
+| `price_change` | Every new order or cancellation (size "0" = level removed) |
+| `best_bid_ask` | On best price change (requires `custom_feature_enabled: true`) |
+| `tick_size_change` | **Critical:** when book reaches > 0.96 or < 0.04, tick changes and old orders are rejected |
+| `new_market` / `market_resolved` | For auto-managing the active market pool |
+
+Ping/Pong: client sends PING every 10s.
+
+### User channel
+`wss://ws-subscriptions-clob.polymarket.com/ws/user` (auth required)
+
+Events: `trade` (MATCHED → MINED → CONFIRMED/FAILED), `order` (PLACEMENT/UPDATE/CANCELLATION).
+
+### RTDS
+`wss://ws-live-data.polymarket.com` — real-time equity/crypto prices.
+For Crypto 15-min markets: Chainlink API (sponsored, free via Polymarket onboarding).
+
+---
+
+## Matching Engine Behavior (PAID Phase)
+
+- **HTTP 425** = engine restarting. Retry with exponential backoff.
+- After restart: **2-minute post-only mode** — only `postOnly: true` orders and cancellations accepted. Non-post-only orders → 503.
+- **Cancel-only mode**: 503 on new orders, cancellations work.
+- Maintenance announced in Telegram (Polymarket Trading APIs) and Discord (#trading-apis), ~2 days in advance.
+
+---
+
+## Neg-Risk Markets (PAID Phase)
+
+`neg_risk: true` on `/sampling-markets` = multi-outcome market (e.g. "Who wins the election?").
+When placing orders, must pass `neg_risk=True` — otherwise the wrong Exchange contract is used.
+
+Our detector receives this field from `/sampling-markets` but doesn't use it. Must pass it through to the SDK in PAID phase.
+
+---
+
+## Contracts (PAID Phase — Polygon, chain_id = 137)
+
+| Contract | Address |
+|---|---|
+| pUSD | `0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB` |
+| CTF | `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045` |
+| CTF_EXCHANGE | `0xE111180000d2663C0091e4f400237545B87B996B` |
+| NEG_RISK_EXCHANGE | `0xe2222d279d744050d28e00520010520000310F59` |
+| NEG_RISK_ADAPTER | `0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296` |
+
+---
+
+## Builder Program (Owner: winngamer)
+
+- Profile already created (builder name: winngamer).
+- Current tier: **Unverified** (100 relay txn/day limit).
+- For PAID phase with real volume: apply for **Verified** (10k/day) at builder@polymarket.com.
+- Builder code (bytes32) must be attached to every order — provides attribution and eligibility for weekly USDC grants.
+
+---
+
+## World Cup 2026 — Active Incentive Program
+
+Runs June 11 – July 19, 2026. Daily pools per match:
+
+| Stage | Pre-match pool | Live pool | Total/day |
+|---|---|---|---|
+| Group stage | $2,139 | $3,971 | $6,110 |
+| Quarter-finals | — | — | $26,975 |
+| Final | — | — | $52,000 |
+
+The ~$976/day figures in earlier CLAUDE.md notes were old group-stage numbers.
+
+---
+
+## Pages Not Yet Read (PAID Phase Priority)
+
+| Page | Why It Matters |
+|---|---|
+| `/trading/deposit-wallets` | New recommended wallet type (POLY_1271) |
+| `/trading/gasless` | Gasless transactions via Relayer (avoids POL gas costs) |
+| `/trading/ctf/split`, `merge`, `redeem` | Core market-maker operations: pUSD → Yes+No tokens |
+| `/trading/clients/l2` | Full L2 auth details for trading endpoints |
+| `/trading/orders/cancel` | Order cancellation details |
+
+---
+
+## Open Questions
+
+1. **`market_competitiveness` scale**: No formula documented. Must empirically compare against our `competition_in_zone()` on 5–10 live markets to understand correlation and range.
+
+2. **`rewards_daily_rate` in `/sampling-markets`**: Is it native-only or total (native + sponsored)? Check on a live sponsored market by comparing with `native_daily_rate` from `/rewards/markets/current`.
