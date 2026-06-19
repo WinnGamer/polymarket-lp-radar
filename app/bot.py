@@ -24,6 +24,8 @@ from telegram import (
     BotCommand,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
     Update,
 )
 from telegram.constants import ParseMode
@@ -33,6 +35,8 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
+    MessageHandler,
+    filters as tg_filters,
 )
 
 from . import categories, config, db
@@ -555,6 +559,43 @@ def _scan_actions_kb() -> InlineKeyboardMarkup:
     ]])
 
 
+# --- always-at-the-bottom controls --------------------------------------
+#
+# Telegram chats are strictly chronological — you cannot pin a message to the
+# bottom. Two layers keep the panel reachable: (1) an inline action row under
+# the alert board so the controls ride down with it on every re-post, and (2) a
+# persistent reply bar docked above the text input that never scrolls away.
+
+BTN_SCAN = "🔍 Scan"
+BTN_FILTERS = "🎛 Filters"
+BTN_MENU = "🏠 Menu"
+
+
+def _reply_bar() -> ReplyKeyboardMarkup:
+    """Persistent keyboard docked above the input — literally always at the
+    bottom, regardless of any board re-post or scroll position."""
+    return ReplyKeyboardMarkup(
+        [[KeyboardButton(BTN_SCAN), KeyboardButton(BTN_FILTERS),
+          KeyboardButton(BTN_MENU)]],
+        resize_keyboard=True, is_persistent=True,
+    )
+
+
+def _board_actions_kb() -> InlineKeyboardMarkup:
+    """Controls attached UNDER the alert board so they travel with it: when the
+    board re-posts (a new opportunity) it lands at the bottom WITH these buttons.
+
+    They open the panel as FRESH messages (board:* callbacks), not in-place edits
+    — the board message id is owned by ``alert_job`` (it edits it on a quiet
+    refresh, deletes it on a re-post), so editing it into a panel here would let
+    the next re-post delete the user's panel mid-interaction."""
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(BTN_SCAN, callback_data="board:scan"),
+        InlineKeyboardButton(BTN_FILTERS, callback_data="board:filters"),
+        InlineKeyboardButton(BTN_MENU, callback_data="board:menu"),
+    ]])
+
+
 async def _safe_edit(message, text: str, kb: InlineKeyboardMarkup | None) -> None:
     try:
         await message.edit_text(
@@ -601,6 +642,15 @@ async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # --- command handlers ---------------------------------------------------
 
+async def _install_bar(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
+    """(Re)assert the persistent reply bar. Telegram keeps it docked until
+    removed, so this just guarantees it's present for this user."""
+    await ctx.bot.send_message(
+        chat_id,
+        "⌨️ <i>Quick bar pinned below — Scan · Filters · Menu, one tap away.</i>",
+        reply_markup=_reply_bar(), parse_mode=ParseMode.HTML)
+
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     code = ctx.args[0].strip() if ctx.args else ""
@@ -610,6 +660,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if result == "ok":
             await db.upsert_user(chat_id)
             f = await db.get_filters(chat_id)
+            await _install_bar(ctx, chat_id)
             await update.effective_message.reply_text(
                 "✅ <b>Access granted!</b> Welcome to LP Radar.\n\n" + MAIN_TEXT,
                 reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
@@ -636,6 +687,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
+    await _install_bar(ctx, chat_id)
     await update.effective_message.reply_text(
         MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
 
@@ -737,6 +789,30 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     await _do_scan(chat_id, ctx)
+
+
+async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Route taps from the persistent reply bar (they arrive as plain text)."""
+    if not update.message or not update.message.text:
+        return
+    text = update.message.text.strip()
+    if text not in (BTN_SCAN, BTN_FILTERS, BTN_MENU):
+        return  # not a bar button — ignore free-form text
+    if not await _gate(update):
+        return
+    chat_id = update.effective_chat.id
+    await db.upsert_user(chat_id)
+    if text == BTN_SCAN:
+        await _do_scan(chat_id, ctx)
+    elif text == BTN_FILTERS:
+        f = await db.get_filters(chat_id)
+        await update.message.reply_text(
+            _filters_text(f), reply_markup=_filters_kb(f),
+            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    else:  # BTN_MENU
+        f = await db.get_filters(chat_id)
+        await update.message.reply_text(
+            MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
 
 
 # --- admin commands -----------------------------------------------------
@@ -907,6 +983,27 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await _show_help(update)
         return
 
+    # Board action row: open the panel as a FRESH message (never edit the board
+    # itself — alert_job owns that message; see _board_actions_kb).
+    if data == "board:scan":
+        await q.answer("Scanning…")
+        await _do_scan(chat_id, ctx)
+        return
+    if data == "board:filters":
+        await q.answer()
+        f = await db.get_filters(chat_id)
+        await ctx.bot.send_message(
+            chat_id, _filters_text(f), reply_markup=_filters_kb(f),
+            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        return
+    if data == "board:menu":
+        await q.answer()
+        f = await db.get_filters(chat_id)
+        await ctx.bot.send_message(
+            chat_id, MAIN_TEXT, reply_markup=_main_menu_kb(f),
+            parse_mode=ParseMode.HTML)
+        return
+
     if data == "act:scan":
         await q.answer("Scanning…")
         try:
@@ -1015,7 +1112,8 @@ async def _post_board(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
                    message, no ping, panel stays put). Falls back to sending a
                    new message if the old one can't be edited (deleted by user).
     """
-    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+              reply_markup=_board_actions_kb())
     try:
         if not repost and msg_id is not None:
             try:
@@ -1142,6 +1240,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("pause", cmd_pause))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("scan", cmd_scan))
+    app.add_handler(MessageHandler(tg_filters.TEXT & ~tg_filters.COMMAND, on_text))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.job_queue.run_repeating(alert_job, interval=config.ALERT_JOB_TICK_SEC, first=30)
     if config.SCAN_LOG_ENABLED:
