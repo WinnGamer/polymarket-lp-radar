@@ -54,8 +54,14 @@ Pushes to `main` deploy automatically via GitHub Actions
 **not** run `compose down` first, so a broken build leaves the running bot
 untouched instead of taking it offline.
 
-One-time setup — add these repo secrets (Settings → Secrets and variables →
-Actions):
+The workflow has `script_stop: true`, so if any step fails (e.g. the droplet's
+`git pull` loses auth), the run goes **red** instead of silently "succeeding"
+while shipping nothing.
+
+**There are two separate auth legs — both must be set up, or deploys silently no-op.**
+
+**Leg 1 — GitHub Actions → droplet (run the deploy over SSH).** Add these repo
+secrets (Settings → Secrets and variables → Actions):
 
 | Secret | Value |
 |---|---|
@@ -63,6 +69,30 @@ Actions):
 | `DO_USER` | `root` (or your deploy user) |
 | `DO_SSH_KEY` | a private key whose public half is in the droplet's `~/.ssh/authorized_keys` |
 | `TELEGRAM_BOT_TOKEN` | kept for reference; the live token lives in the droplet's `.env` |
+
+**Leg 2 — droplet → GitHub (so `git pull` works on a private repo).** Without
+this, the deploy's `git pull` fails and the server stays on an old commit.
+On the droplet:
+
+```bash
+# 1. Generate a key dedicated to repo read access
+ssh-keygen -t ed25519 -f ~/.ssh/gh_repo -N "" -C "lp-radar-server"
+cat ~/.ssh/gh_repo.pub        # add this under repo Settings → Deploy keys (read-only is enough)
+
+# 2. Tell git to use it for github.com
+cat >> ~/.ssh/config <<'EOF'
+Host github.com
+  IdentityFile ~/.ssh/gh_repo
+  IdentitiesOnly yes
+EOF
+chmod 600 ~/.ssh/config
+
+# 3. Switch the repo's remote to SSH and verify
+cd /opt/lp-radar
+git remote set-url origin git@github.com:WinnGamer/polymarket-lp-radar.git
+ssh -T git@github.com         # should greet you, then:
+git pull origin main
+```
 
 The deploy never overwrites the droplet's `.env`, so all runtime config
 (`TELEGRAM_BOT_TOKEN`, `ADMIN_CHAT_ID`, scan tuning, …) is managed on the server.
