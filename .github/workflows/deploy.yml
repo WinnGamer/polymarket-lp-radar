@@ -16,6 +16,10 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USER }}
           key: ${{ secrets.DO_SSH_KEY }}
+          # Fail the job if any command in the script exits non-zero. Without
+          # this, a failed `git pull` (e.g. lost auth) is swallowed and the
+          # deploy still goes green while silently shipping nothing.
+          script_stop: true
           script: |
             cd /opt/lp-radar
             git pull origin main
