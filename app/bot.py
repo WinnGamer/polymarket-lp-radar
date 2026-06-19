@@ -98,7 +98,8 @@ HELP_TEXT = (
     "(more = smaller cut for you). Three states:\n"
     "   <b>N sh (live)</b> — measured from the live orderbook\n"
     "   <b>low</b> — book checked, (almost) nothing in the zone\n"
-    "   <b>n/a</b> — not measured yet (no live data) — rated cautiously\n"
+    "   <b>n/a</b> — couldn't read the book (rare on shown results — I "
+    "measure the ones I display) — rated cautiously\n"
     "• <b>⏳ / ♾</b> — time until market closes, or no end date\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"
@@ -126,8 +127,10 @@ HELP_TEXT = (
     "Turn alerts on (🔔) and I keep <b>one self-updating board</b> of your top "
     "opportunities. Routine refreshes edit that same message in place — no "
     "spam, your menu stays put. When a genuinely new market shows up I re-post "
-    "the board so it pings. Tune the pace with ⏱ <b>Alert every</b> "
-    "(5m / 15m / 30m / 1h / 3h / 6h); /pause · /resume turn it off / on.\n\n"
+    "the board so it pings. Done with a board? Tap 🗑 <b>Delete</b> under it to "
+    "clear it — I'll post a fresh one next time something matches. Tune the pace "
+    "with ⏱ <b>Alert every</b> (5m / 15m / 30m / 1h / 3h / 6h); /pause · /resume "
+    "turn it off / on.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
