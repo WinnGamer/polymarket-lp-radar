@@ -175,31 +175,56 @@ async def enabled_users() -> list[int]:
         return [r[0] for r in await cur.fetchall()]
 
 
-async def should_alert(chat_id: int, condition_id: str, pool: float) -> bool:
-    """True if this market wasn't alerted recently, or its pool moved enough."""
-    now = int(time.time())
-    async with aiosqlite.connect(config.DB_PATH) as db:
-        cur = await db.execute(
-            "SELECT last_pool, alerted_at FROM alerts WHERE chat_id = ? AND condition_id = ?",
-            (chat_id, condition_id),
-        )
-        row = await cur.fetchone()
+def _is_alertable(pool: float, row: tuple | None, now: int) -> bool:
+    """Whether a market should ping: never alerted, cooldown elapsed, or pool
+    moved enough since last alert."""
     if row is None:
         return True
     last_pool, alerted_at = row
     if now - alerted_at >= config.ALERT_COOLDOWN_SEC:
         return True
-    if last_pool > 0 and abs(pool - last_pool) / last_pool >= config.POOL_CHANGE_REALERT:
-        return True
-    return False
+    return (last_pool > 0
+            and abs(pool - last_pool) / last_pool >= config.POOL_CHANGE_REALERT)
 
 
-async def mark_alerted(chat_id: int, condition_id: str, pool: float) -> None:
+async def should_alert_many(chat_id: int,
+                            items: list[tuple[str, float]]) -> set[str]:
+    """Return the subset of ``condition_id``s that warrant a fresh ping.
+
+    One SELECT for the whole board (vs one connection per market): looks up the
+    last-alert row for every market at once, then applies the same rule as the
+    old per-market ``should_alert``.
+    """
+    if not items:
+        return set()
+    now = int(time.time())
+    ids = [cid for cid, _ in items]
+    placeholders = ",".join("?" * len(ids))
+    existing: dict[str, tuple] = {}
     async with aiosqlite.connect(config.DB_PATH) as db:
-        await db.execute(
+        cur = await db.execute(
+            "SELECT condition_id, last_pool, alerted_at FROM alerts "
+            f"WHERE chat_id = ? AND condition_id IN ({placeholders})",
+            (chat_id, *ids),
+        )
+        for cid, last_pool, alerted_at in await cur.fetchall():
+            existing[cid] = (last_pool, alerted_at)
+    return {cid for cid, pool in items
+            if _is_alertable(pool, existing.get(cid), now)}
+
+
+async def mark_alerted_many(chat_id: int,
+                            items: list[tuple[str, float]]) -> None:
+    """Record the alert time/pool for a whole board in one transaction."""
+    if not items:
+        return
+    now = int(time.time())
+    rows = [(chat_id, cid, pool, now) for cid, pool in items]
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.executemany(
             "INSERT OR REPLACE INTO alerts (chat_id, condition_id, last_pool, alerted_at) "
             "VALUES (?, ?, ?, ?)",
-            (chat_id, condition_id, pool, int(time.time())),
+            rows,
         )
         await db.commit()
 

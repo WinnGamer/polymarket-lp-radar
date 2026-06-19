@@ -1105,13 +1105,14 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await db.set_alert_state(chat_id, msg_id, now, last_sig)
             continue
         # A genuinely new (or pool-moved / cooldown-elapsed) market warrants a
-        # real ping; a plain refresh of the same set does not.
-        news = [o for o in board
-                if await db.should_alert(chat_id, o.condition_id, o.pool)]
+        # real ping; a plain refresh of the same set does not. One batched
+        # lookup for the whole board instead of a query per market.
+        items = [(o.condition_id, o.pool) for o in board]
+        news_ids = await db.should_alert_many(chat_id, items)
+        news = [o for o in board if o.condition_id in news_ids]
         sig = _board_sig(board)
         if news:
-            for o in board:
-                await db.mark_alerted(chat_id, o.condition_id, o.pool)
+            await db.mark_alerted_many(chat_id, items)
             body = _opps_message(board, "🚨 <b>New LP opportunities</b>")
             new_id = await _post_board(ctx, chat_id, msg_id, body, repost=True)
         elif sig != last_sig or msg_id is None:
