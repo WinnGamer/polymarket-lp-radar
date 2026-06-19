@@ -22,30 +22,60 @@ def _mk(token):
 
 class TestGatherCompetition:
     def test_maps_each_token_to_its_competition(self):
+        # Books come from one batched get_books call; competition is then
+        # measured per market from the pre-fetched book.
         pm = MagicMock()
+        pm.get_books = AsyncMock(return_value={"a": {}, "b": {}, "c": {}})
         pm.competition_in_zone = AsyncMock(side_effect=[1.0, 2.0, None])
         markets = [_mk("a"), _mk("b"), _mk("c")]
         out = asyncio.run(_gather_competition(pm, markets))
         assert out == {"a": 1.0, "b": 2.0, "c": None}
 
+
+class TestGetBooks:
     def test_respects_concurrency_limit(self):
+        # The concurrency bound now lives in get_books: chunked POST /books
+        # requests run bounded by BOOK_CONCURRENCY.
         active = 0
         peak = 0
 
-        async def slow(_m):
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return []
+
+        async def slow(_url, _body):
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
             await asyncio.sleep(0.01)
             active -= 1
-            return 1.0
+            return _Resp()
 
-        pm = MagicMock()
-        pm.competition_in_zone = AsyncMock(side_effect=slow)
-        markets = [_mk(str(i)) for i in range(20)]
-        with patch.object(config, "BOOK_CONCURRENCY", 4):
-            asyncio.run(_gather_competition(pm, markets))
+        pm = Polymarket()
+        pm._post = AsyncMock(side_effect=slow)
+        tokens = [str(i) for i in range(20)]
+        with patch.object(config, "BOOK_CONCURRENCY", 4), \
+                patch.object(config, "BOOKS_BATCH_SIZE", 1):
+            asyncio.run(pm.get_books(tokens))
         assert peak <= 4
+
+    def test_maps_asset_id_to_book_and_misses_are_none(self):
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return [{"asset_id": "a", "bids": [], "asks": []}]
+
+        async def fake_post(_url, _body):
+            return _Resp()
+
+        pm = Polymarket()
+        pm._post = AsyncMock(side_effect=fake_post)
+        out = asyncio.run(pm.get_books(["a", "b"]))
+        assert out["a"] == {"asset_id": "a", "bids": [], "asks": []}
+        assert out["b"] is None  # not returned by the API → n/a downstream
 
 
 # ---------------------------------------------------------------------------
