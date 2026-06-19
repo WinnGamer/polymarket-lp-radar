@@ -137,7 +137,19 @@ LADDERS: dict[str, list[float]] = {
     "min_rating": [0, 38, 52, 66, 80],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
     "top_n": [5, 10, 15, 20],
+    # Digest cadence in seconds: every 5m / 15m / 30m / 1h / 3h / 6h. 5 min is
+    # the floor — the shared market cache only refreshes every SCAN_INTERVAL_SEC
+    # (~3 min), so a tighter interval would just re-show identical data.
+    "alert_interval_sec": [300, 900, 1800, 3600, 10800, 21600],
 }
+
+
+def _interval_label(sec: float) -> str:
+    """Human cadence label, e.g. '30m' or '6h'."""
+    sec = int(sec)
+    if sec < 3600:
+        return f"{sec // 60}m"
+    return f"{sec // 3600}h"
 
 
 def _step_filter(key: str, cur: float, direction: int) -> float:
@@ -229,6 +241,7 @@ def _filters_text(f) -> str:
         f"{mh}"
         f"🏷 Category: <b>{cat}</b>\n"
         f"🔢 Show top: <b>{f.top_n:g}</b>\n"
+        f"⏱ Alert every: <b>{_interval_label(f.alert_interval_sec)}</b>\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>\n\n"
         "Tap −/＋ to adjust."
     )
@@ -271,6 +284,8 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
         row("top_n", f"🔢 Top: {f.top_n:g}"),
+        row("alert_interval_sec",
+            f"⏱ Alert every: {_interval_label(f.alert_interval_sec)}"),
         [InlineKeyboardButton(toggle, callback_data="act:toggle:filters")],
         [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
          InlineKeyboardButton("🔍 Scan", callback_data="act:scan")],
@@ -860,45 +875,105 @@ async def _post_init(app: Application) -> None:
     log.info("DB initialised, commands published")
 
 
+def _board_sig(opps: list[Opportunity]) -> str:
+    """Stable signature of a board's content, so we can skip no-op edits.
+
+    Keyed on each market and its pool bucket (whole dollars) — a pool nudge that
+    wouldn't change the displayed figure shouldn't trigger an edit.
+    """
+    return "|".join(f"{o.condition_id}:{o.pool:.0f}" for o in opps)
+
+
+async def _post_board(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
+                      msg_id: int | None, body: str, *, repost: bool) -> int | None:
+    """Render the board for a user and return its message id (None on Forbidden).
+
+    repost=True  → a genuinely new opportunity: drop the old board and send a
+                   fresh message so it pings and sits at the bottom of the chat.
+    repost=False → a quiet refresh: edit the existing board in place (no new
+                   message, no ping, panel stays put). Falls back to sending a
+                   new message if the old one can't be edited (deleted by user).
+    """
+    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    try:
+        if not repost and msg_id is not None:
+            try:
+                await ctx.bot.edit_message_text(
+                    body, chat_id=chat_id, message_id=msg_id, **kw)
+                return msg_id
+            except BadRequest as e:
+                if "not modified" in str(e).lower():
+                    return msg_id
+                # Message gone / too old to edit — fall through to a fresh send.
+        if repost and msg_id is not None:
+            try:
+                await ctx.bot.delete_message(chat_id, msg_id)
+            except Exception:  # noqa: BLE001 - already gone; ignore
+                pass
+        sent = await ctx.bot.send_message(chat_id, body, **kw)
+        return sent.message_id
+    except Forbidden:
+        # The user blocked (or deleted/deactivated) the bot. Auto-pause their
+        # alerts so we stop trying every cycle and stop spamming tracebacks.
+        # They drop out of enabled_users() next cycle; /resume re-enables them.
+        await db.set_filter(chat_id, "enabled", 0.0)
+        log.info("auto-paused alerts for %s (bot blocked by user)", chat_id)
+        return None
+    except Exception:  # noqa: BLE001
+        log.exception("board post failed for %s", chat_id)
+        return msg_id
+
+
 async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Periodic sweep: alert each enabled user about new fitting markets."""
+    """Per-user digest: keep one self-updating board of the top opportunities.
+
+    Ticks every ALERT_JOB_TICK_SEC but only acts for a user once their own
+    ``alert_interval_sec`` has elapsed. Each user has a single board message:
+    quiet refreshes edit it in place (no flood, panel stays put), and a
+    genuinely new market re-posts it so it pings.
+    """
     pm: Polymarket = ctx.application.bot_data["pm"]
     users = await db.enabled_users()
     if not users:
         return
+    now = int(time.time())
     for chat_id in users:
         f = await db.get_filters(chat_id)
         if not f.enabled:
             continue
+        msg_id, last_ts, last_sig = await db.get_alert_state(chat_id)
+        if last_ts and now - last_ts < f.alert_interval_sec:
+            continue  # not due yet for this user
         try:
             opps = await scan(pm, f)
         except Exception:  # noqa: BLE001
             log.exception("alert scan failed for %s", chat_id)
             continue
-        candidates: list[Opportunity] = []
-        for o in opps[:_enrich_head(f.top_n)]:
-            if await db.should_alert(chat_id, o.condition_id, o.pool):
-                candidates.append(o)
-        if not candidates:
+        head = opps[:_enrich_head(f.top_n)]
+        await enrich_events(pm, head)
+        # One row per event (best sub-market), capped — no per-event flood.
+        board = dedupe_by_event(head)[:f.top_n]
+        if not board:
+            # Nothing matches right now; leave any existing board as-is and just
+            # reset the timer so we re-check after the user's interval.
+            await db.set_alert_state(chat_id, msg_id, now, last_sig)
             continue
-        await enrich_events(pm, candidates)
-        # One alert per event (best sub-market), capped — no per-event flood.
-        fresh = dedupe_by_event(candidates)[:f.top_n]
-        for o in fresh:
-            await db.mark_alerted(chat_id, o.condition_id, o.pool)
-        try:
-            await ctx.bot.send_message(
-                chat_id, _opps_message(fresh, "🚨 <b>New LP opportunities</b>"),
-                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-        except Forbidden:
-            # The user blocked (or deleted/deactivated) the bot. Auto-pause their
-            # alerts so we stop trying every cycle and stop spamming tracebacks —
-            # a single quiet line instead. They drop out of enabled_users() next
-            # cycle; sending /resume after unblocking re-enables them.
-            await db.set_filter(chat_id, "enabled", 0.0)
-            log.info("auto-paused alerts for %s (bot blocked by user)", chat_id)
-        except Exception:  # noqa: BLE001
-            log.exception("send_message failed for %s", chat_id)
+        # A genuinely new (or pool-moved / cooldown-elapsed) market warrants a
+        # real ping; a plain refresh of the same set does not.
+        news = [o for o in board
+                if await db.should_alert(chat_id, o.condition_id, o.pool)]
+        sig = _board_sig(board)
+        if news:
+            for o in board:
+                await db.mark_alerted(chat_id, o.condition_id, o.pool)
+            body = _opps_message(board, "🚨 <b>New LP opportunities</b>")
+            new_id = await _post_board(ctx, chat_id, msg_id, body, repost=True)
+        elif sig != last_sig or msg_id is None:
+            body = _opps_message(board, "📡 <b>LP board</b>")
+            new_id = await _post_board(ctx, chat_id, msg_id, body, repost=False)
+        else:
+            new_id = msg_id  # unchanged — no edit needed
+        await db.set_alert_state(chat_id, new_id, now, sig)
 
 
 async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -947,7 +1022,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("scan", cmd_scan))
     app.add_handler(CallbackQueryHandler(on_callback))
-    app.job_queue.run_repeating(alert_job, interval=config.SCAN_INTERVAL_SEC, first=30)
+    app.job_queue.run_repeating(alert_job, interval=config.ALERT_JOB_TICK_SEC, first=30)
     if config.SCAN_LOG_ENABLED:
         app.job_queue.run_repeating(log_job, interval=config.LOG_INTERVAL_SEC, first=60)
     return app

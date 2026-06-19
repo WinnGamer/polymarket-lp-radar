@@ -10,6 +10,11 @@ DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
 ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID", "0"))
 MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
 SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default
+# How often the alert job wakes up. It ticks frequently but only acts for a
+# user once their own ``alert_interval_sec`` has elapsed (per-user digest
+# cadence), so a short tick just gives the per-user intervals fine granularity
+# without re-sweeping markets (the heavy market/book fetches stay cached).
+ALERT_JOB_TICK_SEC = int(os.environ.get("ALERT_JOB_TICK_SEC", "60"))
 # A manual /scan ("Scan again") reuses the shared cache if it's younger than
 # this, instead of forcing a full market sweep. Keeps rapid re-scans and many
 # users from each triggering a fresh ~7k-market fetch; 20s is imperceptible.
@@ -78,6 +83,11 @@ class Filters:
     category: str = ""             # only this category ("" = all categories)
     term: str = ""                 # duration group key (see TERMS); "" = any
     top_n: int = 5                 # how many opportunities to show (5/10/15/20)
+    # Digest cadence: how often the alert board is refreshed/re-alerted for this
+    # user, in seconds. The board is one self-updating message (edited in place
+    # on quiet refreshes, re-posted only when a genuinely new market appears) —
+    # so a short interval no longer floods the chat. Default 30 min.
+    alert_interval_sec: float = 1800.0
 
     def to_dict(self) -> dict:
         return asdict(self)

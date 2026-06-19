@@ -93,3 +93,131 @@ class TestAlertJobBlockedUser:
         f = await db.get_filters(chat_id)
         assert f.enabled is False
         assert chat_id not in await db.enabled_users()
+
+
+def _opp(cid="c1", pool=100.0, rating=70.0):
+    from app.scanner import Opportunity
+    return Opportunity(condition_id=cid, question="Q?", slug=cid, pool=pool,
+                       max_spread=2.0, min_size=100.0, price=0.5,
+                       competition=10.0, est_daily=10.0, rating=rating)
+
+
+class _RecordingBot:
+    def __init__(self):
+        self.sent: list = []
+        self.edited: list = []
+        self.deleted: list = []
+        self._next_id = 1000
+
+    async def send_message(self, chat_id, body, **k):
+        import types
+        self._next_id += 1
+        self.sent.append((chat_id, body))
+        return types.SimpleNamespace(message_id=self._next_id)
+
+    async def edit_message_text(self, body, chat_id=None, message_id=None, **k):
+        self.edited.append((chat_id, message_id, body))
+
+    async def delete_message(self, chat_id, message_id):
+        self.deleted.append((chat_id, message_id))
+
+
+class TestAlertInterval:
+    @pytest.mark.asyncio
+    async def test_interval_roundtrips(self, tmp_db):
+        await db.init()
+        await db.upsert_user(7)
+        assert (await db.get_filters(7)).alert_interval_sec == 1800.0
+        await db.set_filter(7, "alert_interval_sec", 300.0)
+        assert (await db.get_filters(7)).alert_interval_sec == 300.0
+
+
+class TestAlertBoard:
+    """The digest board: post once, refresh in place, re-post only on news."""
+
+    def _ctx(self, bot_):
+        import types
+        return types.SimpleNamespace(
+            application=types.SimpleNamespace(bot_data={"pm": object()}),
+            bot=bot_)
+
+    async def _setup(self, monkeypatch, opps_ref):
+        from app import bot
+        await db.init()
+        chat_id = 42
+        await db.upsert_user(chat_id)
+
+        async def fake_scan(pm, f, **kw):
+            return list(opps_ref["opps"])
+
+        async def fake_enrich(pm, opps):
+            return None
+
+        monkeypatch.setattr(bot, "scan", fake_scan)
+        monkeypatch.setattr(bot, "enrich_events", fake_enrich)
+        return bot, chat_id
+
+    @pytest.mark.asyncio
+    async def test_first_cycle_posts_then_quiet(self, tmp_db, monkeypatch):
+        ref = {"opps": [_opp("c1", 100.0)]}
+        bot, chat_id = await self._setup(monkeypatch, ref)
+        rb = _RecordingBot()
+        ctx = self._ctx(rb)
+
+        await bot.alert_job(ctx)
+        assert len(rb.sent) == 1           # new market -> board posted (ping)
+        msg_id, last_ts, sig = await db.get_alert_state(chat_id)
+        assert msg_id is not None and last_ts > 0
+
+        # Due again, identical content -> no new message, no edit (no-op).
+        await db.set_alert_state(chat_id, msg_id, 0, sig)
+        await bot.alert_job(ctx)
+        assert len(rb.sent) == 1 and rb.edited == []
+
+    @pytest.mark.asyncio
+    async def test_quiet_refresh_edits_in_place(self, tmp_db, monkeypatch):
+        ref = {"opps": [_opp("c1", 100.0)]}
+        bot, chat_id = await self._setup(monkeypatch, ref)
+        rb = _RecordingBot()
+        ctx = self._ctx(rb)
+
+        await bot.alert_job(ctx)
+        msg_id, _, sig = await db.get_alert_state(chat_id)
+
+        # Pool nudged <25% (no re-alert) but the displayed figure changed ->
+        # edit the same message in place, don't send a new one.
+        ref["opps"] = [_opp("c1", 110.0)]
+        await db.set_alert_state(chat_id, msg_id, 0, sig)  # make it due again
+        await bot.alert_job(ctx)
+        assert len(rb.sent) == 1
+        assert rb.edited and rb.edited[-1][1] == msg_id
+
+    @pytest.mark.asyncio
+    async def test_interval_gate_skips(self, tmp_db, monkeypatch):
+        ref = {"opps": [_opp("c1", 100.0)]}
+        bot, chat_id = await self._setup(monkeypatch, ref)
+        rb = _RecordingBot()
+        ctx = self._ctx(rb)
+
+        await bot.alert_job(ctx)
+        before = len(rb.sent) + len(rb.edited)
+        # state.last_ts is fresh -> within interval -> skipped entirely.
+        await bot.alert_job(ctx)
+        assert len(rb.sent) + len(rb.edited) == before
+
+    @pytest.mark.asyncio
+    async def test_new_market_reposts(self, tmp_db, monkeypatch):
+        ref = {"opps": [_opp("c1", 100.0)]}
+        bot, chat_id = await self._setup(monkeypatch, ref)
+        rb = _RecordingBot()
+        ctx = self._ctx(rb)
+
+        await bot.alert_job(ctx)
+        old_id, _, sig = await db.get_alert_state(chat_id)
+
+        # A genuinely new market enters the board -> delete old, send fresh (ping).
+        ref["opps"] = [_opp("c1", 100.0), _opp("c2", 100.0, rating=80.0)]
+        await db.set_alert_state(chat_id, old_id, 0, sig)
+        await bot.alert_job(ctx)
+        assert rb.deleted == [(chat_id, old_id)]
+        assert len(rb.sent) == 2
