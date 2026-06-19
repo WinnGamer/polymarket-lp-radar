@@ -1,0 +1,342 @@
+# PAID_PHASE.md
+
+Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
+Phase 1 (Free MVP detector) is already live — don't touch its read-only paths.
+
+---
+
+## Wallet type for winngamer
+
+winngamer created CLOB API keys via the **Builders tab** → wallet type is **Deposit Wallet (POLY_1271, signatureType=3)**.
+This is the new-API-user path; existing Proxy/Safe wallets use types 0–2.
+
+Key facts about deposit wallets:
+- Per-user ERC-1967 proxy deployed by factory
+- Address is **deterministic** — derive with `get_expected_deposit_wallet()` (Python) or `deriveDepositWalletAddress()` (TS)
+- **pUSD must be held in the deposit wallet** (not in the EOA) — EOA pUSD doesn't count as CLOB buying power
+- **Token approvals must be made FROM the deposit wallet** (via a relayer WALLET batch), not from the EOA
+- CLOB orders: `signatureType=3`, `maker=deposit_wallet`, `signer=deposit_wallet`
+- Two signature types exist and are NOT interchangeable:
+  - **WALLET batch** (for on-chain ops: approvals, splits, merges): normal 65-byte EIP-712 signed over `DepositWallet` domain
+  - **CLOB order (POLY_1271)**: ERC-7739-wrapped, longer than standard ECDSA
+
+Contract addresses:
+```
+Deposit Wallet Factory (Polygon mainnet): 0x00000000000Fb5C9ADea0298D729A0CB3823Cc07
+Deposit Wallet Beacon (new wallets):      0x7A18EDfe055488A3128f01F563e5B479D92ffc3a
+```
+
+---
+
+## Python SDKs for Phase 2
+
+| Package | Install | Use for |
+|---------|---------|---------|
+| `py-clob-client-v2` | `pip install py-clob-client-v2` | CLOB trading: post/cancel orders, open orders, trades, balance allowance, order scoring |
+| `py-builder-relayer-client` | `pip install py-builder-relayer-client` | Gasless relayer: deploy deposit wallet, execute WALLET batches (approvals, CTF ops) |
+| `py-builder-signing-sdk` | `pip install py-builder-signing-sdk` | Builder credentials (used internally by relayer client) |
+| `polymarket-client` | `pip install polymarket-client` | New unified SDK (beta): discovery, streams, trading — future preferred path |
+
+The existing `app/` uses direct HTTP calls (no SDK) — that's fine for Phase 1. Phase 2 should use `py-clob-client-v2` + `py-builder-relayer-client`.
+
+### Minimal Phase 2 client setup
+
+```python
+import os
+from py_builder_relayer_client.client import RelayClient
+from py_builder_signing_sdk.config import BuilderApiKeyCreds, BuilderConfig
+from py_clob_client_v2 import ClobClient, ApiCreds, SignatureTypeV2
+
+# Relayer (gasless wallet ops + approvals)
+builder_config = BuilderConfig(
+    local_builder_creds=BuilderApiKeyCreds(
+        key=os.environ["BUILDER_API_KEY"],       # same as CLOB_API_KEY
+        secret=os.environ["BUILDER_SECRET"],
+        passphrase=os.environ["BUILDER_PASS_PHRASE"],
+    )
+)
+relayer = RelayClient(
+    os.environ["RELAYER_URL"],  # https://relayer-v2.polymarket.com
+    137,
+    os.environ["PRIVATE_KEY"],
+    builder_config,
+)
+deposit_wallet = relayer.get_expected_deposit_wallet()
+
+# CLOB client (order placement/cancellation)
+clob = ClobClient(
+    host="https://clob.polymarket.com",
+    chain_id=137,
+    key=os.environ["PRIVATE_KEY"],
+    creds=ApiCreds(
+        api_key=os.environ["CLOB_API_KEY"],
+        api_secret=os.environ["CLOB_SECRET"],
+        api_passphrase=os.environ["CLOB_PASS_PHRASE"],
+    ),
+    signature_type=SignatureTypeV2.POLY_1271,
+    funder=deposit_wallet,
+)
+```
+
+---
+
+## Gasless relayer
+
+Polymarket pays all gas — **no POL needed in the wallet**.
+
+- **URL**: `https://relayer-v2.polymarket.com`
+- **Auth**: Builder API key/secret/passphrase (winngamer already has these) OR separate Relayer API Key from Settings > API Keys
+- **Covers**: wallet deployment, token approvals, CTF split/merge/redeem, transfers
+
+Transaction states: `STATE_NEW → STATE_EXECUTED → STATE_MINED → STATE_CONFIRMED` (✓) | `STATE_FAILED`, `STATE_INVALID` (✗)
+
+First-time wallet setup flow:
+```python
+deposit_wallet = relayer.get_expected_deposit_wallet()
+relayer.deploy_deposit_wallet().wait()      # deploy if not yet deployed
+# Then submit WALLET batch to approve CTF_EXCHANGE to spend pUSD and conditional tokens
+# Then sync CLOB: clob.update_balance_allowance(BalanceAllowanceParams(asset_type=AssetType.COLLATERAL))
+```
+
+---
+
+## LP reward farming order strategy
+
+**Order type**: GTC (Good Till Cancelled) limit orders ONLY. FOK/FAK don't rest on the book and never score.
+
+**Two-sided quoting near midpoint**:
+```
+S(v, s) = ((v - s) / v)^2 * b
+
+v = market max_spread in cents
+s = your order's spread from midpoint in cents (must be ≤ v)
+b = in-game multiplier (increases as order ages)
+```
+
+- `c = 3.0`: two-sided scores up to 3× single-sided
+- **Normal prices (midpoint 0.10–0.90)**: place both bid and ask; min(bid_score, ask_score) is used, but you still get credit for the better side if one is weak
+- **Extreme prices (midpoint <0.10 or >0.90)**: BOTH sides MANDATORY — only min(bid, ask) scores; one side alone = zero score
+- Tighter spread → quadratically higher score
+- Capital locked: ≈`min_size` dollars (bid) + ≈`min_size × (1 - price)` dollars (ask) per market
+
+**`oas` (min order age, seconds)**:
+- Available from `GET https://clob.polymarket.com/clob-markets/{condition_id}` (field `oas`)
+- Order must be live `oas` seconds before any given sample counts it
+- **Don't cancel-and-replace aggressively** — restarting the clock can mean never scoring
+- Strategy: only reposition if your spread drifted outside `max_spread`; tolerate small midpoint moves
+
+---
+
+## CRITICAL: Heartbeat
+
+```
+POST https://clob.polymarket.com/heartbeat    (L2 auth required)
+```
+
+**Send every 5 seconds or ALL open orders are cancelled after 10s + 5s buffer.**
+The quoter's main loop MUST maintain this. If the event loop freezes, orders vanish.
+
+---
+
+## CRITICAL: tick_size_change
+
+Watch the **WebSocket Market channel** for `tick_size_change` events.
+
+Triggered when Yes price crosses **0.04** or **0.96** (tick size changes grid).
+Old orders at prices not on the new grid are **rejected by the exchange**.
+Response: cancel all orders for that market, re-fetch tick size, re-post at valid prices.
+
+---
+
+## Cancel endpoints (all require L2 auth)
+
+```python
+clob.cancel(order_id="0x...")                                      # single
+clob.cancel_orders(["0x...", "0x..."])                             # multiple
+clob.cancel_all()                                                  # all markets
+clob.cancel_market_orders(market="0xcondition...", asset_id="...") # by market/token
+```
+
+REST:
+```
+DELETE /order          body: {"orderID": "0x..."}
+DELETE /orders         body: ["0x...", ...]
+DELETE /cancel-all
+DELETE /cancel-market-orders   body: {"market": "0x...", "asset_id": "..."}
+```
+
+Response always: `{"canceled": [...], "not_canceled": {id: reason}}`
+
+---
+
+## Placing orders
+
+```python
+from py_clob_client_v2 import OrderArgs, OrderType, PartialCreateOrderOptions
+from py_clob_client_v2.order_builder.constants import BUY, SELL
+
+response = clob.create_and_post_order(
+    OrderArgs(
+        token_id="YES_TOKEN_ID",
+        price=0.49,
+        size=100,           # shares (must be ≥ rewards.min_size)
+        side=BUY,
+        builder_code=os.environ["POLY_BUILDER_CODE"],  # ALWAYS include for attribution
+    ),
+    options=PartialCreateOrderOptions(
+        tick_size="0.01",   # from market object or getTickSize()
+        neg_risk=False,     # True for neg_risk markets
+    ),
+    order_type=OrderType.GTC,
+)
+# response["orderID"], response["status"], response["success"]
+```
+
+**Builder code in CLOB V2**: native `builder_code` (bytes32) field in the order struct — NOT via headers as in V1. Always include winngamer's builder code.
+
+---
+
+## Order scoring check
+
+```python
+from py_clob_client_v2 import OrderScoringParams
+scoring = clob.is_order_scoring(OrderScoringParams(orderId="0x..."))
+```
+
+REST: `GET /order-scoring?orderId=0x...`
+Criteria: live market + size ≥ min_size + spread within max_spread + lived `oas` seconds.
+
+---
+
+## WebSocket channels (for Phase 2 real-time loop)
+
+| Channel | Auth | Key events |
+|---------|------|-----------|
+| Market (public) | None | `book`, `price_change`, `last_trade_price`, `tick_size_change` ⚠️, `market_resolved` |
+| User (L2) | L2 | `order` (fill/cancel/status), `trade` (your fills) |
+
+Subscribe to **Market channel** for all markets being quoted → detect `tick_size_change` and `market_resolved`.
+Subscribe to **User channel** → detect fills, cancels, partial fills.
+
+---
+
+## Neg-risk markets
+
+- `neg_risk=True` in `PartialCreateOrderOptions`
+- Routes to `NEG_RISK_EXCHANGE` contract instead of `CTF_EXCHANGE`
+- Multi-outcome structure: No token in one market can convert to Yes in all other linked outcomes
+- Detect via `neg_risk` field on market object from `/sampling-markets`
+
+---
+
+## Contract addresses (Polygon mainnet, chain_id=137)
+
+```
+pUSD:                  0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB  (ERC-20, 6 decimals)
+USDC.e (underlying):   0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174
+CTF:                   0x4D97DCd97eC945f40cF65F87097ACe5EA0476045  (ERC-1155 outcome tokens)
+CTF_EXCHANGE:          0xE111180000d2663C0091e4f400237545B87B996B  (standard markets)
+NEG_RISK_EXCHANGE:     0xe2222d279d744050d28e00520010520000310F59  (neg-risk markets)
+NEG_RISK_ADAPTER:      0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296
+CollateralOnramp:      0x93070a847efEf7F70739046A929D47a521F5B8ee  (USDC.e → pUSD)
+UmaCtfAdapter v3.0:    0x157Ce2d672854c848c9b79C49a8Cc6cc89176a49  (oracle for resolution)
+```
+
+---
+
+## CTF token operations (inventory management)
+
+All outcome tokens are ERC-1155. Every Yes+No pair is backed by exactly $1 pUSD.
+All ops are gasless via the relayer.
+
+**Split** ($100 pUSD → 100 Yes + 100 No):
+```python
+# Build calldata for CTF.splitPosition(collateral, parentCollectionId=0x0, conditionId, partition=[1,2], amount)
+# Submit via relayer.execute_deposit_wallet_batch([call], wallet, nonce, deadline)
+```
+
+**Merge** (100 Yes + 100 No → $100 pUSD): inverse of split, requires equal amounts of both tokens.
+
+**Redeem** (after resolution, winning tokens → pUSD):
+```python
+# Build calldata for CTF.redeemPositions(collateral, parentCollectionId=0x0, conditionId, indexSets=[1,2])
+# indexSets=[1,2] redeems both outcomes; only the winner produces payout
+# No amount param — redeems your ENTIRE token balance
+```
+
+---
+
+## Market resolution handling (for Phase 2)
+
+1. Watch WebSocket Market channel for `market_resolved` event on markets being quoted
+2. On resolution: **immediately cancel all resting orders** for that market (`cancel_market_orders`)
+3. Redeem winning tokens via relayer batch
+4. UMA oracle: 2-hour undisputed resolution; 4-6 days if disputed
+
+---
+
+## Rewards user endpoints (for /rewards and /pnl bot commands)
+
+All require **L2 auth**.
+
+```
+GET /rewards/user                    earnings by date (param: startDate, endDate)
+GET /rewards/user/percentages        {condition_id: percentage} — your % share of each pool
+GET /rewards/user/total              total earnings across all markets
+GET /rewards/user/markets            per-market earnings + config; filter by no_competition, only_open_orders
+```
+
+---
+
+## Bridge (funding the wallet)
+
+**Deposit** (any chain → pUSD on Polygon):
+```
+POST https://bridge.polymarket.com/deposit
+{"address": "0xDepositWalletAddress"}
+→ returns {evm, svm, btc, tvm} addresses; send USDC/USDC.e to evm address
+```
+USDC.e auto-wraps to pUSD. Min deposit per asset: check `GET /supported-assets`. Deposits >$50k: use third-party bridge (DeBridge, Across).
+
+**Withdraw** (pUSD → any chain):
+```
+POST https://bridge.polymarket.com/withdraw
+{"address": "0x...", "toChainId": "1", "toTokenAddress": "0x...", "recipientAddr": "0x..."}
+→ returns bridge addresses; send pUSD to the returned evm address
+```
+Withdrawals are free (Polymarket side). Uniswap v3 pool used for USDC conversion — if pool exhausted, break into smaller amounts.
+
+**Track status**: `GET https://bridge.polymarket.com/status/{address}`
+
+---
+
+## Auth quick reference
+
+**L1** (private key, EIP-712): create/derive CLOB API keys.
+**L2** (HMAC-SHA256 with API key/secret/passphrase): all trading endpoints.
+
+L2 headers: `POLY_ADDRESS`, `POLY_SIGNATURE`, `POLY_TIMESTAMP`, `POLY_API_KEY`, `POLY_PASSPHRASE`
+
+API key derivation is deterministic from the private key + nonce. **Save the nonce** — without it, lost L2 creds require creating new ones (no recovery).
+
+```python
+temp = ClobClient(host, key=private_key, chain_id=137)
+creds = temp.create_or_derive_api_key()  # idempotent for default nonce
+```
+
+---
+
+## Fees
+
+- **Maker base fee**: `maker_base_fee` bps (from market object; varies per market)
+- **Maker Rebates**: separate program funded by taker fees, paid daily in pUSD. Check: `GET /rebates/current` (no auth needed).
+- **Taker Rebates**: 7 tiers (Bronze→Obsidian) by 30-day weighted volume — only relevant if taking.
+- **Geopolitics markets**: `feesEnabled=false` → fee-free but **also no LP rewards** — filter these out in the quoter.
+
+---
+
+## Open questions before Phase 2 starts (owner must decide)
+
+1. **Custodial vs non-custodial** — does the private key live on the server or does the owner sign remotely?
+2. **Start capital** — how much pUSD to deploy for initial tests
+3. **Risk limits** — max capital per market, max total exposure, stop-loss threshold

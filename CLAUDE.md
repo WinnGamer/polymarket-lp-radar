@@ -40,7 +40,9 @@ Per-order quadratic score: `S(v,s) = ((v - s)/v)^2 * b` where v = market max_spr
 
 ## Recommended stack (see PLAN.md §5)
 
-Python core: `py-clob-client` + Gamma REST, `python-telegram-bot` v21+, FastAPI control API, PostgreSQL + SQLAlchemy, APScheduler for the scan loop, Docker for 24/7 VPS deploy. (Prototype is TS only because it was the fastest way to validate the API.)
+Python core: `py-clob-client-v2` + Gamma REST, `python-telegram-bot` v21+, FastAPI control API, PostgreSQL + SQLAlchemy, APScheduler for the scan loop, Docker for 24/7 VPS deploy. (Prototype is TS only because it was the fastest way to validate the API.)
+
+**For Phase 2 (PAID quoter) — full implementation reference is in `PAID_PHASE.md`.** Covers: wallet type (POLY_1271 deposit wallet), Python SDKs (`py-clob-client-v2` + `py-builder-relayer-client`), gasless relayer, GTC order strategy, heartbeat (CRITICAL), tick_size_change (CRITICAL), cancel endpoints, builder code attribution, CTF split/merge/redeem, market resolution handling, bridge deposit/withdraw, contract addresses, and all L1/L2 auth details.
 
 ## Hard rules / cautions
 
