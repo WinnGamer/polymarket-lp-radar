@@ -117,7 +117,16 @@ HELP_TEXT = (
     "• 🗓 <b>Term</b> — show only one duration band: "
     "&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo\n"
     "• 🏷 <b>Category</b> — show only one market type (Sports, Crypto, Politics…)\n"
-    "• 🔢 <b>Top N</b> — how many results per scan (5 / 10 / 15 / 20)\n\n"
+    "• 🔢 <b>Top N</b> — how many results per scan (5 / 10 / 15 / 20)\n"
+    "• ⏱ <b>Alert every</b> — how often your alert board refreshes "
+    "(5m / 15m / 30m / 1h / 3h / 6h)\n\n"
+
+    "🔔 <b>Alerts</b>\n"
+    "Turn alerts on (🔔) and I keep <b>one self-updating board</b> of your top "
+    "opportunities. Routine refreshes edit that same message in place — no "
+    "spam, your menu stays put. When a genuinely new market shows up I re-post "
+    "the board so it pings. Tune the pace with ⏱ <b>Alert every</b>; "
+    "/pause · /resume turn it off / on.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
