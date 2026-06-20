@@ -67,6 +67,27 @@ def _horizon_weight(end_date: float, *, now: float | None = None) -> float:
     return _sat(days, _HORIZON_SAT_DAYS)
 
 
+def payout_gate(est_daily: float) -> float:
+    """0..1 multiplier encoding Polymarket's $1/day minimum-payout rule.
+
+    Rewards below ``MIN_PAYOUT_PER_DAY`` are not paid out at all, so a market
+    where your realistic daily earnings fall under the floor is worth $0 to an
+    LP regardless of how big the headline pool is. The gate is 0 at/under the
+    floor and ramps linearly to 1.0 at ``PAYOUT_FULL_MULT × floor`` — so right
+    above the cliff, "how much you can actually earn" dominates the ranking
+    (a market paying $2/day outranks one paying $1.20/day). Floor ≤ 0 disables it.
+    """
+    lo = config.MIN_PAYOUT_PER_DAY
+    if lo <= 0:
+        return 1.0
+    hi = lo * max(config.PAYOUT_FULL_MULT, 1.0)
+    if est_daily <= lo:
+        return 0.0
+    if est_daily >= hi:
+        return 1.0
+    return (est_daily - lo) / (hi - lo)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
@@ -124,6 +145,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     )
     if competition is None:
         score *= config.RATING_UNKNOWN_PENALTY         # unmeasured → rank lower
+    # $1/day minimum payout: a market that won't clear the floor pays $0 — crush
+    # its score so it sinks regardless of an attractive-looking pool/spread.
+    score *= payout_gate(est_daily)
     return round(100.0 * score, 1)
 
 
@@ -465,6 +489,9 @@ async def scan(pm: Polymarket, f: Filters, *,
                                       m.price, m.max_spread, comp, m.end_date)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
+    if f.min_expected_payout > 0:
+        opportunities = [o for o in opportunities
+                         if o.est_daily >= f.min_expected_payout]
     if f.min_rating > 0:
         opportunities = [o for o in opportunities if o.rating >= f.min_rating]
     return opportunities

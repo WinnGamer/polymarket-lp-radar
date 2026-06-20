@@ -147,6 +147,9 @@ LADDERS: dict[str, list[float]] = {
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "min_rating": [0, 38, 52, 66, 80],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
+    # Minimum realistic payout ($/day). 0 = off. $1 mirrors Polymarket's payout
+    # floor (below it you're paid nothing); higher values hide marginal markets.
+    "min_expected_payout": [0, 1, 2, 5, 10, 25, 50, 100],
     "top_n": [5, 10, 15, 20],
     # Digest cadence in seconds: every 5m / 15m / 30m / 1h / 3h / 6h. 5 min is
     # the floor — the shared market cache only refreshes every SCAN_INTERVAL_SEC
@@ -238,13 +241,17 @@ def _min_close_label(f) -> str:
     return "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
 
 
+def _payout_label(f) -> str:
+    return "off" if f.min_expected_payout <= 0 else f"≥${f.min_expected_payout:g}/day"
+
+
 def _filters_text(f) -> str:
     """Summary for the (basic) filters screen. Advanced + Alerts live in their
     own sub-screens but are summarised here so the full state is visible."""
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
     adv = (f"📐 ≤{f.max_spread:g}¢ · 📦 ≤{f.max_min_shares:g} sh · "
-           f"⏳ {_min_close_label(f)}")
+           f"⏳ {_min_close_label(f)} · 💵 {_payout_label(f)}")
     return (
         "🎛 <b>Filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -269,6 +276,10 @@ def _advanced_text(f) -> str:
         "Cap the minimum order size needed to qualify.\n\n"
         f"⏳ Min time to close: <b>{_min_close_label(f)}</b>\n"
         "Skip markets closing sooner than this.\n\n"
+        f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
+        "Hide markets whose realistic earnings fall below this. Polymarket pays "
+        "<b>nothing</b> under $1/day, so a fat pool split among a crowd can still "
+        "pay you $0.\n\n"
         "Most users can leave these to presets. Tap −/＋ to adjust."
     )
 
@@ -345,6 +356,7 @@ def _advanced_kb(f) -> InlineKeyboardMarkup:
         _stepper_row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
         _stepper_row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
         _stepper_row("min_hours_to_close", f"⏳ Min close: {_min_close_label(f)}"),
+        _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
         [InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")],
     ])
 
@@ -484,7 +496,7 @@ async def _show_alerts(update: Update, f) -> None:
 # screen the user is actually on (not always the basic filters screen).
 _FILTER_SCREEN = {
     "max_spread": "advanced", "max_min_shares": "advanced",
-    "min_hours_to_close": "advanced",
+    "min_hours_to_close": "advanced", "min_expected_payout": "advanced",
     "min_price": "price", "max_price": "price",
     "alert_interval_sec": "alerts",
 }

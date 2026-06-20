@@ -18,6 +18,10 @@ Confirmed (matches CLAUDE.md):
 - Book sampled **10,080 times/epoch** (once per minute, 7-day epoch).
 - Rewards paid daily at **00:00 UTC**, pro-rata by share of total epoch score.
 - **Minimum payout: $1/day** — earnings below this threshold are not paid out.
+  **Implemented (2026-06-20):** `scanner.payout_gate()` ramps the rating from 0
+  (at/under `MIN_PAYOUT_PER_DAY`) to 1 (at `PAYOUT_FULL_MULT × floor`), so a
+  market whose realistic `est_daily` won't clear $1 scores ~0 and sinks. A
+  per-user `min_expected_payout` filter ($/day) hard-drops them on request.
 
 ### New detail (not in CLAUDE.md):
 
