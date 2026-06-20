@@ -1153,6 +1153,12 @@ def build_application() -> Application:
     app = (
         Application.builder()
         .token(config.TELEGRAM_BOT_TOKEN)
+        # Process each update as its own task so interactive commands (/start,
+        # button taps) are serviced immediately instead of queueing behind the
+        # heavy per-cycle alert_job (which sweeps thousands of markets + books
+        # for every user and otherwise monopolises the single event loop —
+        # the cause of the ~15s panel lag when a /start lands mid-cycle).
+        .concurrent_updates(True)
         .post_init(_post_init)
         .build()
     )
