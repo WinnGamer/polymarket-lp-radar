@@ -105,7 +105,10 @@ HELP_TEXT = (
     "Blends: ROI on posted capital (40%), pool size / prize (24%), your share "
     "of the pool vs competition (18%), spread width (9%), low entry cost (9%).\n"
     "Markets closing soon are penalised — a market closing in 2 hours scores "
-    "near zero even with a large pool.\n\n"
+    "near zero even with a large pool.\n"
+    "💵 <b>$1/day payout floor:</b> Polymarket pays <b>nothing</b> below $1/day, "
+    "so a fat pool split among a crowd that nets you under $1 scores ~0 and "
+    "sinks — the headline pool can be huge yet pay you $0.\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
     "• 💰 <b>Min pool</b> — skip markets with daily reward below this\n"
@@ -119,7 +122,9 @@ HELP_TEXT = (
     "⚙️ <b>Advanced</b> (inside Filters — most can leave to presets)\n"
     "• 📐 <b>Max spread</b> — skip markets where qualifying requires tighter than N¢ from mid\n"
     "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
-    "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n\n"
+    "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n"
+    "• 💵 <b>Min payout</b> — hide markets whose realistic earnings fall below "
+    "$N/day (0 = off; Polymarket pays nothing under $1/day)\n\n"
 
     "🔔 <b>Alerts</b> (own section in the menu)\n"
     "Turn alerts on (🔔) and I keep <b>one self-updating board</b> of your top "
@@ -133,7 +138,7 @@ HELP_TEXT = (
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
     "/set &lt;key&gt; &lt;value&gt; — set a filter manually "
-    "(e.g. <code>/set top_n 10</code>, <code>/set min_hours_to_close 24</code>)\n"
+    "(e.g. <code>/set top_n 10</code>, <code>/set min_expected_payout 2</code>)\n"
     "/pause · /resume — mute / unmute alerts\n"
     "/help — this guide"
 )
