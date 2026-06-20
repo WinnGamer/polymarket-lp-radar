@@ -107,13 +107,15 @@ class TestAlertJobBlockedUser:
                           max_spread=2.0, min_size=100.0, price=0.5,
                           competition=10.0, est_daily=10.0, rating=70.0)
 
-        async def fake_scan(pm, f, **kw):
+        async def fake_scan_rated(pm):
             return [opp]
 
         async def fake_enrich(pm, opps):
             return None
 
-        monkeypatch.setattr(bot, "scan", fake_scan)
+        # alert_job rates once per tick via scan_rated, then filters per user
+        # (filter_opportunities runs for real — the default filters pass this opp).
+        monkeypatch.setattr(bot, "scan_rated", fake_scan_rated)
         monkeypatch.setattr(bot, "enrich_events", fake_enrich)
 
         class FakeBot:
@@ -183,13 +185,15 @@ class TestAlertBoard:
         chat_id = 42
         await db.upsert_user(chat_id)
 
-        async def fake_scan(pm, f, **kw):
+        async def fake_scan_rated(pm):
             return list(opps_ref["opps"])
 
         async def fake_enrich(pm, opps):
             return None
 
-        monkeypatch.setattr(bot, "scan", fake_scan)
+        # alert_job rates once per tick via scan_rated, then filters per user
+        # (filter_opportunities runs for real — default filters pass these opps).
+        monkeypatch.setattr(bot, "scan_rated", fake_scan_rated)
         monkeypatch.setattr(bot, "enrich_events", fake_enrich)
         return bot, chat_id
 

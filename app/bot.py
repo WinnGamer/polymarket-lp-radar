@@ -3,8 +3,9 @@
 UX overview
 -----------
 * /start, /menu        → main menu (inline buttons)
-* 🎛 Filters           → basic filters with −/＋ steppers; ⚙️ Advanced and
-                         💵 Price band open their own sub-screens (no typing)
+* 🎛 Filters           → one flat screen of −/＋ steppers (pool, payout, spread,
+                         min-shares, price band, rating, top-N); only Term and
+                         Category open a picker list. No typing.
 * ⚡ Presets           → one-tap preset application
 * 🔔 Alerts            → own screen: on/off toggle + ⏱ refresh cadence
 * 🔍 Scan now          → fresh top opportunities, each as a card with an
