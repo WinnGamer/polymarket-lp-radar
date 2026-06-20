@@ -3,7 +3,7 @@ import time
 
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
-                     _filters_kb, _advanced_kb, _price_kb, _alerts_kb,
+                     _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
                      _scan_actions_kb, _enrich_head, DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
@@ -154,41 +154,26 @@ class TestKeyboards:
         assert _step_filter("top_n", 20, +1) == 20   # clamps at top
         assert _step_filter("top_n", 5, -1) == 5      # clamps at bottom
 
-    def test_filters_kb_basic_rows_and_submenus(self):
+    def test_filters_kb_is_flat_with_all_knobs(self):
+        # One flat screen: every stepper inline, only Term + Category open a
+        # picker. No Advanced / Price sub-screens any more.
         kb = _filters_kb(Filters(top_n=15))
         flat = [(b.text, b.callback_data) for row in kb.inline_keyboard for b in row]
         texts = [t for t, _ in flat]
         cbs = [c for _, c in flat]
         assert any("Show top: 15" in t for t in texts)
-        assert any("Price:" in t for t in texts)
-        # money knobs (pool + payout) now live together on the basic screen
         assert any("Min payout" in t for t in texts)
-        # advanced knobs moved out of the basic screen into their own sub-screen
-        assert not any("Min close" in t for t in texts)
-        assert not any("≤" in t and "¢" in t for t in texts)   # no max-spread row
-        assert "menu:advanced" in cbs and "menu:price" in cbs
-        # alerts toggle/cadence no longer live on the filters screen
-        assert not any("Alerts" in t for t in texts)
-        assert not any((c or "").startswith("f:alert_interval_sec") for c in cbs)
-
-    def test_advanced_kb_has_mechanics_only(self):
-        # Advanced now holds only the pure qualification mechanics; the time
-        # floor moved to the Term screen and payout to the basic filters screen.
-        flat = [(b.text, b.callback_data)
-                for row in _advanced_kb(Filters()).inline_keyboard
-                for b in row]
-        texts = [t for t, _ in flat]
-        cbs = [c for _, c in flat]
-        assert any("¢" in t for t in texts)                     # max spread
-        assert any("sh" in t for t in texts)                    # max min-shares
-        assert not any("Min close" in t for t in texts)         # moved to Term
-        assert not any("Min payout" in t for t in texts)        # moved to basic
-        assert "menu:filters" in cbs                            # back link
-
-    def test_price_kb_has_both_bounds(self):
-        cbs = [b.callback_data for row in _price_kb(Filters()).inline_keyboard for b in row]
+        assert any("Max spread" in t for t in texts)            # max spread inline
+        assert any("Max min-shares" in t for t in texts)        # min-shares inline
+        # price bounds are steppers right on the screen now, not a sub-screen
         assert "f:min_price:+" in cbs and "f:max_price:-" in cbs
-        assert "menu:filters" in cbs
+        assert "menu:advanced" not in cbs and "menu:price" not in cbs
+        # Term + Category still open pickers
+        assert "menu:term" in cbs and "menu:cat" in cbs
+        # min close stays on the Term screen, not the flat list
+        assert not any("Min close" in t for t in texts)
+        # alerts toggle/cadence don't live on the filters screen
+        assert not any((c or "").startswith("f:alert_interval_sec") for c in cbs)
 
     def test_alerts_kb_toggle_and_cadence(self):
         flat = [(b.text, b.callback_data)
@@ -202,15 +187,13 @@ class TestKeyboards:
         assert any("OFF" in t for t in off)
 
     def test_filter_screen_map_routes_moved_keys(self):
-        assert _FILTER_SCREEN["max_spread"] == "advanced"
-        assert _FILTER_SCREEN["min_price"] == "price"
-        assert _FILTER_SCREEN["alert_interval_sec"] == "alerts"
-        # the time floor re-renders on the Term screen it now lives on
+        # Only the time floor (Term screen) and alert cadence (Alerts screen)
+        # live off the flat Filters screen; everything else defaults to filters.
         assert _FILTER_SCREEN["min_hours_to_close"] == "term"
-        # basic keys aren't in the map -> default to the filters screen
-        assert "min_lp_pool" not in _FILTER_SCREEN
-        assert "top_n" not in _FILTER_SCREEN
-        assert "min_expected_payout" not in _FILTER_SCREEN  # now on basic screen
+        assert _FILTER_SCREEN["alert_interval_sec"] == "alerts"
+        for key in ("max_spread", "max_min_shares", "min_price", "max_price",
+                    "min_lp_pool", "top_n", "min_expected_payout", "min_rating"):
+            assert key not in _FILTER_SCREEN
 
     def test_alerts_text_and_interval_label(self):
         assert _interval_label(1800) == "30m" and _interval_label(21600) == "6h"
@@ -222,10 +205,11 @@ class TestKeyboards:
                for row in _main_menu_kb(Filters()).inline_keyboard for b in row]
         assert "menu:alerts" in cbs
 
-    def test_filters_text_summarises_advanced_and_alerts(self):
+    def test_filters_text_shows_all_knobs_and_alerts(self):
         txt = _filters_text(Filters(top_n=20, min_hours_to_close=0))
         assert "Show top" in txt and "20" in txt
-        assert "Advanced" in txt          # advanced values summarised inline
+        assert "Max spread" in txt        # mechanics now on the flat screen
+        assert "Max min-shares" in txt
         assert "Alerts" in txt            # alert state summarised inline
 
     def test_scan_actions_kb(self):

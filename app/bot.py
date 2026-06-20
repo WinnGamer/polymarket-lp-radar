@@ -116,16 +116,16 @@ HELP_TEXT = (
     "• 💰 <b>Min pool</b> — skip markets with a daily reward below this\n"
     "• 💵 <b>Min payout</b> — hide markets where your realistic cut is below "
     "$N/day (Polymarket pays nothing under $1/day)\n"
+    "• 📐 <b>Max spread</b> — skip markets with a reward zone narrower than N¢\n"
+    "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
     "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
     "• 🗓 <b>Term</b> — market duration "
     "(&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo), plus a <b>Min close</b> "
     "floor to drop markets closing too soon\n"
     "• 🏷 <b>Category</b> — one market type only (Sports, Crypto, Politics…)\n"
-    "• 🔢 <b>Show top</b> — how many results to show (5 / 10 / 15 / 20)\n\n"
-
-    "⚙️ <b>Advanced</b> (inside Filters — most users can stick to presets)\n"
-    "• 📐 <b>Max spread</b> — skip markets with a reward zone narrower than N¢\n"
-    "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n\n"
+    "• 🔢 <b>Show top</b> — how many results to show (5 / 10 / 15 / 20)\n"
+    "Presets set sensible defaults for all of these — most users can stick "
+    "to them.\n\n"
 
     "🔔 <b>Alerts</b> (own section in the menu)\n"
     "Turn on 🔔 and I keep <b>one self-updating board</b> with your top markets. "
@@ -266,44 +266,24 @@ def _payout_label(f) -> str:
 
 
 def _filters_text(f) -> str:
-    """Summary for the (basic) filters screen. Advanced + Alerts live in their
-    own sub-screens but are summarised here so the full state is visible."""
+    """Summary for the (flat) filters screen. Every knob lives here; only Term
+    and Category open a picker. Alerts are summarised so full state is visible."""
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
-    adv = f"📐 ≤{f.max_spread:g}¢ · 📦 ≤{f.max_min_shares:g} sh"
     return (
         "🎛 <b>Filters</b>\n\n"
         f"⭐ Min rating: <b>{_rating_label(f.min_rating)}</b>\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
         f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
+        f"📐 Max spread: <b>≤{f.max_spread:g}¢</b> · "
+        f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"🗓 Term: <b>{term}</b> · ⏳ min close <b>{_min_close_label(f)}</b>\n"
         f"🏷 Category: <b>{cat}</b>\n"
         f"🔢 Show top: <b>{f.top_n:g}</b>\n\n"
-        f"⚙️ Advanced: {adv}\n"
         f"{'🔔' if f.enabled else '🔕'} Alerts: <b>{'ON' if f.enabled else 'OFF'}</b>"
         f" · every {_interval_label(f.alert_interval_sec)}\n\n"
         "Tap a row to adjust."
-    )
-
-
-def _advanced_text(f) -> str:
-    return (
-        "⚙️ <b>Advanced filters</b>\n\n"
-        f"📐 Max spread: <b>≤{f.max_spread:g}¢</b>\n"
-        "Only markets whose reward zone is at least this wide.\n\n"
-        f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
-        "Cap the minimum order size needed to qualify.\n\n"
-        "Most users can leave these to presets. Tap −/＋ to adjust."
-    )
-
-
-def _price_text(f) -> str:
-    return (
-        "💵 <b>Price band</b>\n\n"
-        "Show only markets whose outcome price sits between "
-        f"<b>{f.min_price:g}</b> and <b>{f.max_price:g}</b>.\n\n"
-        "Lower prices = cheaper entry. Tap −/＋ to adjust each bound."
     )
 
 
@@ -345,22 +325,25 @@ def _main_menu_kb(f) -> InlineKeyboardMarkup:
 
 
 def _filters_kb(f) -> InlineKeyboardMarkup:
-    """Basic filters most users touch. Rarely-used knobs live in ⚙️ Advanced,
-    and notification settings in 🔔 Alerts (own sub-screens)."""
+    """One flat screen with every knob. Steppers inline; only Term and
+    Category open a picker (they need a list that won't fit on a row)."""
     return InlineKeyboardMarkup([
-        # The master filter on top, then the two "money" knobs together
-        # (pool size and your realistic cut), then how/what/when pickers.
+        # Master filter first, then the two "money" knobs (pool + your cut).
         _stepper_row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         _stepper_row("min_lp_pool", f"💰 Min pool: ${f.min_lp_pool:g}/day"),
         _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
-        [InlineKeyboardButton(
-            f"💵 Price: {f.min_price:g}–{f.max_price:g}", callback_data="menu:price")],
+        # Qualification mechanics: reward-zone width and capital to lock.
+        _stepper_row("max_spread", f"📐 Max spread: ≤{f.max_spread:g}¢"),
+        _stepper_row("max_min_shares", f"📦 Max min-shares: ≤{f.max_min_shares:g}"),
+        # Price band — both bounds inline.
+        _stepper_row("min_price", f"💵 Min price: ≥{f.min_price:g}"),
+        _stepper_row("max_price", f"💵 Max price: ≤{f.max_price:g}"),
+        # Classification pickers (open a sub-screen with a list).
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
         [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
-        [InlineKeyboardButton("⚙️ Advanced", callback_data="menu:advanced")],
         # Top N controls the *display* (how many cards), not which markets
         # qualify — so it sits with the Scan action, away from the filters.
         _stepper_row("top_n", f"🔢 Show top: {f.top_n:g}"),
@@ -369,23 +352,6 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
     ])
 
-
-def _advanced_kb(f) -> InlineKeyboardMarkup:
-    # Pure qualification mechanics — the reward-zone width and the capital you
-    # must lock to qualify. Money (payout) and time (close) live elsewhere now.
-    return InlineKeyboardMarkup([
-        _stepper_row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
-        _stepper_row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
-        [InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")],
-    ])
-
-
-def _price_kb(f) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        _stepper_row("min_price", f"💵 Min price ≥{f.min_price:g}"),
-        _stepper_row("max_price", f"💵 Max price ≤{f.max_price:g}"),
-        [InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")],
-    ])
 
 
 def _alerts_kb(f) -> InlineKeyboardMarkup:
@@ -502,35 +468,23 @@ async def _show_filters(update: Update, f) -> None:
     await _send_or_edit(update, _filters_text(f), _filters_kb(f))
 
 
-async def _show_advanced(update: Update, f) -> None:
-    await _send_or_edit(update, _advanced_text(f), _advanced_kb(f))
-
-
-async def _show_price(update: Update, f) -> None:
-    await _send_or_edit(update, _price_text(f), _price_kb(f))
-
-
 async def _show_alerts(update: Update, f) -> None:
     await _send_or_edit(update, _alerts_text(f), _alerts_kb(f))
 
 
 # Which sub-screen each stepper key lives on, so an f: step re-renders the
-# screen the user is actually on (not always the basic filters screen).
+# screen the user is actually on. Most knobs are flat on the Filters screen
+# (the default); only the time floor (Term picker) and the alert cadence live
+# on their own screens.
 _FILTER_SCREEN = {
-    "max_spread": "advanced", "max_min_shares": "advanced",
     "min_hours_to_close": "term",
-    "min_price": "price", "max_price": "price",
     "alert_interval_sec": "alerts",
 }
 
 
 async def _show_filter_screen(update: Update, key: str, f) -> None:
     screen = _FILTER_SCREEN.get(key, "filters")
-    if screen == "advanced":
-        await _show_advanced(update, f)
-    elif screen == "price":
-        await _show_price(update, f)
-    elif screen == "term":
+    if screen == "term":
         await _show_terms(update, f)
     elif screen == "alerts":
         await _show_alerts(update, f)
@@ -903,14 +857,6 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if data == "menu:presets":
         await q.answer()
         await _show_presets(update)
-        return
-    if data == "menu:advanced":
-        await q.answer()
-        await _show_advanced(update, await db.get_filters(chat_id))
-        return
-    if data == "menu:price":
-        await q.answer()
-        await _show_price(update, await db.get_filters(chat_id))
         return
     if data == "menu:alerts":
         await q.answer()
