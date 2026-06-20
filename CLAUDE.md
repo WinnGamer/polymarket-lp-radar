@@ -44,6 +44,8 @@ Python core: `py-clob-client-v2` + Gamma REST, `python-telegram-bot` v21+, FastA
 
 **For Phase 2 (PAID quoter) — full implementation reference is in `PAID_PHASE.md`.** Covers: wallet type (POLY_1271 deposit wallet), Python SDKs (`py-clob-client-v2` + `py-builder-relayer-client`), gasless relayer, GTC order strategy, heartbeat (CRITICAL), tick_size_change (CRITICAL), cancel endpoints, builder code attribution, CTF split/merge/redeem, market resolution handling, bridge deposit/withdraw, contract addresses, and all L1/L2 auth details.
 
+**`PAID_PHASE_API_DETAILS.md`** is the companion real-time-loop reference, pulled verbatim from docs.polymarket.com (2026-06-20): exact WebSocket URLs + subscribe payloads + event schemas, the **dual heartbeat** (WS `PING` every 10s on the socket AND REST `POST /heartbeats` to keep orders alive — two separate mechanisms), rate limits (we're far under), the tick grid (0.1/0.01/0.001/0.0001), the full reward-scoring math (S(v,s), c=3.0, size-cutoff-adjusted midpoint, single-sided scores at 1/3 only in [0.10,0.90], 10080 samples/epoch, $1/day floor), the complete error-code taxonomy split into transient (425/429/503-modes → backoff) vs terminal (tick/size/balance → fix the order), `postOnly:true` to guarantee maker status, and matching-engine restart handling (425 + 2-min post-only window). Feasibility/risk verdict is in `PAID_PHASE_FEASIBILITY.md`.
+
 ## Hard rules / cautions
 
 - **Detector stays read-only.** Never add wallet/key handling to the Free path.

@@ -38,6 +38,18 @@ gasless-релейер, heartbeat, tick_size_change, отмены, CTF split/mer
 
 ---
 
+## Обновление 2026-06-20 — пробелы в документации закрыты
+
+Вытащили полный дамп docs.polymarket.com и разложили детали в
+`PAID_PHASE_API_DETAILS.md`. Бывшие «тонкие места» теперь задокументированы:
+точные WebSocket URL + схемы событий, двойной heartbeat (WS PING 10s + REST
+`/heartbeats`), rate limits (мы сильно под лимитами), сетка tick size, полная
+математика скоринга, таксономия ошибок (транзиентные vs терминальные),
+обработка рестартов матчинг-движка (425 + 2-мин post-only). **Новых блокеров не
+всплыло.** Появились уточнения для квотера (два heartbeat, а не один;
+`postOnly:true` для гарантии maker; скоринг от size-cutoff-adjusted midpoint;
+`custom_feature_enabled:true` ради `market_resolved`) — детали в том файле.
+
 ## Средний риск (сложно, но решаемо)
 
 - **Real-time loop с heartbeat.** `POST /heartbeat` каждые 5с — иначе ВСЕ ордера

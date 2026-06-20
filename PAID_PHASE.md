@@ -3,6 +3,14 @@
 Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
 Phase 1 (Free MVP detector) is already live — don't touch its read-only paths.
 
+> **See also `PAID_PHASE_API_DETAILS.md`** — pulled verbatim from
+> docs.polymarket.com (2026-06-20): exact WebSocket URLs + event schemas, the
+> dual heartbeat (WS `PING` 10s **and** REST `/heartbeats`), rate limits, tick
+> grid, full reward-scoring math, the complete error-code taxonomy
+> (transient vs terminal), and matching-engine restart / post-only handling.
+> That file is the authoritative real-time-loop reference; this file is the
+> SDK/wallet/relayer/CTF setup.
+
 ---
 
 ## Wallet type for winngamer
@@ -127,14 +135,22 @@ b = in-game multiplier (increases as order ages)
 
 ---
 
-## CRITICAL: Heartbeat
+## CRITICAL: Heartbeat (there are TWO — don't conflate them)
 
-```
-POST https://clob.polymarket.com/heartbeat    (L2 auth required)
-```
+1. **REST order heartbeat** — keeps your *orders* alive:
+   ```
+   POST https://clob.polymarket.com/heartbeats    (L2 auth required)
+   ```
+   **If not sent regularly, ALL open orders are auto-cancelled** (dead-man's
+   switch for an unresponsive bot). The quoter's main loop MUST maintain this.
+   (Our existing note used ~5s cadence; treat that as the safe upper bound until
+   re-confirmed — send well inside any window. Path is `/heartbeats`, plural.)
+2. **WebSocket ping** — keeps your *socket* alive: send `PING` every 10s on the
+   market/user channels or the connection drops (see `PAID_PHASE_API_DETAILS.md` §1).
 
-**Send every 5 seconds or ALL open orders are cancelled after 10s + 5s buffer.**
-The quoter's main loop MUST maintain this. If the event loop freezes, orders vanish.
+If the event loop freezes, BOTH lapse and orders vanish — so the heartbeat tasks
+must be high-priority and never blocked by heavy work (same lesson as the Phase 1
+`concurrent_updates` fix).
 
 ---
 
