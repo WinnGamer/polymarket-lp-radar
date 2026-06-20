@@ -340,6 +340,11 @@ _cache_competition: dict[str, float | None] = {}  # token_id -> competition
 _cache_ts: float = 0.0
 _cache_lock: asyncio.Lock | None = None
 
+# Pre-rated opportunity list — built once per cache generation, shared across
+# all users in the same alert tick. See scan_rated() / filter_opportunities().
+_rated_opps: list["Opportunity"] = []
+_rated_opps_gen: float = -1.0  # _cache_ts value when _rated_opps was built
+
 
 def _get_lock() -> asyncio.Lock:
     global _cache_lock
@@ -377,6 +382,7 @@ async def _refresh_cache(pm: Polymarket) -> None:
     _cached_markets = markets
     _cache_competition = comp
     _cache_ts = time.monotonic()
+    _rated_opps_gen = -1.0  # invalidate pre-rated cache on every market refresh
 
 
 async def _gather_competition(
@@ -432,6 +438,116 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
         comp_map.update(await _gather_competition(pm, todo))
 
 
+def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportunity:
+    comp = comp_map.get(m.token_id_yes)
+    pool = m.effective_pool
+    est = estimate_daily(pool, comp, m.min_size)
+    return Opportunity(
+        condition_id=m.condition_id,
+        question=m.question,
+        slug=m.slug,
+        pool=pool,
+        max_spread=m.max_spread,
+        min_size=m.min_size,
+        price=m.price,
+        competition=comp,
+        est_daily=est,
+        rating=compute_rating(pool, est, m.min_size, m.price,
+                              m.max_spread, comp, m.end_date),
+        category=m.category,
+        end_date=m.end_date,
+        api_competition=m.api_competition,
+        remaining_reward=m.remaining_reward,
+    )
+
+
+async def scan_rated(pm: Polymarket) -> list[Opportunity]:
+    """Return a pre-rated Opportunity list for ALL reward markets.
+
+    Built once per market-cache generation and cached at module level.
+    The alert job calls this once per tick, then each user filters the
+    result cheaply via filter_opportunities() — no per-user API calls.
+    """
+    global _rated_opps, _rated_opps_gen
+
+    markets, comp_map = await get_cached_markets(pm)
+
+    lock = _get_lock()
+    async with lock:
+        if _rated_opps_gen == _cache_ts and _rated_opps:
+            return _rated_opps
+
+        snap_ts = _cache_ts
+        markets_snap = list(_cached_markets)
+        # comp_map is mutated in place by _gather_competition; take reference.
+
+    by_cond = {m.condition_id: m for m in markets_snap}
+    opps = [_build_opportunity(m, comp_map) for m in markets_snap]
+    opps.sort(key=lambda o: o.rating, reverse=True)
+
+    # Second pass: fill competition for unmeasured markets in the global top
+    # slice (by rating), so the cards we display aren't stuck on the n/a baseline.
+    head_unmeasured = [
+        by_cond[o.condition_id]
+        for o in opps[: config.MAX_BOOKS_PER_SCAN]
+        if o.competition is None and o.condition_id in by_cond
+    ]
+    if head_unmeasured:
+        comp_map.update(await _gather_competition(pm, head_unmeasured))
+        for o in opps:
+            if o.competition is not None:
+                continue
+            m = by_cond.get(o.condition_id)
+            if m is None or comp_map.get(m.token_id_yes) is None:
+                continue
+            comp = comp_map[m.token_id_yes]
+            o.competition = comp
+            o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
+            o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
+                                      m.price, m.max_spread, comp, m.end_date)
+        opps.sort(key=lambda o: o.rating, reverse=True)
+
+    async with lock:
+        if _cache_ts == snap_ts:  # no concurrent refresh happened
+            _rated_opps = opps
+            _rated_opps_gen = snap_ts
+
+    return opps
+
+
+def filter_opportunities(opps: list[Opportunity], f: Filters) -> list[Opportunity]:
+    """Apply user filters to a pre-rated Opportunity list.
+
+    Pure CPU — no API calls. This is the per-user half of the alert job:
+    take the shared rated list and select what matches this user's settings.
+    Mirrors coarse_pass + the fine (min_rating / min_expected_payout) gates.
+    """
+    now = time.time()
+    out: list[Opportunity] = []
+    for o in opps:
+        if o.pool < f.min_lp_pool:
+            continue
+        if o.max_spread <= 0 or o.max_spread > f.max_spread:
+            continue
+        if o.min_size > f.max_min_shares:
+            continue
+        if o.price < f.min_price or o.price > f.max_price:
+            continue
+        if f.category and o.category != f.category:
+            continue
+        if f.min_hours_to_close > 0 and o.end_date > 0:
+            if (o.end_date - now) < f.min_hours_to_close * 3600:
+                continue
+        if f.term and not matches_term(f.term, o.end_date, now=now):
+            continue
+        if f.min_expected_payout > 0 and o.est_daily < f.min_expected_payout:
+            continue
+        if f.min_rating > 0 and o.rating < f.min_rating:
+            continue
+        out.append(o)
+    return out
+
+
 async def scan(pm: Polymarket, f: Filters, *,
                max_age: float | None = None) -> list[Opportunity]:
     """Return opportunities matching *f*, using the shared market cache.
@@ -447,29 +563,7 @@ async def scan(pm: Polymarket, f: Filters, *,
     # rests on real data.
     await _ensure_competition(pm, candidates, comp_map, config.MAX_BOOKS_PER_SCAN)
 
-    def build(m: Market) -> Opportunity:
-        comp = comp_map.get(m.token_id_yes)
-        pool = m.effective_pool
-        est = estimate_daily(pool, comp, m.min_size)
-        return Opportunity(
-            condition_id=m.condition_id,
-            question=m.question,
-            slug=m.slug,
-            pool=pool,
-            max_spread=m.max_spread,
-            min_size=m.min_size,
-            price=m.price,
-            competition=comp,
-            est_daily=est,
-            rating=compute_rating(pool, est, m.min_size, m.price,
-                                  m.max_spread, comp, m.end_date),
-            category=m.category,
-            end_date=m.end_date,
-            api_competition=m.api_competition,
-            remaining_reward=m.remaining_reward,
-        )
-
-    opportunities = [build(m) for m in candidates]
+    opportunities = [_build_opportunity(m, comp_map) for m in candidates]
     opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     # Second pass: we book by POOL but display by RATING, so a high-rated

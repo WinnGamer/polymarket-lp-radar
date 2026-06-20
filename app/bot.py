@@ -39,7 +39,7 @@ from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
 from .scanner import (Opportunity, dedupe_by_event, enrich_events, rating_tier,
-                      scan, scan_fresh)
+                      scan, scan_fresh, scan_rated, filter_opportunities)
 
 log = logging.getLogger("lpradar.bot")
 
@@ -1059,24 +1059,39 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     ``alert_interval_sec`` has elapsed. Each user has a single board message:
     quiet refreshes edit it in place (no flood, panel stays put), and a
     genuinely new market re-posts it so it pings.
+
+    Ratings are computed once per tick (scan_rated) on the shared market cache;
+    per-user work is only a cheap list filter + enrich on the small top-N head.
     """
     pm: Polymarket = ctx.application.bot_data["pm"]
     users = await db.enabled_users()
     if not users:
         return
     now = int(time.time())
+
+    # Determine which users are actually due before paying for the rated scan.
+    due: list[tuple[int, object, int, str | None]] = []  # (chat_id, f, msg_id, last_sig)
     for chat_id in users:
         f = await db.get_filters(chat_id)
         if not f.enabled:
             continue
         msg_id, last_ts, last_sig = await db.get_alert_state(chat_id)
         if last_ts and now - last_ts < f.alert_interval_sec:
-            continue  # not due yet for this user
-        try:
-            opps = await scan(pm, f)
-        except Exception:  # noqa: BLE001
-            log.exception("alert scan failed for %s", chat_id)
             continue
+        due.append((chat_id, f, msg_id, last_sig))
+
+    if not due:
+        return
+
+    # Build (or reuse) the pre-rated opportunity list once for this tick.
+    try:
+        all_rated = await scan_rated(pm)
+    except Exception:  # noqa: BLE001
+        log.exception("alert_job: rated scan failed")
+        return
+
+    for chat_id, f, msg_id, last_sig in due:
+        opps = filter_opportunities(all_rated, f)
         head = opps[:_enrich_head(f.top_n)]
         await enrich_events(pm, head)
         # One row per event (best sub-market), capped — no per-event flood.
