@@ -167,7 +167,7 @@ def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
         m.total_pool = total
 
     comp = _safe_float(data.get("market_competitiveness"))
-    if comp is not None:
+    if comp is not None and comp > 0:
         m.api_competition = comp
 
     rem = _safe_float(data.get("remaining_reward_amount"))
@@ -281,7 +281,7 @@ class Polymarket:
         seen: set[str] = set()
         try:
             for _ in range(50):  # hard cap so an unexpected shape can't loop forever
-                r = await self._get(f"{config.CLOB}/rewards/markets",
+                r = await self._get(f"{config.CLOB}/rewards/markets/current",
                                     params={"next_cursor": cursor} if cursor else None)
                 if r.status_code != 200:
                     break
