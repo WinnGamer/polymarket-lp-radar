@@ -46,6 +46,15 @@ ASSUMED_COMPETITORS = float(os.environ.get("ASSUMED_COMPETITORS", "3"))
 # cautiously than a *confirmed* empty book: not having looked isn't evidence of
 # low competition, so assume a higher baseline. Guess pending scan_log tuning.
 ASSUMED_COMPETITORS_UNKNOWN = float(os.environ.get("ASSUMED_COMPETITORS_UNKNOWN", "6"))
+# A *measured* empty book (competition == 0 — the "None" cards) is a mixed
+# signal: genuinely low competition (a plus), but an empty/wide book is also
+# suspicious — the market may be near-dead, or competitors can flood in the
+# moment a reward shows up. So we don't credit you the whole pool: assume more
+# hidden/incoming competition than a healthy "Low" book (3), but less than a
+# book we never looked at (6, since here we DID look and saw nothing). This is
+# what ranks the levels Low > None > Mild: None keeps its low-competition
+# credit (beats Mild/Medium/High) but sits just behind a confirmed-live Low.
+ASSUMED_COMPETITORS_ZERO = float(os.environ.get("ASSUMED_COMPETITORS_ZERO", "5"))
 MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 # Flat confidence haircut applied to the rating when competition is unknown
 # (the "n/a" cards — book not fetched). "Not measured" is weaker evidence than

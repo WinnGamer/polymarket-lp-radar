@@ -125,10 +125,11 @@ class TestEstimateDaily:
         assert 0.0 < est < 100.0
 
     def test_zero_competition_is_not_full_pool(self):
-        # comp=0 is a thin-snapshot artifact, not "you capture everything".
+        # comp=0 is a suspicious empty book, not "you capture everything": it
+        # assumes ASSUMED_COMPETITORS_ZERO (5) hidden makers -> capture 1/6.
         est = estimate_daily(1140.0, 0.0, 250.0)
         assert est < 1140.0
-        assert est == pytest.approx(1140.0 * 0.25)  # 250/(250+250*3) = 0.25
+        assert est == pytest.approx(1140.0 / 6.0)  # 250/(250+250*5) = 1/6
 
     def test_capped_at_max_capture(self):
         from app.config import MAX_CAPTURE
@@ -145,8 +146,9 @@ class TestEstimateDaily:
         assert estimate_daily(200.0, 50.0, 250.0) > estimate_daily(100.0, 50.0, 250.0)
 
     def test_zero_min_size_no_crash(self):
-        # min_size 0 is treated as 1 share, no div-by-zero
-        assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(25.0)
+        # min_size 0 is treated as 1 share, no div-by-zero. comp=0 -> capture
+        # 1/(1+ASSUMED_COMPETITORS_ZERO) = 1/6.
+        assert estimate_daily(100.0, 0.0, 0.0) == pytest.approx(100.0 / 6.0)
 
     def test_unknown_more_pessimistic_than_confirmed_empty(self):
         # n/a (None) assumes more competition than a confirmed-empty book (0),
@@ -154,6 +156,34 @@ class TestEstimateDaily:
         na = estimate_daily(1000.0, None, 250.0)
         empty = estimate_daily(1000.0, 0.0, 250.0)
         assert na < empty
+
+
+class TestRatingCompetitionOrder:
+    """The rating must rank competition levels Low > None > Mild > Medium >
+    High > Intense — an empty book (None) keeps its low-competition credit but
+    sits just behind a confirmed-live Low, never above it."""
+
+    def _rate(self, competition, pool=1000.0, size=100.0):
+        import time
+        end = time.time() + 240 * 3600
+        est = estimate_daily(pool, competition, size)
+        return compute_rating(pool, est, size, 0.5, 4.0, competition, end)
+
+    def test_levels_ranked_in_requested_order(self):
+        size = 100.0
+        low = self._rate(2 * size)
+        none = self._rate(0.0)
+        mild = self._rate(10 * size)
+        medium = self._rate(40 * size)
+        high = self._rate(100 * size)
+        intense = self._rate(300 * size)
+        assert low > none > mild > medium > high > intense
+
+    def test_order_holds_on_small_pool(self):
+        size = 100.0
+        assert (self._rate(2 * size, pool=100.0)
+                > self._rate(0.0, pool=100.0)
+                > self._rate(10 * size, pool=100.0))
 
 
 class TestDisplayCompetition:
