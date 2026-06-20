@@ -335,8 +335,24 @@ creds = temp.create_or_derive_api_key()  # idempotent for default nonce
 
 ---
 
+## Key model — DECIDED (Вариант Б, CLOB API keys)
+
+The user's **private key never reaches our server**. The whole quoter cycle
+(place / cancel / reposition orders 24/7) runs on L2 API keys alone. The private
+key is only needed for one-time setup the USER does themselves on polymarket.com:
+
+- **Funding** the deposit wallet with pUSD.
+- **Creating CLOB API keys** in the Builders tab — Polymarket's own onboarding
+  deploys the deposit wallet and grants the approvals (letting the exchange move
+  tokens when an order fills) as part of that flow. No action on our side.
+
+The user then pastes key/secret/passphrase into the bot (`/wallet`); we store
+them encrypted (Fernet/KMS), never logged. **Merge/redeem** (cashing out winning
+tokens post-resolution) is NOT part of reward farming and not in the quoter loop
+— the user does it themselves when they want, so no server-side private key for
+auto-redeem is required. This keeps us cleanly in Вариант Б.
+
 ## Open questions before Phase 2 starts (owner must decide)
 
-1. **Custodial vs non-custodial** — does the private key live on the server or does the owner sign remotely?
-2. **Start capital** — how much pUSD to deploy for initial tests
-3. **Risk limits** — max capital per market, max total exposure, stop-loss threshold
+1. **Start capital** — how much pUSD to deploy for initial tests
+2. **Risk limits** — max capital per market, max total exposure, stop-loss threshold
