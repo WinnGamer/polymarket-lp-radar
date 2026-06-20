@@ -164,18 +164,21 @@ class TestDisplayCompetition:
     def test_unknown_shows_na(self):
         assert self._opp(None, min_size=100).display_competition == "n/a"
 
-    def test_zero_competition_shows_low(self):
-        assert self._opp(0).display_competition == "Low"
+    def test_zero_competition_shows_none(self):
+        assert self._opp(0).display_competition == "None"
 
     def test_competition_levels_by_min_size_multiple(self):
-        # min_size=100; thresholds: Mild<=300, Medium<=1500, High<=5000, Intense>5000
-        assert self._opp(100).display_competition == "Mild"      # 1× = 1.0 ≤ 3
-        assert self._opp(300).display_competition == "Mild"      # 3× boundary
-        assert self._opp(301).display_competition == "Medium"    # just above Mild
-        assert self._opp(1500).display_competition == "Medium"   # 15× boundary
-        assert self._opp(1501).display_competition == "High"     # just above Medium
-        assert self._opp(5000).display_competition == "High"     # 50× boundary
-        assert self._opp(5001).display_competition == "Intense"  # above High
+        # min_size=100; thresholds: Low<=300 (3×), Mild<=1500 (15×),
+        #                           Medium<=5000 (50×), High<=15000 (150×), Intense>150×
+        assert self._opp(100).display_competition == "Low"       # 1× ≤ 3×
+        assert self._opp(300).display_competition == "Low"       # 3× boundary
+        assert self._opp(301).display_competition == "Mild"      # just above Low
+        assert self._opp(1500).display_competition == "Mild"     # 15× boundary
+        assert self._opp(1501).display_competition == "Medium"   # just above Mild
+        assert self._opp(5000).display_competition == "Medium"   # 50× boundary
+        assert self._opp(5001).display_competition == "High"     # just above Medium
+        assert self._opp(15000).display_competition == "High"    # 150× boundary
+        assert self._opp(15001).display_competition == "Intense" # above High
 
 
 class TestDisplaySpread:

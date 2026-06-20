@@ -59,9 +59,15 @@ RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
 # Thresholds are relative to min_size so they scale naturally across markets
 # (a 20-share market and a 500-share market have very different absolute depths).
-COMP_MILD_X   = float(os.environ.get("COMP_MILD_X",   "3"))    # <= 3× → Mild
-COMP_MEDIUM_X = float(os.environ.get("COMP_MEDIUM_X", "15"))   # <= 15× → Medium
-COMP_HIGH_X   = float(os.environ.get("COMP_HIGH_X",   "50"))   # <= 50× → High
+COMP_LOW_X    = float(os.environ.get("COMP_LOW_X",    "3"))    # <= 3× → Low
+COMP_MILD_X   = float(os.environ.get("COMP_MILD_X",   "15"))   # <= 15× → Mild
+COMP_MEDIUM_X = float(os.environ.get("COMP_MEDIUM_X", "50"))   # <= 50× → Medium
+COMP_HIGH_X   = float(os.environ.get("COMP_HIGH_X",   "150"))  # <= 150× → High
+                                                                 # > 150× → Intense
+# Multiplier applied to the share component for "Low" competition (small
+# positive depth). Low > None in priority because a live quote confirms the
+# market is healthy; this lift makes that preference explicit in the rating.
+COMP_LOW_LIFT = float(os.environ.get("COMP_LOW_LIFT", "1.15"))
                                                                  # >  50× → Intense
 
 # How many orderbook fetches may run concurrently. The competition pass is

@@ -103,6 +103,12 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # estimate_daily) — normalised onto 0..1 against the MAX_CAPTURE ceiling so
     # a near-zero orderbook snapshot no longer reads as "you own the pool".
     share = capture_share(competition, min_size) / max(config.MAX_CAPTURE, 1e-6)
+    # Desired priority: Low (small positive) > None (=0) > Mild > Medium …
+    # Mathematically, competition=0 yields the highest capture_share, but a
+    # small positive confirms the market is active and someone is quoting there
+    # (healthy signal). Apply a lift when competition is in the Low band.
+    if competition is not None and 0 < competition <= config.COMP_LOW_X * max(min_size, 1.0):
+        share = min(share * config.COMP_LOW_LIFT, 1.0)
     spread_room = min(max(max_spread, 0.0) / 5.0, 1.0)
     # Low capital barrier (friendly to small bankrolls), but gated by whether
     # real money is actually on offer — without the gate a $1/day micro-pool
@@ -169,22 +175,25 @@ class Opportunity:
 
     @property
     def display_competition(self) -> str:
-        """Competition label for UI — mirrors Polymarket's Comp. column vocabulary.
+        """Competition label for UI.
 
-        Levels (relative to min_size, the natural unit):
-        * "n/a"     — book not fetched; rating uses a conservative internal estimate
-        * "Low"     — book checked, (almost) nothing rests in the reward zone
-        * "Mild"    — light depth (<= COMP_MILD_X × min_size)
-        * "Medium"  — moderate depth (<= COMP_MEDIUM_X × min_size)
-        * "High"    — substantial depth (<= COMP_HIGH_X × min_size)
-        * "Intense" — crowded zone (> COMP_HIGH_X × min_size)
+        Priority order (best → worst opportunity):
+        * "n/a"    — book not fetched; rating uses cautious baseline
+        * "Low"    — small depth in zone (<= COMP_LOW_X × min_size) — market active, uncrowded
+        * "None"   — nothing rests in the reward zone (competition == 0)
+        * "Mild"   — light depth (<= COMP_MILD_X × min_size)
+        * "Medium" — moderate depth (<= COMP_MEDIUM_X × min_size)
+        * "High"   — substantial depth (<= COMP_HIGH_X × min_size)
+        * "Intense"— crowded zone (> COMP_HIGH_X × min_size)
         """
         if self.competition is None:
             return "n/a"
         if self.competition <= 0:
-            return "Low"
+            return "None"
         size = max(self.min_size, 1.0)
         x = self.competition / size
+        if x <= config.COMP_LOW_X:
+            return "Low"
         if x <= config.COMP_MILD_X:
             return "Mild"
         if x <= config.COMP_MEDIUM_X:
