@@ -58,6 +58,20 @@ class TestOppCard:
         block = _opp_block(self._opp(slug=""), 1)
         assert "🔗 Open market" not in block
 
+    def test_block_shows_realistic_earnings(self):
+        # The card surfaces your realistic cut (est_daily), not just the pool.
+        block = _opp_block(self._opp(), 1)
+        assert "🫰 ~$380/day you" in block
+
+    def test_block_flags_below_payout_floor(self):
+        # A cut under $1/day pays $0 — the card must flag it, not hide it.
+        o = self._opp()
+        o.est_daily = 0.65
+        block = _opp_block(o, 1)
+        assert "$0.65" in block
+        assert "⚠️pays $0" in block
+        assert "you" not in block.split("📐")[0]  # no "you" tag when it pays $0
+
     def test_spread_is_floored(self):
         block = _opp_block(self._opp(), 1)
         assert "≤2¢" in block  # 2.5 -> 2

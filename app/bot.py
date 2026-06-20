@@ -84,13 +84,15 @@ HELP_TEXT = (
 
     "🃏 <b>How to read a result</b>\n"
     "<code>🔥 Rating 82 · S\n"
-    "💰 $1,517/day pool — KOLESIE vs GenOne\n"
+    "💰 $1,517/day pool · 🫰 ~$18/day you — KOLESIE vs GenOne\n"
     "💵 price 0.500 · 📐 spread ≤2¢\n"
     "📦 min 250 sh · 👥 750 sh (live)\n"
     "🎮 Esports · ⏳ 3d</code>\n\n"
     "• <b>Rating</b> — quality score 0–100 (see below)\n"
-    "• <b>$/day pool</b> — total daily prize shared among all LPs; "
-    "your cut depends on how much you post\n"
+    "• <b>💰 $/day pool</b> — total daily prize shared among all LPs\n"
+    "• <b>🫰 ~$/day you</b> — your realistic cut at the min size, after splitting "
+    "the pool with the competition. If it's under $1/day it shows "
+    "<b>⚠️pays $0</b> — Polymarket pays nothing below the floor\n"
     "• <b>price</b> — current outcome price (0–1)\n"
     "• <b>spread ≤N¢</b> — your orders must sit within N¢ of mid to qualify\n"
     "• <b>min N sh</b> — minimum order size to earn rewards\n"
@@ -217,6 +219,15 @@ def _fmt_ttc(hours: float | None) -> str:
     return f"{hours / 24:.0f}d"
 
 
+def _fmt_earn(est: float) -> str:
+    """Compact dollar formatting for the realistic per-day earnings figure."""
+    if est < 1:
+        return f"${est:.2f}"
+    if est < 10:
+        return f"${est:.1f}"
+    return f"${est:,.0f}"
+
+
 def _opp_block(o: Opportunity, idx: int) -> str:
     """One opportunity as a compact HTML block with a single inline link.
 
@@ -227,7 +238,15 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     # with parse_mode=HTML — escape so a stray '<' can't break Telegram parsing.
     head = (f"{o.tier_emoji} <b>{idx}. Rating {o.rating:g}</b> · {o.tier} — "
             f"{html.escape(o.question)}")
-    stats = (f"💰 <b>${o.pool:,.0f}/day</b> · 💵 {o.price:.3f} · "
+    # 💰 = total daily pool (the prize, split among ALL LPs); 🫰 = your realistic
+    # cut at min size given competition. Flag when your cut is under the $1/day
+    # floor (Polymarket pays $0 there) so a fat pool can't look better than it is.
+    earn = _fmt_earn(o.est_daily)
+    if o.est_daily < config.MIN_PAYOUT_PER_DAY:
+        earn += "/day ⚠️pays $0"
+    else:
+        earn += "/day you"
+    stats = (f"💰 <b>${o.pool:,.0f}/day pool</b> · 🫰 ~{earn} · 💵 {o.price:.3f} · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
     stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
