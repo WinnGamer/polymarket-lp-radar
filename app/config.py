@@ -55,6 +55,32 @@ MAX_CAPTURE = float(os.environ.get("MAX_CAPTURE", "0.5"))
 # together they push n/a markets down a tier. Guess pending scan_log tuning.
 RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 
+# --- $1/day minimum payout (verified from the docs) ---
+# Polymarket pays LP rewards once a day, but pays NOTHING on a market where your
+# daily earnings fall below this floor. A market whose realistic est_daily is
+# under MIN_PAYOUT_PER_DAY is worthless to an LP no matter how fat the headline
+# pool looks (a huge pool split among thousands of competitors can leave you
+# under $1 → $0 paid). The rating gates the whole score on this: zero credit at
+# or below the floor, ramping to full credit by PAYOUT_FULL_MULT × the floor, so
+# "how much you can actually earn" becomes the dominant priority near the bottom.
+MIN_PAYOUT_PER_DAY = float(os.environ.get("MIN_PAYOUT_PER_DAY", "1.0"))
+PAYOUT_FULL_MULT = float(os.environ.get("PAYOUT_FULL_MULT", "3.0"))
+
+# Competition level thresholds (multiples of min_size) for the UI label.
+# Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
+# Thresholds are relative to min_size so they scale naturally across markets
+# (a 20-share market and a 500-share market have very different absolute depths).
+COMP_LOW_X    = float(os.environ.get("COMP_LOW_X",    "3"))    # <= 3× → Low
+COMP_MILD_X   = float(os.environ.get("COMP_MILD_X",   "15"))   # <= 15× → Mild
+COMP_MEDIUM_X = float(os.environ.get("COMP_MEDIUM_X", "50"))   # <= 50× → Medium
+COMP_HIGH_X   = float(os.environ.get("COMP_HIGH_X",   "150"))  # <= 150× → High
+                                                                 # > 150× → Intense
+# Multiplier applied to the share component for "Low" competition (small
+# positive depth). Low > None in priority because a live quote confirms the
+# market is healthy; this lift makes that preference explicit in the rating.
+COMP_LOW_LIFT = float(os.environ.get("COMP_LOW_LIFT", "1.15"))
+                                                                 # >  50× → Intense
+
 # How many orderbook fetches may run concurrently. The competition pass is
 # purely network-bound, so fetching books in parallel (bounded) makes /scan
 # many times faster without hammering the API.
@@ -91,6 +117,7 @@ class Filters:
     max_price: float = 0.95        # Price: outcome midpoint upper bound
     min_rating: float = 0.0        # hide markets scoring below this rating (0 = no filter)
     min_hours_to_close: float = 0.0  # drop markets closing sooner than this (0 = ignore)
+    min_expected_payout: float = 0.0  # drop markets whose est_daily payout is below this $/day (0 = ignore)
     enabled: bool = True           # alerts on/off
     category: str = ""             # only this category ("" = all categories)
     term: str = ""                 # duration group key (see TERMS); "" = any

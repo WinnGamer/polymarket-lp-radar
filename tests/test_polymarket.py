@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.polymarket import Market, Polymarket, _pool, _yes_token, normalize
+from app.polymarket import (
+    Market, Polymarket, _pool, _yes_token, apply_rewards_overlay, normalize,
+)
 
 
 class TestPool:
@@ -78,6 +80,58 @@ class TestNormalize:
         raw = self._raw()
         raw["rewards"]["rates"] = []
         assert normalize(raw) is None
+
+
+class TestEffectivePool:
+    def _mkt(self, **kw):
+        base = dict(condition_id="c", question="q", slug="s", pool=10.0,
+                    max_spread=2.0, min_size=100.0, price=0.5, token_id_yes="t")
+        base.update(kw)
+        return Market(**base)
+
+    def test_falls_back_to_native_pool(self):
+        # No overlay → effective_pool == native pool (no behaviour change).
+        assert self._mkt(pool=10.0).effective_pool == pytest.approx(10.0)
+
+    def test_uses_total_when_present(self):
+        assert self._mkt(pool=10.0, total_pool=250.0).effective_pool == pytest.approx(250.0)
+
+
+class TestApplyRewardsOverlay:
+    def _mkt(self):
+        return Market(condition_id="c", question="q", slug="s", pool=10.0,
+                      max_spread=2.0, min_size=100.0, price=0.5, token_id_yes="t")
+
+    def test_total_daily_rate_sets_total_pool(self):
+        m = self._mkt()
+        apply_rewards_overlay(m, {"total_daily_rate": "300"})
+        assert m.total_pool == pytest.approx(300.0)
+        assert m.effective_pool == pytest.approx(300.0)
+
+    def test_native_plus_sponsored_when_no_total(self):
+        m = self._mkt()
+        apply_rewards_overlay(m, {"native_daily_rate": "10", "sponsored_daily_rate": "90"})
+        assert m.total_pool == pytest.approx(100.0)
+
+    def test_competitiveness_and_remaining(self):
+        m = self._mkt()
+        apply_rewards_overlay(m, {"market_competitiveness": "0.42",
+                                  "remaining_reward_amount": "1234.5"})
+        assert m.api_competition == pytest.approx(0.42)
+        assert m.remaining_reward == pytest.approx(1234.5)
+
+    def test_partial_overlay_does_not_zero_good_data(self):
+        # An overlay missing the pool fields must not wipe the native pool.
+        m = self._mkt()
+        apply_rewards_overlay(m, {"market_competitiveness": "0.1"})
+        assert m.total_pool == 0.0  # untouched
+        assert m.effective_pool == pytest.approx(10.0)  # still native
+
+    def test_zero_total_is_ignored(self):
+        m = self._mkt()
+        apply_rewards_overlay(m, {"total_daily_rate": "0"})
+        assert m.total_pool == 0.0
+        assert m.effective_pool == pytest.approx(10.0)
 
 
 def _event_resp():

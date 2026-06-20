@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from . import config
 from .config import Filters
-from .polymarket import Market, Polymarket
+from .polymarket import Market, Polymarket, apply_rewards_overlay
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends five signals,
@@ -67,6 +67,27 @@ def _horizon_weight(end_date: float, *, now: float | None = None) -> float:
     return _sat(days, _HORIZON_SAT_DAYS)
 
 
+def payout_gate(est_daily: float) -> float:
+    """0..1 multiplier encoding Polymarket's $1/day minimum-payout rule.
+
+    Rewards below ``MIN_PAYOUT_PER_DAY`` are not paid out at all, so a market
+    where your realistic daily earnings fall under the floor is worth $0 to an
+    LP regardless of how big the headline pool is. The gate is 0 at/under the
+    floor and ramps linearly to 1.0 at ``PAYOUT_FULL_MULT × floor`` — so right
+    above the cliff, "how much you can actually earn" dominates the ranking
+    (a market paying $2/day outranks one paying $1.20/day). Floor ≤ 0 disables it.
+    """
+    lo = config.MIN_PAYOUT_PER_DAY
+    if lo <= 0:
+        return 1.0
+    hi = lo * max(config.PAYOUT_FULL_MULT, 1.0)
+    if est_daily <= lo:
+        return 0.0
+    if est_daily >= hi:
+        return 1.0
+    return (est_daily - lo) / (hi - lo)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
@@ -103,6 +124,12 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # estimate_daily) — normalised onto 0..1 against the MAX_CAPTURE ceiling so
     # a near-zero orderbook snapshot no longer reads as "you own the pool".
     share = capture_share(competition, min_size) / max(config.MAX_CAPTURE, 1e-6)
+    # Desired priority: Low (small positive) > None (=0) > Mild > Medium …
+    # Mathematically, competition=0 yields the highest capture_share, but a
+    # small positive confirms the market is active and someone is quoting there
+    # (healthy signal). Apply a lift when competition is in the Low band.
+    if competition is not None and 0 < competition <= config.COMP_LOW_X * max(min_size, 1.0):
+        share = min(share * config.COMP_LOW_LIFT, 1.0)
     spread_room = min(max(max_spread, 0.0) / 5.0, 1.0)
     # Low capital barrier (friendly to small bankrolls), but gated by whether
     # real money is actually on offer — without the gate a $1/day micro-pool
@@ -118,6 +145,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     )
     if competition is None:
         score *= config.RATING_UNKNOWN_PENALTY         # unmeasured → rank lower
+    # $1/day minimum payout: a market that won't clear the floor pays $0 — crush
+    # its score so it sinks regardless of an attractive-looking pool/spread.
+    score *= payout_gate(est_daily)
     return round(100.0 * score, 1)
 
 
@@ -145,6 +175,11 @@ class Opportunity:
     event_title: str = ""  # parent event title (for the /rewards deep-link)
     event_slug: str = ""   # parent event slug (for a clean /event link)
     end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
+    # Polymarket's own market_competitiveness value (None when the rewards
+    # overlay wasn't available). Logged for empirical comparison against our
+    # orderbook-derived `competition`; not yet used in the rating.
+    api_competition: float | None = None
+    remaining_reward: float | None = None  # remaining budget, fixed-budget programs
 
     @property
     def hours_to_close(self) -> float | None:
@@ -164,19 +199,32 @@ class Opportunity:
 
     @property
     def display_competition(self) -> str:
-        """Competition label for UI — honest about data availability:
+        """Competition label for UI.
 
-        * "N sh (live)" — measured resting size from the orderbook
-        * "low"         — book fetched, (almost) nothing rests in the zone
-        * "n/a"         — book not fetched, no live data (we don't show a
-                          made-up number; the rating still uses a conservative
-                          internal assumption to score it)
+        Priority order (best → worst opportunity):
+        * "n/a"    — book not fetched; rating uses cautious baseline
+        * "Low"    — small depth in zone (<= COMP_LOW_X × min_size) — market active, uncrowded
+        * "None"   — nothing rests in the reward zone (competition == 0)
+        * "Mild"   — light depth (<= COMP_MILD_X × min_size)
+        * "Medium" — moderate depth (<= COMP_MEDIUM_X × min_size)
+        * "High"   — substantial depth (<= COMP_HIGH_X × min_size)
+        * "Intense"— crowded zone (> COMP_HIGH_X × min_size)
         """
         if self.competition is None:
             return "n/a"
         if self.competition <= 0:
-            return "low"
-        return f"{self.competition:,.0f} sh (live)"
+            return "None"
+        size = max(self.min_size, 1.0)
+        x = self.competition / size
+        if x <= config.COMP_LOW_X:
+            return "Low"
+        if x <= config.COMP_MILD_X:
+            return "Mild"
+        if x <= config.COMP_MEDIUM_X:
+            return "Medium"
+        if x <= config.COMP_HIGH_X:
+            return "High"
+        return "Intense"
 
     @property
     def tier(self) -> str:
@@ -189,7 +237,7 @@ class Opportunity:
 
 def coarse_pass(m: Market, f: Filters) -> bool:
     """Cheap filter using only sampling-markets fields (no orderbook call)."""
-    if m.pool < f.min_lp_pool:
+    if m.effective_pool < f.min_lp_pool:  # total pool incl. sponsors
         return False
     if m.max_spread <= 0:  # no reward zone defined — can't qualify as LP
         return False
@@ -302,9 +350,20 @@ async def _refresh_cache(pm: Polymarket) -> None:
     global _cached_markets, _cache_competition, _cache_ts
 
     markets = await pm.fetch_reward_markets()
-    # Sort by pool descending so the (bounded) book pass hits the most
-    # promising markets first.
-    markets.sort(key=lambda m: m.pool, reverse=True)
+
+    # Overlay the richer /rewards/markets data (total pool incl. sponsors,
+    # Polymarket's own competitiveness score, remaining budget) onto each
+    # market. Best-effort: an empty overlay leaves native-pool behaviour intact.
+    overlay = await pm.fetch_rewards_overlay()
+    if overlay:
+        for m in markets:
+            rec = overlay.get(m.condition_id)
+            if rec:
+                apply_rewards_overlay(m, rec)
+
+    # Sort by the effective (total) pool descending so the (bounded) book pass
+    # hits the most promising markets first — sponsored markets included.
+    markets.sort(key=lambda m: m.effective_pool, reverse=True)
 
     comp = await _gather_competition(pm, markets[: config.MAX_BOOKS_PER_SCAN])
 
@@ -356,7 +415,7 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
     comp_map, benefiting every user this cycle.
     """
     todo: list[Market] = []
-    for m in sorted(candidates, key=lambda x: x.pool, reverse=True):
+    for m in sorted(candidates, key=lambda x: x.effective_pool, reverse=True):
         if len(todo) >= limit:
             break
         if m.token_id_yes in comp_map:
@@ -383,21 +442,24 @@ async def scan(pm: Polymarket, f: Filters, *,
 
     def build(m: Market) -> Opportunity:
         comp = comp_map.get(m.token_id_yes)
-        est = estimate_daily(m.pool, comp, m.min_size)
+        pool = m.effective_pool
+        est = estimate_daily(pool, comp, m.min_size)
         return Opportunity(
             condition_id=m.condition_id,
             question=m.question,
             slug=m.slug,
-            pool=m.pool,
+            pool=pool,
             max_spread=m.max_spread,
             min_size=m.min_size,
             price=m.price,
             competition=comp,
             est_daily=est,
-            rating=compute_rating(m.pool, est, m.min_size, m.price,
+            rating=compute_rating(pool, est, m.min_size, m.price,
                                   m.max_spread, comp, m.end_date),
             category=m.category,
             end_date=m.end_date,
+            api_competition=m.api_competition,
+            remaining_reward=m.remaining_reward,
         )
 
     opportunities = [build(m) for m in candidates]
@@ -422,11 +484,14 @@ async def scan(pm: Polymarket, f: Filters, *,
                 continue
             comp = comp_map[m.token_id_yes]
             o.competition = comp
-            o.est_daily = estimate_daily(m.pool, comp, m.min_size)
-            o.rating = compute_rating(m.pool, o.est_daily, m.min_size, m.price,
-                                      m.max_spread, comp, m.end_date)
+            o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
+            o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
+                                      m.price, m.max_spread, comp, m.end_date)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
+    if f.min_expected_payout > 0:
+        opportunities = [o for o in opportunities
+                         if o.est_daily >= f.min_expected_payout]
     if f.min_rating > 0:
         opportunities = [o for o in opportunities if o.rating >= f.min_rating]
     return opportunities

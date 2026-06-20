@@ -94,12 +94,10 @@ HELP_TEXT = (
     "• <b>price</b> — current outcome price (0–1)\n"
     "• <b>spread ≤N¢</b> — your orders must sit within N¢ of mid to qualify\n"
     "• <b>min N sh</b> — minimum order size to earn rewards\n"
-    "• <b>👥 competition</b> — shares already resting in the reward zone "
-    "(more = smaller cut for you). Three states:\n"
-    "   <b>N sh (live)</b> — measured from the live orderbook\n"
-    "   <b>low</b> — book checked, (almost) nothing in the zone\n"
-    "   <b>n/a</b> — couldn't read the book (rare on shown results — I "
-    "measure the ones I display) — rated cautiously\n"
+    "• <b>👥 competition</b> — depth already resting in the reward zone "
+    "(more = smaller cut for you). Mirrors Polymarket's Comp. column:\n"
+    "   <b>Low</b> · <b>Mild</b> · <b>Medium</b> · <b>High</b> · <b>Intense</b> — measured live\n"
+    "   <b>n/a</b> — book not read (rare on shown cards) — rated cautiously\n"
     "• <b>⏳ / ♾</b> — time until market closes, or no end date\n\n"
 
     "⭐ <b>The Rating (0–100)</b>\n"
@@ -107,7 +105,10 @@ HELP_TEXT = (
     "Blends: ROI on posted capital (40%), pool size / prize (24%), your share "
     "of the pool vs competition (18%), spread width (9%), low entry cost (9%).\n"
     "Markets closing soon are penalised — a market closing in 2 hours scores "
-    "near zero even with a large pool.\n\n"
+    "near zero even with a large pool.\n"
+    "💵 <b>$1/day payout floor:</b> Polymarket pays <b>nothing</b> below $1/day, "
+    "so a fat pool split among a crowd that nets you under $1 scores ~0 and "
+    "sinks — the headline pool can be huge yet pay you $0.\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
     "• 💰 <b>Min pool</b> — skip markets with daily reward below this\n"
@@ -121,7 +122,9 @@ HELP_TEXT = (
     "⚙️ <b>Advanced</b> (inside Filters — most can leave to presets)\n"
     "• 📐 <b>Max spread</b> — skip markets where qualifying requires tighter than N¢ from mid\n"
     "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
-    "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n\n"
+    "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours (0 = off)\n"
+    "• 💵 <b>Min payout</b> — hide markets whose realistic earnings fall below "
+    "$N/day (0 = off; Polymarket pays nothing under $1/day)\n\n"
 
     "🔔 <b>Alerts</b> (own section in the menu)\n"
     "Turn alerts on (🔔) and I keep <b>one self-updating board</b> of your top "
@@ -135,7 +138,7 @@ HELP_TEXT = (
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets\n"
     "/set &lt;key&gt; &lt;value&gt; — set a filter manually "
-    "(e.g. <code>/set top_n 10</code>, <code>/set min_hours_to_close 24</code>)\n"
+    "(e.g. <code>/set top_n 10</code>, <code>/set min_expected_payout 2</code>)\n"
     "/pause · /resume — mute / unmute alerts\n"
     "/help — this guide"
 )
@@ -149,6 +152,9 @@ LADDERS: dict[str, list[float]] = {
     "max_price": [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 0.99],
     "min_rating": [0, 38, 52, 66, 80],
     "min_hours_to_close": [0, 2, 6, 12, 24, 48, 72, 168],
+    # Minimum realistic payout ($/day). 0 = off. $1 mirrors Polymarket's payout
+    # floor (below it you're paid nothing); higher values hide marginal markets.
+    "min_expected_payout": [0, 1, 2, 5, 10, 25, 50, 100],
     "top_n": [5, 10, 15, 20],
     # Digest cadence in seconds: every 5m / 15m / 30m / 1h / 3h / 6h. 5 min is
     # the floor — the shared market cache only refreshes every SCAN_INTERVAL_SEC
@@ -240,13 +246,17 @@ def _min_close_label(f) -> str:
     return "off" if f.min_hours_to_close == 0 else f"≥{f.min_hours_to_close:g}h"
 
 
+def _payout_label(f) -> str:
+    return "off" if f.min_expected_payout <= 0 else f"≥${f.min_expected_payout:g}/day"
+
+
 def _filters_text(f) -> str:
     """Summary for the (basic) filters screen. Advanced + Alerts live in their
     own sub-screens but are summarised here so the full state is visible."""
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
     adv = (f"📐 ≤{f.max_spread:g}¢ · 📦 ≤{f.max_min_shares:g} sh · "
-           f"⏳ {_min_close_label(f)}")
+           f"⏳ {_min_close_label(f)} · 💵 {_payout_label(f)}")
     return (
         "🎛 <b>Filters</b>\n\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
@@ -271,6 +281,10 @@ def _advanced_text(f) -> str:
         "Cap the minimum order size needed to qualify.\n\n"
         f"⏳ Min time to close: <b>{_min_close_label(f)}</b>\n"
         "Skip markets closing sooner than this.\n\n"
+        f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
+        "Hide markets whose realistic earnings fall below this. Polymarket pays "
+        "<b>nothing</b> under $1/day, so a fat pool split among a crowd can still "
+        "pay you $0.\n\n"
         "Most users can leave these to presets. Tap −/＋ to adjust."
     )
 
@@ -347,6 +361,7 @@ def _advanced_kb(f) -> InlineKeyboardMarkup:
         _stepper_row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
         _stepper_row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
         _stepper_row("min_hours_to_close", f"⏳ Min close: {_min_close_label(f)}"),
+        _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
         [InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")],
     ])
 
@@ -486,7 +501,7 @@ async def _show_alerts(update: Update, f) -> None:
 # screen the user is actually on (not always the basic filters screen).
 _FILTER_SCREEN = {
     "max_spread": "advanced", "max_min_shares": "advanced",
-    "min_hours_to_close": "advanced",
+    "min_hours_to_close": "advanced", "min_expected_payout": "advanced",
     "min_price": "price", "max_price": "price",
     "alert_interval_sec": "alerts",
 }
@@ -1138,7 +1153,8 @@ async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     now = int(time.time())
     rows = [
         (now, o.condition_id, o.rating, o.pool, o.competition,
-         o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close)
+         o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close,
+         o.api_competition, o.remaining_reward)
         for o in opps[:config.LOG_TOP_N]
     ]
     try:

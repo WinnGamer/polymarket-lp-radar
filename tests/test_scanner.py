@@ -8,10 +8,13 @@ import pytest
 
 from app.config import Filters
 from app.polymarket import Market
+from app import config
 from app.scanner import (
     Opportunity,
     coarse_pass,
+    compute_rating,
     estimate_daily,
+    payout_gate,
     scan,
     scan_fresh,
 )
@@ -161,16 +164,55 @@ class TestDisplayCompetition:
             competition=competition, est_daily=1.0,
         )
 
-    def test_known_competition_shows_live(self):
-        assert self._opp(500).display_competition == "500 sh (live)"
+    def test_unknown_shows_na(self):
+        assert self._opp(None, min_size=100).display_competition == "n/a"
 
-    def test_unknown_shows_na_not_a_made_up_number(self):
-        # No live data → "n/a", never a fabricated figure.
-        label = self._opp(None, min_size=100).display_competition
-        assert label == "n/a"
+    def test_zero_competition_shows_none(self):
+        assert self._opp(0).display_competition == "None"
 
-    def test_zero_competition_shows_low(self):
-        assert self._opp(0).display_competition == "low"
+    def test_competition_levels_by_min_size_multiple(self):
+        # min_size=100; thresholds: Low<=300 (3×), Mild<=1500 (15×),
+        #                           Medium<=5000 (50×), High<=15000 (150×), Intense>150×
+        assert self._opp(100).display_competition == "Low"       # 1× ≤ 3×
+        assert self._opp(300).display_competition == "Low"       # 3× boundary
+        assert self._opp(301).display_competition == "Mild"      # just above Low
+        assert self._opp(1500).display_competition == "Mild"     # 15× boundary
+        assert self._opp(1501).display_competition == "Medium"   # just above Mild
+        assert self._opp(5000).display_competition == "Medium"   # 50× boundary
+        assert self._opp(5001).display_competition == "High"     # just above Medium
+        assert self._opp(15000).display_competition == "High"    # 150× boundary
+        assert self._opp(15001).display_competition == "Intense" # above High
+
+
+class TestPayoutGate:
+    """$1/day minimum-payout rule: below the floor a market pays $0."""
+
+    def test_at_or_below_floor_is_zero(self):
+        assert payout_gate(config.MIN_PAYOUT_PER_DAY) == 0.0
+        assert payout_gate(0.65) == 0.0
+        assert payout_gate(0.0) == 0.0
+
+    def test_full_credit_above_ramp(self):
+        assert payout_gate(config.MIN_PAYOUT_PER_DAY * config.PAYOUT_FULL_MULT) == 1.0
+        assert payout_gate(1000.0) == 1.0
+
+    def test_more_earnable_ranks_higher_in_ramp(self):
+        # Within the ramp, a market that pays more gets a strictly higher gate.
+        assert payout_gate(2.0) > payout_gate(1.2)
+
+    def test_disabled_when_floor_zero(self, monkeypatch):
+        monkeypatch.setattr(config, "MIN_PAYOUT_PER_DAY", 0.0)
+        assert payout_gate(0.01) == 1.0
+
+    def test_rating_crushed_below_floor(self):
+        # A fat pool whose realistic est_daily is under $1 scores ~0 (pays $0),
+        # ranking below a modest pool that clears the floor.
+        worthless = compute_rating(pool=1190.0, est_daily=0.9, min_size=200.0,
+                                   price=0.25, max_spread=4.0, competition=240_000.0)
+        real = compute_rating(pool=70.0, est_daily=5.0, min_size=20.0,
+                              price=0.3, max_spread=4.0, competition=50.0)
+        assert worthless == 0.0
+        assert real > worthless
 
 
 class TestDisplaySpread:
@@ -198,6 +240,7 @@ class TestDisplaySpread:
 def _make_pm(markets=None, comp=None):
     pm = MagicMock()
     pm.fetch_reward_markets = AsyncMock(return_value=markets or [])
+    pm.fetch_rewards_overlay = AsyncMock(return_value={})
     pm.get_books = AsyncMock(return_value={})
     pm.competition_in_zone = AsyncMock(return_value=comp)
     return pm

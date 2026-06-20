@@ -11,7 +11,7 @@ from .config import Filters
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
                 "min_price", "max_price", "min_rating",
                 "enabled", "min_hours_to_close", "top_n",
-                "alert_interval_sec"]
+                "alert_interval_sec", "min_expected_payout"]
 # Columns that must round-trip as ints (everything else is stored as REAL).
 _INT_COLS = {"enabled", "top_n"}
 
@@ -45,6 +45,7 @@ async def init() -> None:
             "ALTER TABLE filters ADD COLUMN top_n INTEGER DEFAULT 5",
             "ALTER TABLE filters ADD COLUMN min_rating REAL DEFAULT 0",
             "ALTER TABLE filters ADD COLUMN alert_interval_sec REAL DEFAULT 1800",
+            "ALTER TABLE filters ADD COLUMN min_expected_payout REAL DEFAULT 0",
         ):
             try:
                 await db.execute(ddl)
@@ -85,9 +86,19 @@ async def init() -> None:
                 condition_id TEXT NOT NULL,
                 rating REAL, pool REAL, competition REAL,
                 est_daily REAL, price REAL, min_size REAL,
-                max_spread REAL, hours_to_close REAL
+                max_spread REAL, hours_to_close REAL,
+                api_competition REAL, remaining_reward REAL
             )"""
         )
+        # Migrations for scan_log columns added after the table first shipped.
+        for ddl in (
+            "ALTER TABLE scan_log ADD COLUMN api_competition REAL",
+            "ALTER TABLE scan_log ADD COLUMN remaining_reward REAL",
+        ):
+            try:
+                await db.execute(ddl)
+            except Exception:  # noqa: BLE001 - column already present
+                pass
         await db.execute(
             "CREATE INDEX IF NOT EXISTS idx_scan_log_ts ON scan_log(ts)")
         await db.commit()
@@ -349,7 +360,8 @@ async def list_invite_codes() -> list[tuple]:
 # --- rating instrumentation (scan_log) -----------------------------------
 
 _SCAN_LOG_COLS = ("ts", "condition_id", "rating", "pool", "competition",
-                  "est_daily", "price", "min_size", "max_spread", "hours_to_close")
+                  "est_daily", "price", "min_size", "max_spread", "hours_to_close",
+                  "api_competition", "remaining_reward")
 
 
 async def log_scan(rows: list[tuple]) -> None:
