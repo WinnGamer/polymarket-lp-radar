@@ -112,20 +112,20 @@ HELP_TEXT = (
     "the rating for those markets is crushed to zero regardless of pool size.\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
-    "• 💰 <b>Min pool</b> — skip markets with a daily reward below this\n"
-    "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
     "• ⭐ <b>Min rating</b> — hide markets below this tier (off = show all)\n"
-    "• 🗓 <b>Term</b> — market duration: "
-    "&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo\n"
+    "• 💰 <b>Min pool</b> — skip markets with a daily reward below this\n"
+    "• 💵 <b>Min payout</b> — hide markets where your realistic cut is below "
+    "$N/day (Polymarket pays nothing under $1/day)\n"
+    "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
+    "• 🗓 <b>Term</b> — market duration "
+    "(&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo), plus a <b>Min close</b> "
+    "floor to drop markets closing too soon\n"
     "• 🏷 <b>Category</b> — one market type only (Sports, Crypto, Politics…)\n"
-    "• 🔢 <b>Top N</b> — how many results to show (5 / 10 / 15 / 20)\n\n"
+    "• 🔢 <b>Show top</b> — how many results to show (5 / 10 / 15 / 20)\n\n"
 
     "⚙️ <b>Advanced</b> (inside Filters — most users can stick to presets)\n"
     "• 📐 <b>Max spread</b> — skip markets with a reward zone narrower than N¢\n"
-    "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
-    "• ⏳ <b>Min close</b> — hide markets closing sooner than N hours\n"
-    "• 💵 <b>Min payout</b> — hide markets where your cut is below $N/day "
-    "(Polymarket pays nothing under $1/day)\n\n"
+    "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n\n"
 
     "🔔 <b>Alerts</b> (own section in the menu)\n"
     "Turn on 🔔 and I keep <b>one self-updating board</b> with your top markets. "
@@ -270,14 +270,14 @@ def _filters_text(f) -> str:
     own sub-screens but are summarised here so the full state is visible."""
     cat = f"{categories.emoji_for(f.category)} {f.category}" if f.category else "All"
     term = config.term_label(f.term) if f.term else "Any"
-    adv = (f"📐 ≤{f.max_spread:g}¢ · 📦 ≤{f.max_min_shares:g} sh · "
-           f"⏳ {_min_close_label(f)} · 💵 {_payout_label(f)}")
+    adv = f"📐 ≤{f.max_spread:g}¢ · 📦 ≤{f.max_min_shares:g} sh"
     return (
         "🎛 <b>Filters</b>\n\n"
-        f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
-        f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
         f"⭐ Min rating: <b>{_rating_label(f.min_rating)}</b>\n"
-        f"🗓 Term: <b>{term}</b>\n"
+        f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
+        f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
+        f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
+        f"🗓 Term: <b>{term}</b> · ⏳ min close <b>{_min_close_label(f)}</b>\n"
         f"🏷 Category: <b>{cat}</b>\n"
         f"🔢 Show top: <b>{f.top_n:g}</b>\n\n"
         f"⚙️ Advanced: {adv}\n"
@@ -294,12 +294,6 @@ def _advanced_text(f) -> str:
         "Only markets whose reward zone is at least this wide.\n\n"
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         "Cap the minimum order size needed to qualify.\n\n"
-        f"⏳ Min time to close: <b>{_min_close_label(f)}</b>\n"
-        "Skip markets closing sooner than this.\n\n"
-        f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
-        "Hide markets whose realistic earnings fall below this. Polymarket pays "
-        "<b>nothing</b> under $1/day, so a fat pool split among a crowd can still "
-        "pay you $0.\n\n"
         "Most users can leave these to presets. Tap −/＋ to adjust."
     )
 
@@ -354,17 +348,22 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
     """Basic filters most users touch. Rarely-used knobs live in ⚙️ Advanced,
     and notification settings in 🔔 Alerts (own sub-screens)."""
     return InlineKeyboardMarkup([
-        _stepper_row("min_lp_pool", f"💰 ${f.min_lp_pool:g}/day"),
+        # The master filter on top, then the two "money" knobs together
+        # (pool size and your realistic cut), then how/what/when pickers.
+        _stepper_row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
+        _stepper_row("min_lp_pool", f"💰 Min pool: ${f.min_lp_pool:g}/day"),
+        _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
         [InlineKeyboardButton(
             f"💵 Price: {f.min_price:g}–{f.max_price:g}", callback_data="menu:price")],
-        _stepper_row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         [InlineKeyboardButton(
             f"🗓 Term: {config.term_label(f.term) if f.term else 'Any'}",
             callback_data="menu:term")],
         [InlineKeyboardButton(
             f"🏷 Category: {f.category or 'All'}", callback_data="menu:cat")],
-        _stepper_row("top_n", f"🔢 Top: {f.top_n:g}"),
         [InlineKeyboardButton("⚙️ Advanced", callback_data="menu:advanced")],
+        # Top N controls the *display* (how many cards), not which markets
+        # qualify — so it sits with the Scan action, away from the filters.
+        _stepper_row("top_n", f"🔢 Show top: {f.top_n:g}"),
         [InlineKeyboardButton("⚡ Presets", callback_data="menu:presets"),
          InlineKeyboardButton("🔍 Scan", callback_data="act:scan")],
         [InlineKeyboardButton("🏠 Menu", callback_data="menu:main")],
@@ -372,11 +371,11 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
 
 
 def _advanced_kb(f) -> InlineKeyboardMarkup:
+    # Pure qualification mechanics — the reward-zone width and the capital you
+    # must lock to qualify. Money (payout) and time (close) live elsewhere now.
     return InlineKeyboardMarkup([
         _stepper_row("max_spread", f"📐 ≤{f.max_spread:g}¢"),
         _stepper_row("max_min_shares", f"📦 ≤{f.max_min_shares:g} sh"),
-        _stepper_row("min_hours_to_close", f"⏳ Min close: {_min_close_label(f)}"),
-        _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
         [InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")],
     ])
 
@@ -439,6 +438,9 @@ def _term_kb(f) -> InlineKeyboardMarkup:
         check = " ✓" if key == f.term else ""
         rows.append([InlineKeyboardButton(
             f"🗓 {config.term_label(key)}{check}", callback_data=f"t:{key}")])
+    # The fine time floor lives with the coarse duration picker — both are the
+    # "when does it close" axis, so they share one screen.
+    rows.append(_stepper_row("min_hours_to_close", f"⏳ Min close: {_min_close_label(f)}"))
     rows.append([InlineKeyboardButton("⬅️ Back to filters", callback_data="menu:filters")])
     return InlineKeyboardMarkup(rows)
 
@@ -516,7 +518,7 @@ async def _show_alerts(update: Update, f) -> None:
 # screen the user is actually on (not always the basic filters screen).
 _FILTER_SCREEN = {
     "max_spread": "advanced", "max_min_shares": "advanced",
-    "min_hours_to_close": "advanced", "min_expected_payout": "advanced",
+    "min_hours_to_close": "term",
     "min_price": "price", "max_price": "price",
     "alert_interval_sec": "alerts",
 }
@@ -528,6 +530,8 @@ async def _show_filter_screen(update: Update, key: str, f) -> None:
         await _show_advanced(update, f)
     elif screen == "price":
         await _show_price(update, f)
+    elif screen == "term":
+        await _show_terms(update, f)
     elif screen == "alerts":
         await _show_alerts(update, f)
     else:
@@ -558,7 +562,9 @@ async def _show_terms(update: Update, f) -> None:
         "• <b>Medium</b> — 3–14 days\n"
         "• <b>Long</b> — 2 weeks–2 months\n"
         "• <b>Open-ended</b> — &gt;2 months / no end date\n\n"
-        f"Current: <b>{cur}</b>",
+        f"Current: <b>{cur}</b>\n\n"
+        f"⏳ <b>Min close: {_min_close_label(f)}</b> — also drop any market "
+        "closing sooner than this, so you have time to accumulate rewards.",
         _term_kb(f))
 
 

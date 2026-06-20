@@ -159,8 +159,10 @@ class TestKeyboards:
         flat = [(b.text, b.callback_data) for row in kb.inline_keyboard for b in row]
         texts = [t for t, _ in flat]
         cbs = [c for _, c in flat]
-        assert any("Top: 15" in t for t in texts)
+        assert any("Show top: 15" in t for t in texts)
         assert any("Price:" in t for t in texts)
+        # money knobs (pool + payout) now live together on the basic screen
+        assert any("Min payout" in t for t in texts)
         # advanced knobs moved out of the basic screen into their own sub-screen
         assert not any("Min close" in t for t in texts)
         assert not any("≤" in t and "¢" in t for t in texts)   # no max-spread row
@@ -169,15 +171,18 @@ class TestKeyboards:
         assert not any("Alerts" in t for t in texts)
         assert not any((c or "").startswith("f:alert_interval_sec") for c in cbs)
 
-    def test_advanced_kb_has_moved_rows(self):
+    def test_advanced_kb_has_mechanics_only(self):
+        # Advanced now holds only the pure qualification mechanics; the time
+        # floor moved to the Term screen and payout to the basic filters screen.
         flat = [(b.text, b.callback_data)
-                for row in _advanced_kb(Filters(min_hours_to_close=24)).inline_keyboard
+                for row in _advanced_kb(Filters()).inline_keyboard
                 for b in row]
         texts = [t for t, _ in flat]
         cbs = [c for _, c in flat]
-        assert any("Min close" in t and "≥24h" in t for t in texts)
         assert any("¢" in t for t in texts)                     # max spread
         assert any("sh" in t for t in texts)                    # max min-shares
+        assert not any("Min close" in t for t in texts)         # moved to Term
+        assert not any("Min payout" in t for t in texts)        # moved to basic
         assert "menu:filters" in cbs                            # back link
 
     def test_price_kb_has_both_bounds(self):
@@ -200,9 +205,12 @@ class TestKeyboards:
         assert _FILTER_SCREEN["max_spread"] == "advanced"
         assert _FILTER_SCREEN["min_price"] == "price"
         assert _FILTER_SCREEN["alert_interval_sec"] == "alerts"
+        # the time floor re-renders on the Term screen it now lives on
+        assert _FILTER_SCREEN["min_hours_to_close"] == "term"
         # basic keys aren't in the map -> default to the filters screen
         assert "min_lp_pool" not in _FILTER_SCREEN
         assert "top_n" not in _FILTER_SCREEN
+        assert "min_expected_payout" not in _FILTER_SCREEN  # now on basic screen
 
     def test_alerts_text_and_interval_label(self):
         assert _interval_label(1800) == "30m" and _interval_label(21600) == "6h"
