@@ -167,13 +167,15 @@ DEFAULT_FILTERS = Filters()
 PRESETS = {
     # Smallest possible footprint: minimal qualifying order size (the real
     # capital lever in LP — two-sided quoting locks ~min_size $ regardless of
-    # price), the widest reward zone (easiest to stay scoring), and cheap
-    # low-price outcomes. No rating floor so the tiny daily "Up/Down" pools
-    # (the low-bankroll bread-and-butter) aren't filtered out; results are
-    # still sorted by rating, whose share component already favours low
-    # competition. (Competition is no longer a standalone filter.)
-    "low-bankroll": Filters(min_lp_pool=1, max_spread=5, max_min_shares=50,
-                            min_price=0.05, max_price=0.40),
+    # price) and the widest reward zone (easiest to stay scoring). Note: the
+    # price band is deliberately the full default range, NOT a cheap-outcome cap
+    # — since capital is ~min_size $ at ANY price, restricting to low prices
+    # saved nothing and actively excluded the coin-flip (~0.50) daily "Up/Down"
+    # markets that ARE the low-bankroll bread-and-butter. No rating floor so
+    # those tiny daily pools aren't filtered out; results are still sorted by
+    # rating, whose share component already favours low competition.
+    # (Competition is no longer a standalone filter.)
+    "low-bankroll": Filters(min_lp_pool=1, max_spread=5, max_min_shares=50),
     "balanced": Filters(min_lp_pool=10, max_spread=4, max_min_shares=500,
                         min_price=0.10, max_price=0.90, min_rating=52),
     "high-pool": Filters(min_lp_pool=200, max_spread=4, max_min_shares=2000,

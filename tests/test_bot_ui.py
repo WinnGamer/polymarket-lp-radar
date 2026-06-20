@@ -105,9 +105,12 @@ class TestOppCard:
 class TestPresets:
     def test_low_bankroll_is_minimal_footprint(self):
         p = PRESETS["low-bankroll"]
-        assert p.max_min_shares == 50          # minimal qualifying size
+        assert p.max_min_shares == 50          # minimal qualifying size (the real capital lever)
         assert p.max_spread == 5               # widest reward zone (most permissive)
-        assert p.max_price <= 0.40             # cheap low-price outcomes
+        # Price is NOT capped: two-sided quoting locks ~min_size $ at ANY price,
+        # so a low-price cap saved no capital and wrongly excluded the coin-flip
+        # (~0.50) daily Up/Down markets — the low-bankroll bread-and-butter.
+        assert p.min_price <= 0.50 <= p.max_price  # 0.50 coin-flip markets pass
         assert p.min_rating == 0               # no rating floor (keep tiny pools)
         assert p.min_lp_pool <= 1              # include the small daily pools
 
