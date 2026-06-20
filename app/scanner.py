@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from . import config
 from .config import Filters
-from .polymarket import Market, Polymarket
+from .polymarket import Market, Polymarket, apply_rewards_overlay
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends five signals,
@@ -145,6 +145,11 @@ class Opportunity:
     event_title: str = ""  # parent event title (for the /rewards deep-link)
     event_slug: str = ""   # parent event slug (for a clean /event link)
     end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
+    # Polymarket's own market_competitiveness value (None when the rewards
+    # overlay wasn't available). Logged for empirical comparison against our
+    # orderbook-derived `competition`; not yet used in the rating.
+    api_competition: float | None = None
+    remaining_reward: float | None = None  # remaining budget, fixed-budget programs
 
     @property
     def hours_to_close(self) -> float | None:
@@ -199,7 +204,7 @@ class Opportunity:
 
 def coarse_pass(m: Market, f: Filters) -> bool:
     """Cheap filter using only sampling-markets fields (no orderbook call)."""
-    if m.pool < f.min_lp_pool:
+    if m.effective_pool < f.min_lp_pool:  # total pool incl. sponsors
         return False
     if m.max_spread <= 0:  # no reward zone defined — can't qualify as LP
         return False
@@ -312,9 +317,20 @@ async def _refresh_cache(pm: Polymarket) -> None:
     global _cached_markets, _cache_competition, _cache_ts
 
     markets = await pm.fetch_reward_markets()
-    # Sort by pool descending so the (bounded) book pass hits the most
-    # promising markets first.
-    markets.sort(key=lambda m: m.pool, reverse=True)
+
+    # Overlay the richer /rewards/markets data (total pool incl. sponsors,
+    # Polymarket's own competitiveness score, remaining budget) onto each
+    # market. Best-effort: an empty overlay leaves native-pool behaviour intact.
+    overlay = await pm.fetch_rewards_overlay()
+    if overlay:
+        for m in markets:
+            rec = overlay.get(m.condition_id)
+            if rec:
+                apply_rewards_overlay(m, rec)
+
+    # Sort by the effective (total) pool descending so the (bounded) book pass
+    # hits the most promising markets first — sponsored markets included.
+    markets.sort(key=lambda m: m.effective_pool, reverse=True)
 
     comp = await _gather_competition(pm, markets[: config.MAX_BOOKS_PER_SCAN])
 
@@ -366,7 +382,7 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
     comp_map, benefiting every user this cycle.
     """
     todo: list[Market] = []
-    for m in sorted(candidates, key=lambda x: x.pool, reverse=True):
+    for m in sorted(candidates, key=lambda x: x.effective_pool, reverse=True):
         if len(todo) >= limit:
             break
         if m.token_id_yes in comp_map:
@@ -393,21 +409,24 @@ async def scan(pm: Polymarket, f: Filters, *,
 
     def build(m: Market) -> Opportunity:
         comp = comp_map.get(m.token_id_yes)
-        est = estimate_daily(m.pool, comp, m.min_size)
+        pool = m.effective_pool
+        est = estimate_daily(pool, comp, m.min_size)
         return Opportunity(
             condition_id=m.condition_id,
             question=m.question,
             slug=m.slug,
-            pool=m.pool,
+            pool=pool,
             max_spread=m.max_spread,
             min_size=m.min_size,
             price=m.price,
             competition=comp,
             est_daily=est,
-            rating=compute_rating(m.pool, est, m.min_size, m.price,
+            rating=compute_rating(pool, est, m.min_size, m.price,
                                   m.max_spread, comp, m.end_date),
             category=m.category,
             end_date=m.end_date,
+            api_competition=m.api_competition,
+            remaining_reward=m.remaining_reward,
         )
 
     opportunities = [build(m) for m in candidates]
@@ -432,9 +451,9 @@ async def scan(pm: Polymarket, f: Filters, *,
                 continue
             comp = comp_map[m.token_id_yes]
             o.competition = comp
-            o.est_daily = estimate_daily(m.pool, comp, m.min_size)
-            o.rating = compute_rating(m.pool, o.est_daily, m.min_size, m.price,
-                                      m.max_spread, comp, m.end_date)
+            o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
+            o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
+                                      m.price, m.max_spread, comp, m.end_date)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_rating > 0:

@@ -85,9 +85,19 @@ async def init() -> None:
                 condition_id TEXT NOT NULL,
                 rating REAL, pool REAL, competition REAL,
                 est_daily REAL, price REAL, min_size REAL,
-                max_spread REAL, hours_to_close REAL
+                max_spread REAL, hours_to_close REAL,
+                api_competition REAL, remaining_reward REAL
             )"""
         )
+        # Migrations for scan_log columns added after the table first shipped.
+        for ddl in (
+            "ALTER TABLE scan_log ADD COLUMN api_competition REAL",
+            "ALTER TABLE scan_log ADD COLUMN remaining_reward REAL",
+        ):
+            try:
+                await db.execute(ddl)
+            except Exception:  # noqa: BLE001 - column already present
+                pass
         await db.execute(
             "CREATE INDEX IF NOT EXISTS idx_scan_log_ts ON scan_log(ts)")
         await db.commit()
@@ -349,7 +359,8 @@ async def list_invite_codes() -> list[tuple]:
 # --- rating instrumentation (scan_log) -----------------------------------
 
 _SCAN_LOG_COLS = ("ts", "condition_id", "rating", "pool", "competition",
-                  "est_daily", "price", "min_size", "max_spread", "hours_to_close")
+                  "est_daily", "price", "min_size", "max_spread", "hours_to_close",
+                  "api_competition", "remaining_reward")
 
 
 async def log_scan(rows: list[tuple]) -> None:

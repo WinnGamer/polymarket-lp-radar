@@ -203,6 +203,7 @@ class TestDisplaySpread:
 def _make_pm(markets=None, comp=None):
     pm = MagicMock()
     pm.fetch_reward_markets = AsyncMock(return_value=markets or [])
+    pm.fetch_rewards_overlay = AsyncMock(return_value={})
     pm.get_books = AsyncMock(return_value={})
     pm.competition_in_zone = AsyncMock(return_value=comp)
     return pm

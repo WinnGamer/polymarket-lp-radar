@@ -238,8 +238,43 @@ The ~$976/day figures in earlier CLAUDE.md notes were old group-stage numbers.
 
 ---
 
+## Implementation status (2026-06-20)
+
+The detector now consumes these facts as follows:
+
+- **`fetch_rewards_overlay()`** (`app/polymarket.py`) pulls `/rewards/markets`
+  and overlays `total_daily_rate`, `market_competitiveness`, and
+  `remaining_reward_amount` onto each `/sampling-markets` entry by
+  `condition_id`. Best-effort: any failure → `{}` → native-pool behaviour
+  unchanged. `apply_rewards_overlay()` is the pure merge helper (unit-tested).
+- **`Market.effective_pool`** = `total_pool` (native + sponsored) when known,
+  else native `pool`. The rating's `earning`/`efficiency`, the `min_lp_pool`
+  filter, and the book-priority sort all use `effective_pool` now, so sponsored
+  markets are no longer undervalued.
+- **`api_competition` + `remaining_reward`** are logged to `scan_log` (two new
+  columns) for the empirical comparison below. They do NOT yet feed the rating.
+- **`neg_risk`** is captured from `/sampling-markets` (unused until PAID phase
+  order routing).
+
+⚠️ **Needs one live verification** (run from a session that can reach the API —
+e.g. local Claude Code or the droplet): the exact request shape of
+`/rewards/markets` (path / params / pagination) was guessed defensively because
+the build environment blocks the live API. Confirm the response shape and that
+`condition_id`, `total_daily_rate`, `market_competitiveness`, and
+`remaining_reward_amount` are the real field names; adjust `fetch_rewards_overlay`
+/ `apply_rewards_overlay` if they differ.
+
 ## Open Questions
 
-1. **`market_competitiveness` scale**: No formula documented. Must empirically compare against our `competition_in_zone()` on 5–10 live markets to understand correlation and range.
+1. **`market_competitiveness` scale**: No formula documented. Now logged to
+   `scan_log.api_competition` alongside our `competition` — after a few days of
+   data, compare the two columns to learn the correlation/range, then decide
+   whether to (a) calibrate the Mild/Medium/High/Intense thresholds against it
+   or (b) use it directly as a competition source / fallback.
 
-2. **`rewards_daily_rate` in `/sampling-markets`**: Is it native-only or total (native + sponsored)? Check on a live sponsored market by comparing with `native_daily_rate` from `/rewards/markets/current`.
+2. **`rewards_daily_rate` in `/sampling-markets`**: Is it native-only or total
+   (native + sponsored)? Once the overlay is verified live, compare
+   `pool` (sampling) vs `total_pool` (overlay) in `scan_log` on a sponsored
+   market. If they're always equal, `/sampling-markets` already returns the
+   total and `effective_pool` is a harmless no-op; if not, the overlay is doing
+   real work.

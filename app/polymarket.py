@@ -40,6 +40,7 @@ class Market:
     token_id_yes: str
     category: str = ""   # canonical top-level category (see categories.py)
     end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
+    neg_risk: bool = False  # multi-outcome (neg-risk) market — needed for PAID order routing
     # Enriched from /rewards/markets/* (optional — set to sensible defaults when
     # the enrichment call fails or a market isn't in the rewards response).
     total_pool: float = 0.0        # native + sponsored daily rate; 0 → fall back to pool
@@ -140,7 +141,40 @@ def normalize(raw: dict[str, Any]) -> Market | None:
         token_id_yes=str(yes.get("token_id") or ""),
         category=categorize(raw.get("tags")),
         end_date=_parse_end(raw.get("end_date_iso")),
+        neg_risk=bool(raw.get("neg_risk") or False),
     )
+
+
+def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
+    """Merge enrichment fields from /rewards/markets/* into ``m`` in place.
+
+    ``/sampling-markets`` only carries the *native* daily reward rate and no
+    competitiveness score. The richer rewards endpoints add the sponsored
+    portion of the pool, Polymarket's own ``market_competitiveness`` value, and
+    the remaining budget for fixed-budget programs. This helper is deliberately
+    tolerant: it only overwrites a field when the overlay actually provides a
+    usable value, so a partial/renamed response degrades gracefully rather than
+    zeroing out good sampling data.
+    """
+    total = _safe_float(data.get("total_daily_rate"))
+    if total is None:
+        # Some shapes expose the breakdown instead of the precomputed total.
+        native = _safe_float(data.get("native_daily_rate"))
+        spon = _safe_float(data.get("sponsored_daily_rate"))
+        if native is not None or spon is not None:
+            total = (native or 0.0) + (spon or 0.0)
+    if total is not None and total > 0:
+        m.total_pool = total
+
+    comp = _safe_float(data.get("market_competitiveness"))
+    if comp is not None:
+        m.api_competition = comp
+
+    rem = _safe_float(data.get("remaining_reward_amount"))
+    if rem is None:
+        rem = _safe_float(data.get("remaining_reward"))
+    if rem is not None:
+        m.remaining_reward = rem
 
 
 class Polymarket:
@@ -225,6 +259,45 @@ class Polymarket:
             if not cursor or cursor == "LTE=" or cursor in seen_cursors:
                 break
             seen_cursors.add(cursor)
+        return out
+
+    async def fetch_rewards_overlay(self) -> dict[str, dict[str, Any]]:
+        """Best-effort map ``condition_id -> raw rewards record`` from the rich
+        ``/rewards/markets`` endpoint (total pool, market_competitiveness,
+        remaining budget) — the fields ``/sampling-markets`` lacks.
+
+        This is an *overlay*: ``/sampling-markets`` stays the canonical market
+        list (it alone carries tags + end_date_iso, which we need for the
+        category filter and horizon weighting). On ANY failure this returns
+        ``{}`` so the scan falls back to native-pool-only behaviour unchanged.
+
+        NOTE: the exact request shape (path/params/pagination) of this endpoint
+        could not be verified from the build environment (live API blocked by
+        egress policy). It is written defensively and must be confirmed against
+        a live response — see docs/polymarket-api-facts.md "Open Questions".
+        """
+        out: dict[str, dict[str, Any]] = {}
+        cursor = ""
+        seen: set[str] = set()
+        try:
+            for _ in range(50):  # hard cap so an unexpected shape can't loop forever
+                r = await self._get(f"{config.CLOB}/rewards/markets",
+                                    params={"next_cursor": cursor} if cursor else None)
+                if r.status_code != 200:
+                    break
+                j = r.json()
+                # Tolerate both {"data":[...]} and a bare list response.
+                rows = j.get("data") if isinstance(j, dict) else j
+                for rec in rows or []:
+                    cid = str(rec.get("condition_id") or "")
+                    if cid:
+                        out[cid] = rec
+                cursor = (j.get("next_cursor") or "") if isinstance(j, dict) else ""
+                if not cursor or cursor == "LTE=" or cursor in seen:
+                    break
+                seen.add(cursor)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return out
         return out
 
     async def event_info(self, market_slug: str) -> tuple[str, str]:

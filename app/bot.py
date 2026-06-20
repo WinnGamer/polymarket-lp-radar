@@ -1136,7 +1136,8 @@ async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     now = int(time.time())
     rows = [
         (now, o.condition_id, o.rating, o.pool, o.competition,
-         o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close)
+         o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close,
+         o.api_competition, o.remaining_reward)
         for o in opps[:config.LOG_TOP_N]
     ]
     try:
