@@ -660,7 +660,9 @@ async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     # Clear the alert board so the next alert posts a fresh message
     await db.set_alert_state(chat_id, msg_id=None, last_ts=0, sig="")
-    await _show_main_menu(update)
+    f = await db.get_filters(chat_id)
+    await update.effective_message.reply_text(
+        MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
 
 
 async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
