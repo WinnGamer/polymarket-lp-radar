@@ -818,35 +818,39 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                                         reply_markup=_ADMIN_DEL_KB)
         return
 
-    if subcmd == "broadcast":
+    _BROADCASTS: dict[str, str] = {
+        "update": (
+            "🔄 <b>Bot Update</b>\n\n"
+            "A new version is live! To apply the update, please:\n\n"
+            "1. Clear your chat history with the bot\n"
+            "2. Send /start to relaunch"
+        ),
+    }
+
+    if subcmd in ("preview", "broadcast"):
         key = ctx.args[1].lower() if len(ctx.args) > 1 else ""
-        BROADCASTS: dict[str, str] = {
-            "update": (
-                "🔄 <b>Bot Update</b>\n\n"
-                "A new version is live! To apply the update, please:\n\n"
-                "1. Clear your chat history with the bot\n"
-                "2. Send /start to relaunch"
-            ),
-        }
-        text = BROADCASTS.get(key, "")
+        text = _BROADCASTS.get(key, "")
         if not text:
-            keys = ", ".join(BROADCASTS)
+            keys = ", ".join(_BROADCASTS)
             await update.message.reply_text(
-                f"Usage: /admin broadcast <key>\nAvailable: {keys}",
+                f"Usage: /admin {subcmd} <key>\nAvailable: {keys}",
                 reply_markup=_ADMIN_DEL_KB)
             return
-        all_users = await db.list_invite_codes()
-        all_chat_ids = {uid for _, _, uid, _ in all_users if uid}
-        ok, fail = 0, 0
-        for cid in all_chat_ids:
-            try:
-                await ctx.bot.send_message(cid, text, parse_mode=ParseMode.HTML)
-                ok += 1
-            except Exception:
-                fail += 1
-        await update.message.reply_text(
-            f"📢 Broadcast sent: {ok} ok, {fail} failed.",
-            reply_markup=_ADMIN_DEL_KB)
+        if subcmd == "preview":
+            await ctx.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML)
+        else:
+            all_users = await db.list_invite_codes()
+            all_chat_ids = {uid for _, _, uid, _ in all_users if uid}
+            ok, fail = 0, 0
+            for cid in all_chat_ids:
+                try:
+                    await ctx.bot.send_message(cid, text, parse_mode=ParseMode.HTML)
+                    ok += 1
+                except Exception:
+                    fail += 1
+            await update.message.reply_text(
+                f"📢 Broadcast sent: {ok} ok, {fail} failed.",
+                reply_markup=_ADMIN_DEL_KB)
         return
 
     await update.message.reply_text(
@@ -854,7 +858,8 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         "/admin invite [n] — generate n invite codes\n"
         "/admin revoke <code|chat_id> — revoke access\n"
         "/admin users — list users and codes\n"
-        "/admin broadcast <message> — send message to all users",
+        "/admin preview <key> — send broadcast preview to yourself\n"
+        "/admin broadcast <key> — send message to all users\nKeys: update",
         reply_markup=_ADMIN_DEL_KB)
 
 
