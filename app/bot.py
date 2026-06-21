@@ -818,11 +818,33 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                                         reply_markup=_ADMIN_DEL_KB)
         return
 
+    if subcmd == "broadcast":
+        text = " ".join(ctx.args[1:]).strip()
+        if not text:
+            await update.message.reply_text(
+                "Usage: /admin broadcast <message>", reply_markup=_ADMIN_DEL_KB)
+            return
+        users = await db.enabled_users()
+        all_users = await db.list_invite_codes()
+        all_chat_ids = {uid for _, _, uid, _ in all_users if uid}
+        ok, fail = 0, 0
+        for cid in all_chat_ids:
+            try:
+                await ctx.bot.send_message(cid, text, parse_mode=ParseMode.HTML)
+                ok += 1
+            except Exception:
+                fail += 1
+        await update.message.reply_text(
+            f"📢 Broadcast sent: {ok} ok, {fail} failed.",
+            reply_markup=_ADMIN_DEL_KB)
+        return
+
     await update.message.reply_text(
         "Admin commands:\n"
         "/admin invite [n] — generate n invite codes\n"
         "/admin revoke <code|chat_id> — revoke access\n"
-        "/admin users — list users and codes",
+        "/admin users — list users and codes\n"
+        "/admin broadcast <message> — send message to all users",
         reply_markup=_ADMIN_DEL_KB)
 
 
