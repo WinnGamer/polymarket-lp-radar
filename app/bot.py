@@ -201,8 +201,8 @@ def _market_url(o: Opportunity) -> str:
     the exact market so you open the matching tab.
     """
     if o.event_slug:
-        return f"https://polymarket.com/event/{o.event_slug}/{o.slug}"
-    return f"https://polymarket.com/market/{o.slug}"
+        return f"https://polymarket.com/event/{o.event_slug}/{o.slug}?via=winngamerx"
+    return f"https://polymarket.com/market/{o.slug}?via=winngamerx"
 
 
 def _fmt_ttc(hours: float | None) -> str:
