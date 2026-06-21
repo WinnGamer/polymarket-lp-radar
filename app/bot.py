@@ -819,12 +819,22 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if subcmd == "broadcast":
-        text = " ".join(ctx.args[1:]).strip()
+        key = ctx.args[1].lower() if len(ctx.args) > 1 else ""
+        BROADCASTS: dict[str, str] = {
+            "update": (
+                "🔄 <b>Bot Update</b>\n\n"
+                "A new version is live! To apply the update, please:\n\n"
+                "1. Clear your chat history with the bot\n"
+                "2. Send /start to relaunch"
+            ),
+        }
+        text = BROADCASTS.get(key, "")
         if not text:
+            keys = ", ".join(BROADCASTS)
             await update.message.reply_text(
-                "Usage: /admin broadcast <message>", reply_markup=_ADMIN_DEL_KB)
+                f"Usage: /admin broadcast <key>\nAvailable: {keys}",
+                reply_markup=_ADMIN_DEL_KB)
             return
-        users = await db.enabled_users()
         all_users = await db.list_invite_codes()
         all_chat_ids = {uid for _, _, uid, _ in all_users if uid}
         ok, fail = 0, 0
