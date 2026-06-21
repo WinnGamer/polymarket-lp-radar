@@ -86,14 +86,14 @@ HELP_TEXT = (
     "🃏 <b>How to read a card</b>\n"
     "<code>🔥 Rating 82 · S\n"
     "💰 $1,517/day pool · 🫰 ~$18/day you\n"
-    "💵 0.500 · 📐 ≤2¢ · 📦 min 250 · 👥 Low\n"
+    "💵 50¢ · 📐 ≤2¢ · 📦 min 250 · 👥 Low\n"
     "🎮 Esports · ⏳ 3d</code>\n\n"
     "• <b>Rating / tier</b> — overall score 0–100 (S / A / B / C / D)\n"
     "• 💰 <b>pool/day</b> — total daily prize, split among all LPs in that market\n"
     "• 🫰 <b>~$/day you</b> — your realistic cut at the minimum order size, after "
     "sharing the pool with competitors. Shows <b>⚠️pays $0</b> when under $1/day "
     "— Polymarket pays nothing below that floor\n"
-    "• 💵 <b>price</b> — current outcome probability (0–1)\n"
+    "• 💵 <b>price</b> — current outcome probability in cents (e.g. 65¢ = 65% chance)\n"
     "• 📐 <b>≤N¢</b> — your order must sit within N cents of the midpoint to qualify\n"
     "• 📦 <b>min N</b> — minimum order size to earn rewards\n"
     "• 👥 <b>competition</b> — liquidity already resting in the reward zone. "
@@ -243,7 +243,7 @@ def _opp_block(o: Opportunity, idx: int) -> str:
         earn += "/day ⚠️pays $0"
     else:
         earn += "/day you"
-    stats = (f"💰 <b>${o.pool:,.0f}/day pool</b> · 🫰 ~{earn} · 💵 {o.price:.3f} · "
+    stats = (f"💰 <b>${o.pool:,.0f}/day pool</b> · 🫰 ~{earn} · 💵 {o.price * 100:.0f}¢ · "
              f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
     stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
