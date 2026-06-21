@@ -654,16 +654,6 @@ async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         _filters_text(f), reply_markup=_filters_kb(f), parse_mode=ParseMode.HTML)
 
 
-async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _gate(update):
-        return
-    chat_id = update.effective_chat.id
-    # Clear the alert board so the next alert posts a fresh message
-    await db.set_alert_state(chat_id, msg_id=None, last_ts=0, sig="")
-    f = await db.get_filters(chat_id)
-    await update.effective_message.reply_text(
-        MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
-
 
 async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _gate(update):
@@ -1010,7 +1000,6 @@ async def _post_init(app: Application) -> None:
         BotCommand("presets", "Apply a preset"),
         BotCommand("pause", "Pause auto-alerts"),
         BotCommand("resume", "Resume auto-alerts"),
-        BotCommand("restart", "Reset the bot view"),
         BotCommand("help", "How it works"),
     ])
     log.info("DB initialised, commands published")
@@ -1202,7 +1191,6 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("pause", cmd_pause))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("scan", cmd_scan))
-    app.add_handler(CommandHandler("restart", cmd_restart))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.job_queue.run_repeating(alert_job, interval=config.ALERT_JOB_TICK_SEC, first=30)
     if config.SCAN_LOG_ENABLED:
