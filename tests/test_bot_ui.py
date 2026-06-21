@@ -52,7 +52,7 @@ class TestOppCard:
     def test_block_uses_event_info_when_present(self):
         block = _opp_block(self._opp(slug="abc", event_title="Big Event",
                                      event_slug="big-event"), 2)
-        assert "https://polymarket.com/event/big-event/abc" in block
+        assert "https://polymarket.com/event/big-event?r=winngamerx" in block
 
     def test_block_no_link_without_slug(self):
         block = _opp_block(self._opp(slug=""), 1)
