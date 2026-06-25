@@ -359,7 +359,7 @@ async def _refresh_cache(pm: Polymarket) -> None:
     Results are stored in module-level cache so multiple users in the same
     alert cycle share a single API sweep rather than each triggering one.
     """
-    global _cached_markets, _cache_competition, _cache_ts
+    global _cached_markets, _cache_competition, _cache_ts, _rated_opps_gen
 
     markets = await pm.fetch_reward_markets()
 
