@@ -75,6 +75,20 @@ RATING_UNKNOWN_PENALTY = float(os.environ.get("RATING_UNKNOWN_PENALTY", "0.80"))
 MIN_PAYOUT_PER_DAY = float(os.environ.get("MIN_PAYOUT_PER_DAY", "1.0"))
 PAYOUT_FULL_MULT = float(os.environ.get("PAYOUT_FULL_MULT", "3.0"))
 
+# --- price centrality: prefer ≈50/50 markets over extreme-priced ones ---
+# A coin-flip market (outcome price near 0.50) is a better LP play than a cheap
+# longshot (<0.10) or a near-certainty (>0.90): two-sided quoting is symmetric,
+# inventory risk is balanced, and the price sits far from the 0/1 boundary where
+# a resolution gap wipes a resting position. At the extremes two-sided quoting is
+# also MANDATORY just to score, and there's little room between quote and bound.
+# So compute_rating multiplies the score by a 0..1 factor (scanner.price_quality)
+# that is 1.0 at 0.50 and falls toward the edges. PRICE_EXTREME_PENALTY is the
+# haircut at the very edge (price 0 or 1); PRICE_EXTREME_POW shapes the curve
+# (>1 keeps the centre near-flat and concentrates the penalty at the extremes).
+# Penalty 0 disables the factor entirely. Guesses pending scan_log tuning.
+PRICE_EXTREME_PENALTY = float(os.environ.get("PRICE_EXTREME_PENALTY", "0.35"))
+PRICE_EXTREME_POW = float(os.environ.get("PRICE_EXTREME_POW", "2.0"))
+
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
 # Thresholds are relative to min_size so they scale naturally across markets

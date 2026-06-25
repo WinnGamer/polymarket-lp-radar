@@ -245,6 +245,50 @@ class TestPayoutGate:
         assert real > worthless
 
 
+class TestPriceCentrality:
+    """Centred (≈50/50) markets are a better LP play than extreme-priced ones,
+    so the rating must rank a coin-flip above an otherwise-identical longshot —
+    symmetrically (a 0.05 longshot and a 0.95 near-certainty are equally bad)."""
+
+    def test_coin_flip_keeps_full_credit(self):
+        from app.scanner import price_quality
+        assert price_quality(0.5) == 1.0
+
+    def test_extremes_are_penalised(self):
+        from app.scanner import price_quality
+        assert price_quality(0.05) < price_quality(0.5)
+        assert price_quality(0.95) < price_quality(0.5)
+
+    def test_penalty_is_symmetric(self):
+        from app.scanner import price_quality
+        assert price_quality(0.1) == pytest.approx(price_quality(0.9))
+        assert price_quality(0.2) == pytest.approx(price_quality(0.8))
+
+    def test_monotonic_toward_centre(self):
+        from app.scanner import price_quality
+        # the closer to 0.50, the higher the factor
+        assert (price_quality(0.05) < price_quality(0.2)
+                < price_quality(0.35) < price_quality(0.5))
+
+    def test_disabled_when_penalty_zero(self, monkeypatch):
+        from app.scanner import price_quality
+        monkeypatch.setattr(config, "PRICE_EXTREME_PENALTY", 0.0)
+        assert price_quality(0.05) == 1.0
+
+    def test_centre_outranks_longshot_all_else_equal(self):
+        # Same pool, est, size, spread, competition, horizon — only price differs.
+        end = time.time() + 14 * 86400
+        flip = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=end)
+        longshot = compute_rating(300, 150, 100, 0.05, 4, 50, end_date=end)
+        assert flip > longshot
+
+    def test_centre_outranks_near_certainty(self):
+        end = time.time() + 14 * 86400
+        flip = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=end)
+        high = compute_rating(300, 150, 100, 0.95, 4, 50, end_date=end)
+        assert flip > high
+
+
 class TestDisplaySpread:
     def _opp(self, max_spread):
         return Opportunity(

@@ -88,14 +88,37 @@ def payout_gate(est_daily: float) -> float:
     return (est_daily - lo) / (hi - lo)
 
 
+def price_quality(price: float) -> float:
+    """0..1 factor rewarding centred (≈50/50) markets over extreme-priced ones.
+
+    A coin-flip market (price near 0.50) is the better LP play: two-sided
+    quoting is symmetric, inventory risk is balanced, and the price sits far
+    from the 0/1 boundary where a resolution gap wipes a resting position.
+    Extreme prices (a cheap <0.10 longshot or a >0.90 near-certainty) make
+    two-sided quoting mandatory just to score, carry sharper adverse-selection
+    and gap risk, and leave little room between the quote and the boundary. So
+    the rating is haircut as the price departs 0.50, symmetrically (0.05 and
+    0.95 are equally extreme). The curve is shaped by ``PRICE_EXTREME_POW``:
+    quadratic by default, so it's gentle near the centre (0.45 ≈ 0.55 ≈ full
+    credit) and steep at the edges. Penalty ≤ 0 disables it (returns 1.0).
+    """
+    pen = config.PRICE_EXTREME_PENALTY
+    if pen <= 0:
+        return 1.0
+    dist = min(abs(price - 0.5) * 2.0, 1.0)        # 0 at 0.50, 1 at 0.0/1.0
+    return 1.0 - pen * dist ** max(config.PRICE_EXTREME_POW, 1.0)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
                    end_date: float = 0.0) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
-    ``price`` is currently unused in the capital estimate (see below) but kept
-    in the signature for a future price-extremity risk term.
+    ``price`` drives a centrality factor (``price_quality``): markets near
+    50/50 keep full credit, extreme-priced ones are haircut. It is deliberately
+    NOT used in the capital estimate — two-sided quoting locks ~``min_size``
+    dollars regardless of price (see ``capital`` below).
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -148,6 +171,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # $1/day minimum payout: a market that won't clear the floor pays $0 — crush
     # its score so it sinks regardless of an attractive-looking pool/spread.
     score *= payout_gate(est_daily)
+    # Centred (≈50/50) markets are a better LP play than extreme-priced ones;
+    # haircut the score as the price departs 0.50 (see price_quality).
+    score *= price_quality(price)
     return round(100.0 * score, 1)
 
 
