@@ -263,13 +263,13 @@ class TestKeyboards:
 
 
 class TestHelpText:
-    def test_help_parts_under_telegram_limit(self):
-        # Telegram rejects any message over 4096 UTF-16 units (emoji count as 2),
-        # so /help is split into two parts — each must stay under the cap.
-        from app.bot import HELP_TEXT_1, HELP_TEXT_2
-        for part in (HELP_TEXT_1, HELP_TEXT_2):
-            u16 = len(part.encode("utf-16-le")) // 2
-            assert u16 < 4096, f"HELP part is {u16} UTF-16 units, over the 4096 cap"
+    def test_help_fits_single_message(self):
+        # HELP is one message edited in place, so leaving Help doesn't strand a
+        # second page. Telegram rejects >4096 UTF-16 units (emoji count as 2),
+        # so it must stay comfortably under that cap.
+        from app.bot import HELP_TEXT
+        u16 = len(HELP_TEXT.encode("utf-16-le")) // 2
+        assert u16 < 4096, f"HELP is {u16} UTF-16 units, over Telegram's 4096 cap"
 
 
 class TestTimeToClose:

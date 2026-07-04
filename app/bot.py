@@ -68,92 +68,71 @@ PRESETS_TEXT = (
     "🐳 <b>High-pool</b> — pool ≥$200/day, min rating 🟢 A+\n"
 )
 
-# HELP exceeds Telegram's 4096-char single-message cap, so it's kept as two
-# parts and sent as two messages (only the second carries the nav keyboard).
-HELP_TEXT_1 = (
-    "❓ <b>LP Radar — guide</b>  (1/2)\n\n"
+HELP_TEXT = (
+    "❓ <b>LP Radar — guide</b>\n\n"
 
     "📡 <b>What it does</b>\n"
-    "Polymarket pays users who post limit orders near the middle price of "
-    "prediction markets. I scan every market with an active reward pool and rank "
-    "the best opportunities for your budget. Read-only — no wallet, no keys.\n\n"
+    "Polymarket pays users who post limit orders near the middle price. I scan "
+    "every market with a reward pool and rank the best for your budget. "
+    "Read-only — no wallet, no keys.\n\n"
 
     "🚀 <b>Quick start</b>\n"
-    "1️⃣ <b>/presets</b> — pick a profile that fits your budget\n"
-    "2️⃣ <b>/scan</b> — see the top opportunities right now\n"
-    "3️⃣ Tap 🔗 <b>Open market</b> and place your orders there\n"
-    "4️⃣ 🔄 <b>Scan again</b> to refresh · 🎛 <b>Filters</b> to tune · "
-    "🏠 <b>Menu</b> to navigate\n\n"
+    "1️⃣ <b>/presets</b> — pick a profile for your budget\n"
+    "2️⃣ <b>/scan</b> — top opportunities right now\n"
+    "3️⃣ Tap 🔗 <b>Open market</b> and place your orders\n"
+    "4️⃣ 🔄 Scan again · 🎛 Filters · 🏠 Menu to navigate\n\n"
 
-    "🃏 <b>How to read a card</b>\n"
+    "🃏 <b>Reading a card</b>\n"
     "<code>🔥 Rating 82 · S\n"
     "💰 $1,517/day pool · 🫰 ~$18/day you\n"
     "💵 Yes 50¢ / No 50¢ · 📐 ≤2¢ · ↔ book 3¢ · 📦 min 250 · 👥 Low\n"
-    "🎮 Esports · ⏳ 3d</code>\n\n"
-    "• <b>Rating / tier</b> — overall score 0–100 (S / A / B / C / D)\n"
-    "• 💰 <b>pool/day</b> — total daily prize, split among all LPs in that market\n"
-    "• 🫰 <b>~$/day you</b> — your realistic cut at the minimum order size, after "
-    "sharing the pool with competitors. Shows <b>⚠️pays $0</b> when under $1/day "
-    "— Polymarket pays nothing below that floor\n"
-    "• 💵 <b>Yes / No price</b> — current outcome probabilities in cents (e.g. Yes 65¢ / No 35¢)\n"
-    "• 📐 <b>≤N¢</b> — your order must sit within N cents of the middle price to qualify\n"
-    "• ↔ <b>book N¢</b> — how far apart the best buy and sell prices are right "
-    "now (the live market spread) — different from the reward zone above; shown "
-    "when the book was measured\n"
-    "• 📦 <b>min N</b> — minimum order size to earn rewards\n"
-    "• 👥 <b>competition</b> — liquidity already resting in the reward zone. "
-    "Less = bigger cut for you:\n"
-    "   <b>None · Low · Mild · Medium · High · Intense</b> (measured from the "
-    "live book; <b>None</b> = the zone is empty)\n"
-    "   <b>n/a</b> — book not checked; rating is ~20% lower as a precaution\n"
-    "• ⏳ / ♾ — time until the market closes, or no end date"
-)
+    "🎮 Esports · ⏳ 3d</code>\n"
+    "• <b>Rating</b> — overall 0–100 (S/A/B/C/D)\n"
+    "• 💰 <b>pool/day</b> — daily prize, split among all LPs\n"
+    "• 🫰 <b>~$/day you</b> — your realistic cut at min size; shows "
+    "<b>⚠️pays $0</b> under $1/day (Polymarket's floor)\n"
+    "• 💵 <b>Yes/No</b> — outcome prices in cents\n"
+    "• 📐 <b>≤N¢</b> — your order must sit within N¢ of the middle price\n"
+    "• ↔ <b>book N¢</b> — the live market spread (gap between best buy/sell), "
+    "distinct from the reward zone; shown when measured\n"
+    "• 📦 <b>min N</b> — min order size to earn\n"
+    "• 👥 <b>competition</b> — liquidity resting in the zone, less = bigger "
+    "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rating ~20% lower)\n"
+    "• ⏳ / ♾ — time to close, or no end date\n\n"
 
-HELP_TEXT_2 = (
-    "⭐ <b>The rating (0–100)</b>  (2/2)\n"
-    "🔥 <b>S</b> 80+ · 🟢 <b>A</b> 66+ · 🔵 <b>B</b> 52+ · "
-    "🟡 <b>C</b> 38+ · ⚪ <b>D</b> &lt;38\n\n"
-    "Factors in: return on posted capital, pool size, your share vs competition, "
-    "reward zone width, and entry cost.\n"
-    "⚖️ <b>Coin-flip (≈50/50) markets are favoured</b> over extreme-priced ones "
-    "— a cheap longshot or a near-certainty sits next to the 0/1 boundary where "
-    "a resolution gap can wipe your position.\n"
-    "⚠️ Markets closing soon are penalised — a 2-hour window leaves little time "
-    "to accumulate rewards.\n"
-    "⚠️ If your realistic cut is under <b>$1/day</b>, Polymarket pays $0 — "
-    "the rating for those markets is crushed to zero regardless of pool size.\n\n"
+    "⭐ <b>The rating</b> — 🔥 S 80+ · 🟢 A 66+ · 🔵 B 52+ · 🟡 C 38+ · ⚪ D &lt;38\n"
+    "Weighs ROI on capital, pool size, your share vs competition, zone width, "
+    "entry cost. Plus:\n"
+    "⚖️ ≈50/50 markets favoured over extremes (a longshot / near-certainty "
+    "sits by the 0/1 edge where a resolution gap wipes your position).\n"
+    "⚠️ Closing soon → penalised (little time to earn).\n"
+    "⚠️ Cut under $1/day → pays $0, rating crushed to zero.\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
-    "• ⭐ <b>Min rating</b> — hide markets below this tier (off = show all)\n"
-    "• 💰 <b>Min pool</b> — skip markets with a daily reward below this\n"
-    "• 💵 <b>Min payout</b> — hide markets where your realistic cut is below "
-    "$N/day (Polymarket pays nothing under $1/day)\n"
-    "• 👥 <b>Max competition</b> — only show markets at or below a crowdedness "
-    "level (None / Low / Mild / Medium / High). Markets whose book isn't "
-    "measured (n/a) are hidden while this is on\n"
-    "• 📐 <b>Max spread</b> — skip markets with a reward zone narrower than N¢\n"
-    "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
-    "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
-    "• 🗓 <b>Term</b> — market duration "
-    "(&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo), plus a <b>Min close</b> "
-    "floor to drop markets closing too soon\n"
-    "• 🏷 <b>Category</b> — one market type only (Sports, Crypto, Politics…)\n"
-    "• 🔢 <b>Show top</b> — how many results to show (5 / 10 / 15 / 20)\n"
-    "Presets set sensible defaults for all of these — most users can stick "
-    "to them.\n\n"
+    "• ⭐ <b>Min rating</b> — hide markets below a tier\n"
+    "• 💰 <b>Min pool</b> — min daily reward\n"
+    "• 💵 <b>Min payout</b> — min realistic cut $/day\n"
+    "• 👥 <b>Max competition</b> — only markets at/below a crowdedness "
+    "level (unmeasured n/a hidden while on)\n"
+    "• 📐 <b>Max spread</b> — min reward-zone width\n"
+    "• 📦 <b>Max min-shares</b> — cap the min order size\n"
+    "• 💵 <b>Price band</b> — outcome price range\n"
+    "• 🗓 <b>Term</b> — duration (&lt;6h · ≤3d · 3–14d · 2wk–2mo · &gt;2mo) "
+    "+ a <b>Min close</b> floor\n"
+    "• 🏷 <b>Category</b> — one market type (Sports, Crypto…)\n"
+    "• 🔢 <b>Show top</b> — how many results (5/10/15/20)\n"
+    "Presets set sensible defaults — most users can stick to them.\n\n"
 
-    "🔔 <b>Alerts</b> (own section in the menu)\n"
-    "Turn on 🔔 and I keep <b>one self-updating board</b> with your top markets. "
-    "Quiet refreshes edit the same message in place — no spam, your menu stays "
-    "put. A genuinely new market re-posts the board with a ping. "
-    "Tap 🗑 <b>Delete</b> under the board to dismiss it — the next alert "
-    "will appear fresh. Adjust the pace: 5m / 15m / 30m / 1h / 3h / 6h.\n\n"
+    "🔔 <b>Alerts</b> (menu section)\n"
+    "Turn on 🔔 for <b>one self-updating board</b> of your top markets: quiet "
+    "refreshes edit it in place (no spam), a new market re-posts with a ping. "
+    "🗑 <b>Delete</b> dismisses it. Pace: 5m / 15m / 30m / 1h / 3h / 6h.\n\n"
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets · /help\n"
     "/pause · /resume — mute / unmute alerts\n"
     "/set &lt;key&gt; &lt;value&gt; — set a filter manually "
-    "(e.g. <code>/set top_n 10</code>, <code>/set min_expected_payout 2</code>)"
+    "(e.g. <code>/set top_n 10</code>)"
 )
 
 # Allowed values each filter steps through with the −/＋ buttons.
@@ -576,22 +555,9 @@ async def _show_terms(update: Update, f) -> None:
 
 
 async def _show_help(update: Update) -> None:
-    """Send the guide as two messages (it's over Telegram's 4096-char cap).
-
-    Only the second part carries the nav keyboard. From a callback we edit the
-    tapped message into part 1, then post part 2 fresh below it.
-    """
-    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-    if update.callback_query is not None:
-        try:
-            await update.callback_query.edit_message_text(HELP_TEXT_1, **kw)
-        except BadRequest as e:
-            if "not modified" not in str(e).lower():
-                raise
-    else:
-        await update.effective_message.reply_text(HELP_TEXT_1, **kw)
-    await update.effective_message.reply_text(
-        HELP_TEXT_2, reply_markup=_help_kb(), **kw)
+    # One message, edited in place from the panel — so leaving Help doesn't
+    # strand a second page (HELP is kept trimmed under Telegram's 4096 cap).
+    await _send_or_edit(update, HELP_TEXT, _help_kb())
 
 
 # --- scan (shared by command + callback) --------------------------------
