@@ -68,13 +68,25 @@ PRESETS_TEXT = (
     "🐳 <b>High-pool</b> — pool ≥$200/day, min rating 🟢 A+\n"
 )
 
-HELP_TEXT = (
-    "❓ <b>LP Radar — guide</b>\n\n"
+# HELP exceeds Telegram's 4096-char single-message cap, so it's kept as two
+# parts and sent as two messages (only the second carries the nav keyboard).
+HELP_TEXT_1 = (
+    "❓ <b>LP Radar — guide</b>  (1/2)\n\n"
 
     "📡 <b>What it does</b>\n"
     "Polymarket pays users who post limit orders near the midpoint of prediction "
     "markets. I scan every market with an active reward pool and rank the best "
     "opportunities for your budget. Read-only — no wallet, no keys.\n\n"
+
+    "🧩 <b>How it works (in plain terms)</b>\n"
+    "You're <b>not betting</b> on who wins — you act like a shopkeeper. You put "
+    "up two orders near the market's middle price (one to buy, one to sell) and "
+    "leave them sitting there. For keeping the market liquid, Polymarket pays a "
+    "daily reward, <b>split among everyone</b> doing the same. I find where that "
+    "reward is biggest for the least competition.\n"
+    "⚠️ <b>The catch:</b> your resting orders can actually get filled, leaving "
+    "you holding a position that can move against you. A reward pool is <b>not</b> "
+    "guaranteed profit — start small until you get a feel for it.\n\n"
 
     "🚀 <b>Quick start</b>\n"
     "1️⃣ <b>/presets</b> — pick a profile that fits your budget\n"
@@ -94,19 +106,21 @@ HELP_TEXT = (
     "sharing the pool with competitors. Shows <b>⚠️pays $0</b> when under $1/day "
     "— Polymarket pays nothing below that floor\n"
     "• 💵 <b>Yes / No price</b> — current outcome probabilities in cents (e.g. Yes 65¢ / No 35¢)\n"
-    "• 📐 <b>≤N¢</b> — your order must sit within N cents of the midpoint to qualify\n"
-    "• ↔ <b>book N¢</b> — the actual live spread in the orderbook right now "
-    "(what a taker crosses) — distinct from the reward zone above; shown when "
-    "the book was measured\n"
+    "• 📐 <b>≤N¢</b> — your order must sit within N cents of the middle price to qualify\n"
+    "• ↔ <b>book N¢</b> — how far apart the best buy and sell prices are right "
+    "now (the live market spread) — different from the reward zone above; shown "
+    "when the book was measured\n"
     "• 📦 <b>min N</b> — minimum order size to earn rewards\n"
     "• 👥 <b>competition</b> — liquidity already resting in the reward zone. "
     "Less = bigger cut for you:\n"
     "   <b>None · Low · Mild · Medium · High · Intense</b> (measured from the "
     "live book; <b>None</b> = the zone is empty)\n"
     "   <b>n/a</b> — book not checked; rating is ~20% lower as a precaution\n"
-    "• ⏳ / ♾ — time until the market closes, or no end date\n\n"
+    "• ⏳ / ♾ — time until the market closes, or no end date"
+)
 
-    "⭐ <b>The rating (0–100)</b>\n"
+HELP_TEXT_2 = (
+    "⭐ <b>The rating (0–100)</b>  (2/2)\n"
     "🔥 <b>S</b> 80+ · 🟢 <b>A</b> 66+ · 🔵 <b>B</b> 52+ · "
     "🟡 <b>C</b> 38+ · ⚪ <b>D</b> &lt;38\n\n"
     "Factors in: return on posted capital, pool size, your share vs competition, "
@@ -572,7 +586,22 @@ async def _show_terms(update: Update, f) -> None:
 
 
 async def _show_help(update: Update) -> None:
-    await _send_or_edit(update, HELP_TEXT, _help_kb())
+    """Send the guide as two messages (it's over Telegram's 4096-char cap).
+
+    Only the second part carries the nav keyboard. From a callback we edit the
+    tapped message into part 1, then post part 2 fresh below it.
+    """
+    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    if update.callback_query is not None:
+        try:
+            await update.callback_query.edit_message_text(HELP_TEXT_1, **kw)
+        except BadRequest as e:
+            if "not modified" not in str(e).lower():
+                raise
+    else:
+        await update.effective_message.reply_text(HELP_TEXT_1, **kw)
+    await update.effective_message.reply_text(
+        HELP_TEXT_2, reply_markup=_help_kb(), **kw)
 
 
 # --- scan (shared by command + callback) --------------------------------
@@ -1289,5 +1318,4 @@ async def _help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _gate(update):
         return
     await db.upsert_user(update.effective_chat.id)
-    await update.effective_message.reply_text(
-        HELP_TEXT, reply_markup=_help_kb(), parse_mode=ParseMode.HTML)
+    await _show_help(update)
