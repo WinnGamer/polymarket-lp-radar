@@ -101,7 +101,8 @@ HELP_TEXT = (
     "• 📦 <b>min N</b> — minimum order size to earn rewards\n"
     "• 👥 <b>competition</b> — liquidity already resting in the reward zone. "
     "Less = bigger cut for you:\n"
-    "   <b>Low · Mild · Medium · High · Intense</b> (measured from the live book)\n"
+    "   <b>None · Low · Mild · Medium · High · Intense</b> (measured from the "
+    "live book; <b>None</b> = the zone is empty)\n"
     "   <b>n/a</b> — book not checked; rating is ~20% lower as a precaution\n"
     "• ⏳ / ♾ — time until the market closes, or no end date\n\n"
 
