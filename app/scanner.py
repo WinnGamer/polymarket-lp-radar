@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from . import config
 from .config import Filters
-from .polymarket import Market, Polymarket, apply_rewards_overlay
+from .polymarket import Market, Polymarket, apply_rewards_overlay, book_spread
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends five signals,
@@ -206,6 +206,7 @@ class Opportunity:
     # orderbook-derived `competition`; not yet used in the rating.
     api_competition: float | None = None
     remaining_reward: float | None = None  # remaining budget, fixed-budget programs
+    book_spread: float | None = None  # live top-of-book spread, price units (display-only)
 
     @property
     def hours_to_close(self) -> float | None:
@@ -424,8 +425,10 @@ async def _gather_competition(
     books = await pm.get_books([m.token_id_yes for m in markets])
     out: dict[str, float | None] = {}
     for m in markets:
-        out[m.token_id_yes] = await pm.competition_in_zone(
-            m, book=books.get(m.token_id_yes))
+        book = books.get(m.token_id_yes)
+        out[m.token_id_yes] = await pm.competition_in_zone(m, book=book)
+        # Capture the live top-of-book spread from the same fetch (display-only).
+        m.book_spread = book_spread(book)
     return out
 
 
@@ -484,6 +487,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         end_date=m.end_date,
         api_competition=m.api_competition,
         remaining_reward=m.remaining_reward,
+        book_spread=m.book_spread,
     )
 
 
@@ -528,6 +532,7 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
                 continue
             comp = comp_map[m.token_id_yes]
             o.competition = comp
+            o.book_spread = m.book_spread  # measured in the same second pass
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date)
@@ -541,12 +546,43 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
     return opps
 
 
+# Competition crowdedness, least→most crowded. ``display_competition`` returns
+# these labels; the index here is the ordinal the ``max_competition`` filter
+# compares against. "n/a" (unmeasured) is deliberately absent — it's handled
+# separately (excluded when the filter is on).
+_COMP_CROWDEDNESS = {"None": 0, "Low": 1, "Mild": 2, "Medium": 3,
+                     "High": 4, "Intense": 5}
+# Highest selectable ceiling for the user-facing filter (None..High). Intense as
+# a ceiling would pass every measured market, so it's not offered — turn the
+# filter off instead.
+COMP_FILTER_MAX = 5
+
+
+def passes_competition(o: Opportunity, max_competition: float) -> bool:
+    """Whether ``o`` clears the user's competition ceiling.
+
+    ``max_competition`` is an ordinal: 0 = off, else the inclusive crowdedness
+    ceiling (1 → only None, 2 → ≤ Low, 3 → ≤ Mild, 4 → ≤ Medium, 5 → ≤ High).
+    A market whose book was never fetched ("n/a") can't be confirmed uncrowded,
+    so it is EXCLUDED whenever the filter is on — the user asked to see only
+    low-competition markets, and the displayed top slice is always measured
+    (the two-pass book fetch), so this drops mostly markets we'd never show.
+    """
+    if not max_competition or max_competition <= 0:
+        return True
+    idx = _COMP_CROWDEDNESS.get(o.display_competition)  # None for "n/a"
+    if idx is None:
+        return False
+    return idx <= int(max_competition) - 1
+
+
 def filter_opportunities(opps: list[Opportunity], f: Filters) -> list[Opportunity]:
     """Apply user filters to a pre-rated Opportunity list.
 
     Pure CPU — no API calls. This is the per-user half of the alert job:
     take the shared rated list and select what matches this user's settings.
-    Mirrors coarse_pass + the fine (min_rating / min_expected_payout) gates.
+    Mirrors coarse_pass + the fine (min_rating / min_expected_payout /
+    max_competition) gates.
     """
     now = time.time()
     out: list[Opportunity] = []
@@ -569,6 +605,8 @@ def filter_opportunities(opps: list[Opportunity], f: Filters) -> list[Opportunit
         if f.min_expected_payout > 0 and o.est_daily < f.min_expected_payout:
             continue
         if f.min_rating > 0 and o.rating < f.min_rating:
+            continue
+        if not passes_competition(o, f.max_competition):
             continue
         out.append(o)
     return out
@@ -611,6 +649,7 @@ async def scan(pm: Polymarket, f: Filters, *,
                 continue
             comp = comp_map[m.token_id_yes]
             o.competition = comp
+            o.book_spread = m.book_spread  # measured in the same second pass
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date)
@@ -621,6 +660,11 @@ async def scan(pm: Polymarket, f: Filters, *,
                          if o.est_daily >= f.min_expected_payout]
     if f.min_rating > 0:
         opportunities = [o for o in opportunities if o.rating >= f.min_rating]
+    # Competition ceiling runs LAST, after the two-pass book measurement, so the
+    # markets we'd actually show have a real label (not the n/a baseline).
+    if f.max_competition > 0:
+        opportunities = [o for o in opportunities
+                         if passes_competition(o, f.max_competition)]
     return opportunities
 
 

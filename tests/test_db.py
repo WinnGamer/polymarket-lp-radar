@@ -170,6 +170,16 @@ class TestAlertInterval:
         assert (await db.get_filters(7)).alert_interval_sec == 300.0
 
 
+class TestMaxCompetition:
+    @pytest.mark.asyncio
+    async def test_max_competition_roundtrips(self, tmp_db):
+        await db.init()
+        await db.upsert_user(9)
+        assert (await db.get_filters(9)).max_competition == 0.0  # off by default
+        await db.set_filter(9, "max_competition", 2.0)           # ≤ Low
+        assert (await db.get_filters(9)).max_competition == 2.0
+
+
 class TestAlertBoard:
     """The digest board: post once, refresh in place, re-post only on news."""
 

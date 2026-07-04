@@ -58,6 +58,18 @@ class TestOppCard:
         block = _opp_block(self._opp(slug=""), 1)
         assert "🔗 Open market" not in block
 
+    def test_block_shows_book_spread_when_measured(self):
+        o = self._opp()
+        o.book_spread = 0.03
+        block = _opp_block(o, 1)
+        assert "book 3¢" in block
+
+    def test_block_hides_book_spread_when_unknown(self):
+        o = self._opp()
+        o.book_spread = None
+        block = _opp_block(o, 1)
+        assert "book" not in block
+
     def test_block_shows_realistic_earnings(self):
         # The card surfaces your realistic cut (est_daily), not just the pool.
         block = _opp_block(self._opp(), 1)
@@ -177,6 +189,19 @@ class TestKeyboards:
         assert not any("Min close" in t for t in texts)
         # alerts toggle/cadence don't live on the filters screen
         assert not any((c or "").startswith("f:alert_interval_sec") for c in cbs)
+
+    def test_max_competition_ladder_and_label(self):
+        from app.bot import _comp_filter_label
+        assert LADDERS["max_competition"] == [0, 1, 2, 3, 4, 5]
+        assert _comp_filter_label(0) == "off"
+        assert _comp_filter_label(1) == "None only"
+        assert _comp_filter_label(2) == "≤ Low"
+        assert _comp_filter_label(5) == "≤ High"
+
+    def test_filters_kb_has_max_competition_stepper(self):
+        kb = _filters_kb(Filters())
+        cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+        assert "f:max_competition:+" in cbs and "f:max_competition:-" in cbs
 
     def test_alerts_kb_toggle_and_cadence(self):
         flat = [(b.text, b.callback_data)

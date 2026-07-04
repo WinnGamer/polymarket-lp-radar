@@ -289,6 +289,75 @@ class TestPriceCentrality:
         assert flip > high
 
 
+class TestBookSpread:
+    """book_spread = the live best_ask-best_bid, distinct from reward max_spread."""
+
+    def test_none_when_missing_or_empty(self):
+        from app.polymarket import book_spread
+        assert book_spread(None) is None
+        assert book_spread({}) is None
+
+    def test_none_when_one_side_empty(self):
+        from app.polymarket import book_spread
+        one_side = {"bids": [{"price": "0.4", "size": "10"}], "asks": []}
+        assert book_spread(one_side) is None
+
+    def test_best_ask_minus_best_bid(self):
+        from app.polymarket import book_spread
+        book = {"bids": [{"price": "0.40", "size": "5"}, {"price": "0.38", "size": "9"}],
+                "asks": [{"price": "0.45", "size": "5"}, {"price": "0.47", "size": "9"}]}
+        assert book_spread(book) == pytest.approx(0.05)  # 0.45 - 0.40
+
+    def test_crossed_book_clamped_to_zero(self):
+        from app.polymarket import book_spread
+        crossed = {"bids": [{"price": "0.50", "size": "5"}],
+                   "asks": [{"price": "0.48", "size": "5"}]}
+        assert book_spread(crossed) == 0.0
+
+
+class TestMaxCompetitionFilter:
+    """max_competition ordinal ceiling: 0=off, 1=None, 2=≤Low … 5=≤High. n/a
+    (unmeasured) markets are excluded whenever the filter is on."""
+
+    def _opp(self, competition, min_size=100.0):
+        return Opportunity(
+            condition_id="x", question="q", slug="s", pool=100.0,
+            max_spread=3.0, min_size=min_size, price=0.5,
+            competition=competition, est_daily=10.0)
+
+    def test_off_passes_everything(self):
+        from app.scanner import passes_competition
+        assert passes_competition(self._opp(None), 0) is True
+        assert passes_competition(self._opp(100_000), 0) is True
+
+    def test_ceiling_low_allows_none_and_low_only(self):
+        from app.scanner import passes_competition
+        # min_size=100 → None=0, Low≤300, Mild≤1500, Intense>15000
+        assert passes_competition(self._opp(0), 2) is True       # None
+        assert passes_competition(self._opp(100), 2) is True     # Low
+        assert passes_competition(self._opp(1000), 2) is False   # Mild
+        assert passes_competition(self._opp(30_000), 2) is False # Intense
+
+    def test_ceiling_none_only(self):
+        from app.scanner import passes_competition
+        assert passes_competition(self._opp(0), 1) is True       # None
+        assert passes_competition(self._opp(100), 1) is False    # Low excluded
+
+    def test_na_excluded_when_on_but_shown_when_off(self):
+        from app.scanner import passes_competition
+        assert passes_competition(self._opp(None), 2) is False   # n/a hidden
+        assert passes_competition(self._opp(None), 0) is True    # off → shown
+
+    def test_filter_opportunities_applies_ceiling(self):
+        from app.scanner import filter_opportunities
+        low = self._opp(100)       # Low
+        crowded = self._opp(30_000)  # Intense
+        na = self._opp(None)         # n/a
+        out = filter_opportunities([low, crowded, na],
+                                   default_filters(max_competition=2))
+        assert low in out and crowded not in out and na not in out
+
+
 class TestDisplaySpread:
     def _opp(self, max_spread):
         return Opportunity(

@@ -46,6 +46,10 @@ class Market:
     total_pool: float = 0.0        # native + sponsored daily rate; 0 → fall back to pool
     api_competition: float | None = None  # Polymarket's market_competitiveness score
     remaining_reward: float | None = None  # remaining budget (fixed-budget programs)
+    # Live top-of-book spread (best_ask-best_bid, price units), set during the
+    # competition pass from the same book fetch. None = book not fetched/one side
+    # empty. Display-only (the actual market spread, NOT the reward max_spread).
+    book_spread: float | None = None
 
     @property
     def effective_pool(self) -> float:
@@ -107,6 +111,22 @@ def _midpoint(bids: list[dict[str, Any]], asks: list[dict[str, Any]],
     if best_bid is not None and best_ask is not None:
         return (best_bid + best_ask) / 2.0
     return fallback
+
+
+def book_spread(book: Any) -> float | None:
+    """Live top-of-book spread (best_ask - best_bid) in price units, or None.
+
+    This is the ACTUAL market spread a taker crosses — distinct from a market's
+    reward ``max_spread`` (the eligible zone width). Returns None when the book
+    is missing or a side is empty, and clamps a (degenerate) crossed book to 0.
+    """
+    if not book:
+        return None
+    best_bid = _best_price(book.get("bids") or [], max)
+    best_ask = _best_price(book.get("asks") or [], min)
+    if best_bid is None or best_ask is None:
+        return None
+    return max(best_ask - best_bid, 0.0)
 
 
 def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:

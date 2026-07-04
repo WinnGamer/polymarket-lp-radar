@@ -86,7 +86,7 @@ HELP_TEXT = (
     "🃏 <b>How to read a card</b>\n"
     "<code>🔥 Rating 82 · S\n"
     "💰 $1,517/day pool · 🫰 ~$18/day you\n"
-    "💵 Yes 50¢ / No 50¢ · 📐 ≤2¢ · 📦 min 250 · 👥 Low\n"
+    "💵 Yes 50¢ / No 50¢ · 📐 ≤2¢ · ↔ book 3¢ · 📦 min 250 · 👥 Low\n"
     "🎮 Esports · ⏳ 3d</code>\n\n"
     "• <b>Rating / tier</b> — overall score 0–100 (S / A / B / C / D)\n"
     "• 💰 <b>pool/day</b> — total daily prize, split among all LPs in that market\n"
@@ -95,6 +95,9 @@ HELP_TEXT = (
     "— Polymarket pays nothing below that floor\n"
     "• 💵 <b>Yes / No price</b> — current outcome probabilities in cents (e.g. Yes 65¢ / No 35¢)\n"
     "• 📐 <b>≤N¢</b> — your order must sit within N cents of the midpoint to qualify\n"
+    "• ↔ <b>book N¢</b> — the actual live spread in the orderbook right now "
+    "(what a taker crosses) — distinct from the reward zone above; shown when "
+    "the book was measured\n"
     "• 📦 <b>min N</b> — minimum order size to earn rewards\n"
     "• 👥 <b>competition</b> — liquidity already resting in the reward zone. "
     "Less = bigger cut for you:\n"
@@ -120,6 +123,9 @@ HELP_TEXT = (
     "• 💰 <b>Min pool</b> — skip markets with a daily reward below this\n"
     "• 💵 <b>Min payout</b> — hide markets where your realistic cut is below "
     "$N/day (Polymarket pays nothing under $1/day)\n"
+    "• 👥 <b>Max competition</b> — only show markets at or below a crowdedness "
+    "level (None / Low / Mild / Medium / High). Markets whose book isn't "
+    "measured (n/a) are hidden while this is on\n"
     "• 📐 <b>Max spread</b> — skip markets with a reward zone narrower than N¢\n"
     "• 📦 <b>Max min-shares</b> — skip markets with a high minimum order size\n"
     "• 💵 <b>Price band</b> — only show markets in this outcome price range\n"
@@ -157,6 +163,10 @@ LADDERS: dict[str, list[float]] = {
     # Minimum realistic payout ($/day). 0 = off. $1 mirrors Polymarket's payout
     # floor (below it you're paid nothing); higher values hide marginal markets.
     "min_expected_payout": [0, 1, 2, 5, 10, 25, 50, 100],
+    # Competition ceiling: 0=off, then None / Low / Mild / Medium / High. A
+    # market passes only if its measured crowdedness is at or below the pick;
+    # unmeasured (n/a) markets are hidden while this is on (see passes_competition).
+    "max_competition": [0, 1, 2, 3, 4, 5],
     "top_n": [5, 10, 15, 20],
     # Digest cadence in seconds: every 5m / 15m / 30m / 1h / 3h / 6h. 5 min is
     # the floor — the shared market cache only refreshes every SCAN_INTERVAL_SEC
@@ -189,6 +199,21 @@ def _rating_label(v: float) -> str:
         return "off"
     tier, emoji = rating_tier(v)
     return f"{emoji} {tier}+"
+
+
+# Competition-ceiling labels for the max_competition stepper (0 = off).
+_COMP_FILTER_LABELS = {0: "off", 1: "None", 2: "Low", 3: "Mild",
+                       4: "Medium", 5: "High"}
+
+
+def _comp_filter_label(v: float) -> str:
+    """Human label for the max_competition ceiling ('off' / 'None only' / '≤ Low' …)."""
+    lvl = _COMP_FILTER_LABELS.get(int(v), "off")
+    if lvl == "off":
+        return "off"
+    if lvl == "None":
+        return "None only"   # ceiling of None = only empty-book markets
+    return f"≤ {lvl}"
 
 
 # --- formatting ---------------------------------------------------------
@@ -228,6 +253,18 @@ def _fmt_earn(est: float) -> str:
     return f"${est:,.0f}"
 
 
+def _fmt_book_spread(spread: float | None) -> str:
+    """Live top-of-book spread in cents (e.g. '3¢' / '2.5¢'); '' when unknown.
+
+    This is the ACTUAL market spread, distinct from the reward ``max_spread``
+    (the eligible zone) — handy to eyeball how tight the market is before you
+    click through and quote.
+    """
+    if spread is None:
+        return ""
+    return f"{spread * 100:g}¢"
+
+
 def _opp_block(o: Opportunity, idx: int) -> str:
     """One opportunity as a compact HTML block with a single inline link.
 
@@ -246,9 +283,13 @@ def _opp_block(o: Opportunity, idx: int) -> str:
         earn += "/day ⚠️pays $0"
     else:
         earn += "/day you"
+    # 📐 = reward-eligible zone (max_spread); "book N¢" = the actual live spread
+    # in the orderbook right now — distinct numbers, both useful before quoting.
+    spr = _fmt_book_spread(o.book_spread)
+    spread_txt = f"📐 ≤{o.display_spread}¢" + (f" · ↔ book {spr}" if spr else "")
     stats = (f"💰 <b>${o.pool:,.0f}/day pool</b> · 🫰 ~{earn} · "
              f"💵 Yes {o.price * 100:.0f}¢ / No {(1 - o.price) * 100:.0f}¢ · "
-             f"📐 ≤{o.display_spread}¢ · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
+             f"{spread_txt} · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")
     ttc = _fmt_ttc(o.hours_to_close)
     stats += f" · ⏳ {ttc}" if ttc else " · ♾ no end date"
     if o.slug:
@@ -279,7 +320,8 @@ def _filters_text(f) -> str:
         "🎛 <b>Filters</b>\n\n"
         f"⭐ Min rating: <b>{_rating_label(f.min_rating)}</b>\n"
         f"💰 Min pool: <b>${f.min_lp_pool:g}/day</b>\n"
-        f"💵 Min payout: <b>{_payout_label(f)}</b>\n"
+        f"💵 Min payout: <b>{_payout_label(f)}</b> · "
+        f"👥 Max competition: <b>{_comp_filter_label(f.max_competition)}</b>\n"
         f"📐 Max spread: <b>≤{f.max_spread:g}¢</b> · "
         f"📦 Max min-shares: <b>≤{f.max_min_shares:g}</b>\n"
         f"💵 Price band: <b>{f.min_price:g} – {f.max_price:g}</b>\n"
@@ -337,6 +379,7 @@ def _filters_kb(f) -> InlineKeyboardMarkup:
         _stepper_row("min_rating", f"⭐ Min rating: {_rating_label(f.min_rating)}"),
         _stepper_row("min_lp_pool", f"💰 Min pool: ${f.min_lp_pool:g}/day"),
         _stepper_row("min_expected_payout", f"💵 Min payout: {_payout_label(f)}"),
+        _stepper_row("max_competition", f"👥 Max competition: {_comp_filter_label(f.max_competition)}"),
         # Qualification mechanics: reward-zone width and capital to lock.
         _stepper_row("max_spread", f"📐 Max spread: ≤{f.max_spread:g}¢"),
         _stepper_row("max_min_shares", f"📦 Max min-shares: ≤{f.max_min_shares:g}"),

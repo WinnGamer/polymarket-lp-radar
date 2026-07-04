@@ -141,6 +141,7 @@ class Filters:
     min_rating: float = 0.0        # hide markets scoring below this rating (0 = no filter)
     min_hours_to_close: float = 0.0  # drop markets closing sooner than this (0 = ignore)
     min_expected_payout: float = 0.0  # drop markets whose est_daily payout is below this $/day (0 = ignore)
+    max_competition: float = 0.0   # competition ceiling (0=off, 1=None,2=Low,3=Mild,4=Medium,5=High)
     enabled: bool = True           # alerts on/off
     category: str = ""             # only this category ("" = all categories)
     term: str = ""                 # duration group key (see TERMS); "" = any
