@@ -74,19 +74,9 @@ HELP_TEXT_1 = (
     "❓ <b>LP Radar — guide</b>  (1/2)\n\n"
 
     "📡 <b>What it does</b>\n"
-    "Polymarket pays users who post limit orders near the midpoint of prediction "
-    "markets. I scan every market with an active reward pool and rank the best "
-    "opportunities for your budget. Read-only — no wallet, no keys.\n\n"
-
-    "🧩 <b>How it works (in plain terms)</b>\n"
-    "You're <b>not betting</b> on who wins — you act like a shopkeeper. You put "
-    "up two orders near the market's middle price (one to buy, one to sell) and "
-    "leave them sitting there. For keeping the market liquid, Polymarket pays a "
-    "daily reward, <b>split among everyone</b> doing the same. I find where that "
-    "reward is biggest for the least competition.\n"
-    "⚠️ <b>The catch:</b> your resting orders can actually get filled, leaving "
-    "you holding a position that can move against you. A reward pool is <b>not</b> "
-    "guaranteed profit — start small until you get a feel for it.\n\n"
+    "Polymarket pays users who post limit orders near the middle price of "
+    "prediction markets. I scan every market with an active reward pool and rank "
+    "the best opportunities for your budget. Read-only — no wallet, no keys.\n\n"
 
     "🚀 <b>Quick start</b>\n"
     "1️⃣ <b>/presets</b> — pick a profile that fits your budget\n"
