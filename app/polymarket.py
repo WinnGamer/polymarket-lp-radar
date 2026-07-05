@@ -50,6 +50,10 @@ class Market:
     # competition pass from the same book fetch. None = book not fetched/one side
     # empty. Display-only (the actual market spread, NOT the reward max_spread).
     book_spread: float | None = None
+    # Book sidedness from the same fetch: two_sided / bid_only / ask_only / empty
+    # (None = not fetched). Lets the card show 'bid-only'/'ask-only' when there's
+    # no two-sided spread, instead of dropping the field.
+    book_state: str | None = None
 
     @property
     def effective_pool(self) -> float:
@@ -127,6 +131,27 @@ def book_spread(book: Any) -> float | None:
     if best_bid is None or best_ask is None:
         return None
     return max(best_ask - best_bid, 0.0)
+
+
+def book_state(book: Any) -> str | None:
+    """Which sides of the book carry resting orders, or None if not fetched.
+
+    Returns ``"two_sided"`` (both sides), ``"bid_only"`` / ``"ask_only"`` (one
+    side empty), or ``"empty"`` (fetched but nothing on either side). Lets the
+    card label a one-sided market (where no two-sided spread exists) with the
+    side that's actually resting, instead of hiding the field.
+    """
+    if not book:
+        return None
+    has_bid = _best_price(book.get("bids") or [], max) is not None
+    has_ask = _best_price(book.get("asks") or [], min) is not None
+    if has_bid and has_ask:
+        return "two_sided"
+    if has_bid:
+        return "bid_only"
+    if has_ask:
+        return "ask_only"
+    return "empty"
 
 
 def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:

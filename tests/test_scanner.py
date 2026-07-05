@@ -315,6 +315,34 @@ class TestBookSpread:
         assert book_spread(crossed) == 0.0
 
 
+class TestBookState:
+    """book_state classifies sidedness so a one-sided book can still be labelled."""
+
+    def test_none_when_not_fetched(self):
+        from app.polymarket import book_state
+        assert book_state(None) is None
+
+    def test_two_sided(self):
+        from app.polymarket import book_state
+        b = {"bids": [{"price": "0.4", "size": "5"}],
+             "asks": [{"price": "0.6", "size": "5"}]}
+        assert book_state(b) == "two_sided"
+
+    def test_ask_only(self):
+        from app.polymarket import book_state
+        b = {"bids": [], "asks": [{"price": "0.97", "size": "28"}]}
+        assert book_state(b) == "ask_only"
+
+    def test_bid_only(self):
+        from app.polymarket import book_state
+        b = {"bids": [{"price": "0.03", "size": "28"}], "asks": []}
+        assert book_state(b) == "bid_only"
+
+    def test_empty(self):
+        from app.polymarket import book_state
+        assert book_state({"bids": [], "asks": []}) == "empty"
+
+
 class TestMaxCompetitionFilter:
     """max_competition ordinal ceiling: 0=off, 1=None, 2=≤Low … 5=≤High. n/a
     (unmeasured) markets are excluded whenever the filter is on."""

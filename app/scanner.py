@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 from . import config
 from .config import Filters
-from .polymarket import Market, Polymarket, apply_rewards_overlay, book_spread
+from .polymarket import (Market, Polymarket, apply_rewards_overlay,
+                         book_spread, book_state)
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends five signals,
@@ -207,6 +208,7 @@ class Opportunity:
     api_competition: float | None = None
     remaining_reward: float | None = None  # remaining budget, fixed-budget programs
     book_spread: float | None = None  # live top-of-book spread, price units (display-only)
+    book_state: str | None = None  # two_sided/bid_only/ask_only/empty (None=not fetched)
 
     @property
     def hours_to_close(self) -> float | None:
@@ -427,8 +429,9 @@ async def _gather_competition(
     for m in markets:
         book = books.get(m.token_id_yes)
         out[m.token_id_yes] = await pm.competition_in_zone(m, book=book)
-        # Capture the live top-of-book spread from the same fetch (display-only).
+        # Capture the live top-of-book spread + sidedness from the same fetch.
         m.book_spread = book_spread(book)
+        m.book_state = book_state(book)
     return out
 
 
@@ -488,6 +491,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         api_competition=m.api_competition,
         remaining_reward=m.remaining_reward,
         book_spread=m.book_spread,
+        book_state=m.book_state,
     )
 
 
@@ -533,6 +537,7 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             comp = comp_map[m.token_id_yes]
             o.competition = comp
             o.book_spread = m.book_spread  # measured in the same second pass
+            o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date)
@@ -650,6 +655,7 @@ async def scan(pm: Polymarket, f: Filters, *,
             comp = comp_map[m.token_id_yes]
             o.competition = comp
             o.book_spread = m.book_spread  # measured in the same second pass
+            o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date)

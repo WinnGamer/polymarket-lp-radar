@@ -64,18 +64,34 @@ class TestOppCard:
         block = _opp_block(o, 1)
         assert "book 3¢" in block
 
-    def test_block_hides_book_spread_when_unknown(self):
-        # Book not fetched (competition n/a) → no ↔ field at all.
+    def test_block_hides_book_spread_when_not_fetched(self):
+        # Book not fetched (book_state None) → no ↔ field at all.
         o = self._opp(comp=None)
         o.book_spread = None
+        o.book_state = None
         block = _opp_block(o, 1)
-        assert "book" not in block
+        assert "↔" not in block
 
-    def test_block_shows_dash_when_measured_but_one_sided(self):
-        # Book WAS measured (competition present) but one side is empty → the
-        # ↔ field stays, shown as a dash, so measured cards are consistent.
+    def test_block_shows_ask_only(self):
+        # One-sided book (only asks resting) → label the resting side.
         o = self._opp(comp=0.0)
         o.book_spread = None
+        o.book_state = "ask_only"
+        block = _opp_block(o, 1)
+        assert "↔ ask-only" in block and "book" not in block
+
+    def test_block_shows_bid_only(self):
+        o = self._opp(comp=0.0)
+        o.book_spread = None
+        o.book_state = "bid_only"
+        block = _opp_block(o, 1)
+        assert "↔ bid-only" in block
+
+    def test_block_shows_dash_when_book_empty(self):
+        # Book measured but nothing on either side → dash placeholder.
+        o = self._opp(comp=0.0)
+        o.book_spread = None
+        o.book_state = "empty"
         block = _opp_block(o, 1)
         assert "↔ book —" in block
 
