@@ -94,7 +94,8 @@ HELP_TEXT = (
     "• 💵 <b>Yes/No</b> — outcome prices in cents\n"
     "• 📐 <b>≤N¢</b> — your order must sit within N¢ of the middle price\n"
     "• ↔ <b>book N¢</b> — the live market spread (gap between best buy/sell), "
-    "distinct from the reward zone; shown when measured\n"
+    "distinct from the reward zone. <b>—</b> = one side of the book is empty "
+    "(very thin market); no ↔ at all = book not checked\n"
     "• 📦 <b>min N</b> — min order size to earn\n"
     "• 👥 <b>competition</b> — liquidity resting in the zone, less = bigger "
     "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rating ~20% lower)\n"
@@ -270,7 +271,15 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     # 📐 = reward-eligible zone (max_spread); "book N¢" = the actual live spread
     # in the orderbook right now — distinct numbers, both useful before quoting.
     spr = _fmt_book_spread(o.book_spread)
-    spread_txt = f"📐 ≤{o.display_spread}¢" + (f" · ↔ book {spr}" if spr else "")
+    if spr:
+        spread_txt = f"📐 ≤{o.display_spread}¢ · ↔ book {spr}"
+    elif o.competition is not None:
+        # Book WAS measured but one side is empty (a thin, one-sided market) —
+        # there's no two-sided spread to show. Render a placeholder rather than
+        # dropping the field, so it's consistent across all measured cards.
+        spread_txt = f"📐 ≤{o.display_spread}¢ · ↔ book —"
+    else:
+        spread_txt = f"📐 ≤{o.display_spread}¢"  # book not fetched (n/a)
     stats = (f"💰 <b>${o.pool:,.0f}/day pool</b> · 🫰 ~{earn} · "
              f"💵 Yes {o.price * 100:.0f}¢ / No {(1 - o.price) * 100:.0f}¢ · "
              f"{spread_txt} · 📦 min {o.min_size:.0f} · 👥 {o.display_competition} · {cat}")

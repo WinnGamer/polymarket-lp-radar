@@ -65,10 +65,19 @@ class TestOppCard:
         assert "book 3¢" in block
 
     def test_block_hides_book_spread_when_unknown(self):
-        o = self._opp()
+        # Book not fetched (competition n/a) → no ↔ field at all.
+        o = self._opp(comp=None)
         o.book_spread = None
         block = _opp_block(o, 1)
         assert "book" not in block
+
+    def test_block_shows_dash_when_measured_but_one_sided(self):
+        # Book WAS measured (competition present) but one side is empty → the
+        # ↔ field stays, shown as a dash, so measured cards are consistent.
+        o = self._opp(comp=0.0)
+        o.book_spread = None
+        block = _opp_block(o, 1)
+        assert "↔ book —" in block
 
     def test_block_shows_realistic_earnings(self):
         # The card surfaces your realistic cut (est_daily), not just the pool.
