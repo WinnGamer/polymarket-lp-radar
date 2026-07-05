@@ -99,7 +99,7 @@ HELP_TEXT = (
     "no ↔ at all = book not checked\n"
     "• 📦 <b>min N</b> — min order size to earn\n"
     "• 👥 <b>competition</b> — liquidity resting in the zone, less = bigger "
-    "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rating ~20% lower)\n"
+    "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rated lower to be safe)\n"
     "• 🏷 <b>category</b> — market type (Sports, Crypto, Politics…)\n"
     "• ⏳ / ♾ — time to close, or no end date\n\n"
 
