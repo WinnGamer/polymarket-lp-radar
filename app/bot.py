@@ -100,6 +100,7 @@ HELP_TEXT = (
     "• 📦 <b>min N</b> — min order size to earn\n"
     "• 👥 <b>competition</b> — liquidity resting in the zone, less = bigger "
     "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rating ~20% lower)\n"
+    "• 🏷 <b>category</b> — market type (Sports, Crypto, Politics…)\n"
     "• ⏳ / ♾ — time to close, or no end date\n\n"
 
     "⭐ <b>The rating</b> — 🔥 S 80+ · 🟢 A 66+ · 🔵 B 52+ · 🟡 C 38+ · ⚪ D &lt;38\n"
