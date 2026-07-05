@@ -80,6 +80,17 @@ class TestOppCard:
         block = _opp_block(o, 1)
         assert "↔ ask-only" in block and "book" not in block
 
+    def test_block_flags_wide_book_spread(self):
+        # A dislocated book (very wide live spread) gets a ⚠️ next to the number.
+        o = self._opp()
+        o.book_spread = 0.74
+        block = _opp_block(o, 1)
+        assert "↔ book 74¢ ⚠️" in block
+        # a tight spread has no warning
+        o2 = self._opp()
+        o2.book_spread = 0.03
+        assert "⚠️" not in _opp_block(o2, 1)
+
     def test_block_shows_bid_only(self):
         o = self._opp(comp=0.0)
         o.book_spread = None

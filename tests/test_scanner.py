@@ -386,6 +386,44 @@ class TestMaxCompetitionFilter:
         assert low in out and crowded not in out and na not in out
 
 
+class TestBookSpreadGuard:
+    """A grossly wide live spread (dislocated / effectively-resolved book) must
+    crush the rating — the REBORN-style trap where the outcome is decided but
+    the market is still open with rewards."""
+
+    def test_quality_full_credit_when_tight(self):
+        from app.scanner import book_spread_quality
+        assert book_spread_quality(0.03) == 1.0        # 3¢ — healthy
+        assert book_spread_quality(None) == 1.0        # one-sided/unmeasured
+
+    def test_quality_floor_when_grossly_wide(self):
+        from app.scanner import book_spread_quality
+        from app import config
+        assert book_spread_quality(0.74) == config.BOOK_SPREAD_MAX_PENALTY  # 74¢
+
+    def test_quality_ramps_between(self):
+        from app.scanner import book_spread_quality
+        mid = book_spread_quality(0.19)   # 19¢ — between ok(8) and bad(30)
+        assert config.BOOK_SPREAD_MAX_PENALTY < mid < 1.0
+
+    def test_wide_book_rates_far_below_tight_book(self):
+        # Same market, only the live book spread differs.
+        end = time.time() + 14 * 86400
+        tight = compute_rating(419, 70, 50, 0.43, 4, 0.0, end_date=end,
+                               book_spread=0.03)
+        wide = compute_rating(419, 70, 50, 0.43, 4, 0.0, end_date=end,
+                              book_spread=0.74)
+        assert wide < tight
+        assert wide <= tight * config.BOOK_SPREAD_MAX_PENALTY + 1e-6
+
+    def test_none_book_spread_no_penalty(self):
+        # A one-sided/unmeasured book must not be penalised by this guard.
+        end = time.time() + 14 * 86400
+        a = compute_rating(419, 70, 50, 0.43, 4, 0.0, end_date=end, book_spread=None)
+        b = compute_rating(419, 70, 50, 0.43, 4, 0.0, end_date=end)  # default None
+        assert a == b
+
+
 class TestDisplaySpread:
     def _opp(self, max_spread):
         return Opportunity(

@@ -110,16 +110,52 @@ def price_quality(price: float) -> float:
     return 1.0 - pen * dist ** max(config.PRICE_EXTREME_POW, 1.0)
 
 
+def book_spread_quality(book_spread: float | None) -> float:
+    """0..1 multiplier that sinks markets with a grossly dislocated orderbook.
+
+    A healthy LP market has a tight live spread (a few cents, near the reward
+    zone). A book whose two sides sit tens of cents apart is dislocated — most
+    often an effectively-resolved outcome still left open (the losing side's
+    bids collapse toward 0 while stale asks remain), or a market too illiquid to
+    quote safely. In both cases the 'midpoint' is meaningless and resolution-gap
+    / adverse-selection risk is severe, so the rating is haircut hard: full
+    credit while the spread ≤ ``BOOK_SPREAD_OK_CENTS``, ramping down to
+    ``BOOK_SPREAD_MAX_PENALTY`` by ``BOOK_SPREAD_BAD_CENTS``.
+
+    Only applies to a MEASURED two-sided book. A one-sided or unfetched book
+    (``book_spread`` None) is left untouched — one-sidedness is handled
+    separately (book_state) and isn't itself penalised.
+    """
+    if book_spread is None:
+        return 1.0
+    cents = book_spread * 100.0
+    lo = config.BOOK_SPREAD_OK_CENTS
+    hi = max(config.BOOK_SPREAD_BAD_CENTS, lo + 1e-6)
+    floor = config.BOOK_SPREAD_MAX_PENALTY
+    if cents <= lo:
+        return 1.0
+    if cents >= hi:
+        return floor
+    frac = (cents - lo) / (hi - lo)
+    return 1.0 - frac * (1.0 - floor)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
-                   end_date: float = 0.0) -> float:
+                   end_date: float = 0.0,
+                   book_spread: float | None = None) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
     50/50 keep full credit, extreme-priced ones are haircut. It is deliberately
     NOT used in the capital estimate — two-sided quoting locks ~``min_size``
     dollars regardless of price (see ``capital`` below).
+
+    ``book_spread`` (measured live top-of-book spread, price units) drives a
+    dislocated-book guard (``book_spread_quality``) that crushes markets whose
+    two sides are grossly far apart — the effectively-resolved / un-quotable
+    trap. None (one-sided / unmeasured book) is left untouched.
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -175,6 +211,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # Centred (≈50/50) markets are a better LP play than extreme-priced ones;
     # haircut the score as the price departs 0.50 (see price_quality).
     score *= price_quality(price)
+    # Dislocated-book guard: crush markets whose live spread is grossly wide
+    # (effectively-resolved / un-quotable traps) — see book_spread_quality.
+    score *= book_spread_quality(book_spread)
     return round(100.0 * score, 1)
 
 
@@ -485,7 +524,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         competition=comp,
         est_daily=est,
         rating=compute_rating(pool, est, m.min_size, m.price,
-                              m.max_spread, comp, m.end_date),
+                              m.max_spread, comp, m.end_date, m.book_spread),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
@@ -540,7 +579,8 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
-                                      m.price, m.max_spread, comp, m.end_date)
+                                      m.price, m.max_spread, comp, m.end_date,
+                                      m.book_spread)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -658,7 +698,8 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
-                                      m.price, m.max_spread, comp, m.end_date)
+                                      m.price, m.max_spread, comp, m.end_date,
+                                      m.book_spread)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

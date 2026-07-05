@@ -89,6 +89,24 @@ PAYOUT_FULL_MULT = float(os.environ.get("PAYOUT_FULL_MULT", "3.0"))
 PRICE_EXTREME_PENALTY = float(os.environ.get("PRICE_EXTREME_PENALTY", "0.35"))
 PRICE_EXTREME_POW = float(os.environ.get("PRICE_EXTREME_POW", "2.0"))
 
+# --- dislocated-book guard: sink markets whose live spread is grossly wide ---
+# A healthy LP market has a tight top-of-book spread (a few cents, near the
+# reward zone). A book whose two sides sit tens of cents apart is DISLOCATED —
+# most often an effectively-resolved outcome still left open (the losing side's
+# bids collapse toward 0 while stale asks remain), or a market too illiquid to
+# quote safely. In both cases the "midpoint" is meaningless and resolution-gap /
+# adverse-selection risk is severe. So compute_rating multiplies the score by a
+# 0..1 factor (scanner.book_spread_quality): full credit while the measured
+# live spread ≤ BOOK_SPREAD_OK_CENTS, ramping down to BOOK_SPREAD_MAX_PENALTY by
+# BOOK_SPREAD_BAD_CENTS. Only applies to a MEASURED two-sided book — a one-sided
+# or unfetched book (book_spread None) is left untouched (see book_state). The
+# card also flags ⚠️ once the spread crosses BOOK_SPREAD_WARN_CENTS. Guesses
+# pending scan_log tuning.
+BOOK_SPREAD_OK_CENTS = float(os.environ.get("BOOK_SPREAD_OK_CENTS", "8"))
+BOOK_SPREAD_BAD_CENTS = float(os.environ.get("BOOK_SPREAD_BAD_CENTS", "30"))
+BOOK_SPREAD_MAX_PENALTY = float(os.environ.get("BOOK_SPREAD_MAX_PENALTY", "0.30"))
+BOOK_SPREAD_WARN_CENTS = float(os.environ.get("BOOK_SPREAD_WARN_CENTS", "15"))
+
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
 # Thresholds are relative to min_size so they scale naturally across markets

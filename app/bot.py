@@ -94,9 +94,10 @@ HELP_TEXT = (
     "• 💵 <b>Yes/No</b> — outcome prices in cents\n"
     "• 📐 <b>≤N¢</b> — your order must sit within N¢ of the middle price\n"
     "• ↔ <b>book N¢</b> — the live market spread (gap between best buy/sell), "
-    "distinct from the reward zone. <b>bid-only / ask-only</b> = only that side "
-    "has orders (thin, one-sided market — no real spread); <b>—</b> = book empty; "
-    "no ↔ at all = book not checked\n"
+    "distinct from the reward zone. <b>⚠️</b> = spread abnormally wide — a "
+    "dislocated / likely-already-resolved book, best avoided (the rating sinks "
+    "it too). <b>bid-only / ask-only</b> = only that side has orders (thin, "
+    "one-sided market — no real spread); <b>—</b> = book empty; no ↔ = not checked\n"
     "• 📦 <b>min N</b> — min order size to earn\n"
     "• 👥 <b>competition</b> — liquidity resting in the zone, less = bigger "
     "cut: None/Low/Mild/Medium/High/Intense; <b>n/a</b> = not checked (rated lower to be safe)\n"
@@ -274,7 +275,11 @@ def _opp_block(o: Opportunity, idx: int) -> str:
     # (the other side has no demand/supply) instead of hiding the field.
     spr = _fmt_book_spread(o.book_spread)
     if spr:
-        spread_txt = f"📐 ≤{o.display_spread}¢ · ↔ book {spr}"
+        # Flag a grossly wide live spread — a dislocated book (often an
+        # effectively-resolved market still open), which the rating also sinks.
+        warn = (" ⚠️" if o.book_spread is not None
+                and o.book_spread * 100.0 >= config.BOOK_SPREAD_WARN_CENTS else "")
+        spread_txt = f"📐 ≤{o.display_spread}¢ · ↔ book {spr}{warn}"
     elif o.book_state == "bid_only":
         spread_txt = f"📐 ≤{o.display_spread}¢ · ↔ bid-only"
     elif o.book_state == "ask_only":
