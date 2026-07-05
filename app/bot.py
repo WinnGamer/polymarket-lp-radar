@@ -10,8 +10,8 @@ UX overview
 * 🔔 Alerts            → own screen: on/off toggle + ⏱ refresh cadence
 * 🔍 Scan now          → fresh top opportunities, each as a card with an
                          "Open on Polymarket" button
-Slash commands (/set, /pause, /resume, /scan, /filters, /presets) still work
-for power users.
+Slash commands (/pause, /resume, /scan, /filters, /presets) still work
+alongside the buttons.
 """
 from __future__ import annotations
 
@@ -132,9 +132,7 @@ HELP_TEXT = (
 
     "💬 <b>Commands</b>\n"
     "/menu · /scan · /filters · /presets · /help\n"
-    "/pause · /resume — mute / unmute alerts\n"
-    "/set &lt;key&gt; &lt;value&gt; — set a filter manually "
-    "(e.g. <code>/set top_n 10</code>)"
+    "/pause · /resume — mute / unmute alerts"
 )
 
 # Allowed values each filter steps through with the −/＋ buttons.
@@ -709,61 +707,6 @@ async def cmd_presets(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         PRESETS_TEXT, reply_markup=_presets_kb(), parse_mode=ParseMode.HTML)
 
 
-async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _gate(update):
-        return
-    chat_id = update.effective_chat.id
-    await db.upsert_user(chat_id)
-    if len(ctx.args) != 2:
-        await update.message.reply_text(
-            "Usage: /set <key> <value>\nKeys: " + ", ".join(LADDERS)
-            + ", enabled, category, term\nTip: use /filters for tap-to-adjust.")
-        return
-    key, raw = ctx.args[0], ctx.args[1]
-    if key == "term":
-        want = raw.strip().lower()
-        if want in ("any", "all", "none", ""):
-            new_term = ""
-        elif want in config.TERMS:
-            new_term = want
-        else:
-            await update.message.reply_text(
-                "Unknown term. Options: Any, " + ", ".join(config.TERM_ORDER))
-            return
-        await db.set_term(chat_id, new_term)
-        await update.message.reply_text(
-            f"✅ term = {config.term_label(new_term) if new_term else 'Any'}")
-        return
-    if key == "category":
-        # accept "all"/"none"/"" to clear, or a (case-insensitive) category name
-        want = raw.strip()
-        if want.lower() in ("all", "none", ""):
-            new_cat = ""
-        else:
-            match = next((n for n in categories.CATEGORY_NAMES
-                          if n.lower() == want.lower()), None)
-            if match is None:
-                await update.message.reply_text(
-                    "Unknown category. Options: All, "
-                    + ", ".join(categories.CATEGORY_NAMES))
-                return
-            new_cat = match
-        await db.set_category(chat_id, new_cat)
-        await update.message.reply_text(f"✅ category = {new_cat or 'All'}")
-        return
-    try:
-        value = float(raw)
-    except ValueError:
-        await update.message.reply_text("Value must be a number.")
-        return
-    try:
-        await db.set_filter(chat_id, key, value)
-    except ValueError:
-        await update.message.reply_text(f"Unknown filter '{key}'.")
-        return
-    await update.message.reply_text(f"✅ {key} = {value:g}")
-
-
 async def _toggle(update: Update, enabled: bool) -> None:
     if not await _gate(update):
         return
@@ -1269,7 +1212,6 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("admin", cmd_admin))
     app.add_handler(CommandHandler("filters", cmd_filters))
     app.add_handler(CommandHandler("presets", cmd_presets))
-    app.add_handler(CommandHandler("set", cmd_set))
     app.add_handler(CommandHandler("pause", cmd_pause))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("scan", cmd_scan))
