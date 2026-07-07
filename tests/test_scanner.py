@@ -466,6 +466,29 @@ class TestVolumeGuard:
         apply_rewards_overlay(m, {"volume_24hr": "4200.5"})
         assert m.volume_24hr == 4200.5
 
+    @pytest.mark.asyncio
+    async def test_overlay_merges_current_pool_with_multi_volume(self):
+        # /current gives the pool; /multi adds competitiveness + volume. The two
+        # must merge onto the same condition_id (verified live shapes 2026-07-07).
+        from app.polymarket import Polymarket
+        pm = Polymarket()
+
+        async def fake_source(path):
+            if path.endswith("/current"):
+                return {"c1": {"condition_id": "c1", "total_daily_rate": 100,
+                               "native_daily_rate": 100}}
+            return {"c1": {"condition_id": "c1", "market_competitiveness": 5,
+                           "volume_24hr": 4200},
+                    "c2": {"condition_id": "c2", "volume_24hr": 0}}
+
+        pm._fetch_overlay_source = fake_source
+        ov = await pm.fetch_rewards_overlay()
+        await pm.aclose()
+        assert ov["c1"]["total_daily_rate"] == 100        # pool kept from /current
+        assert ov["c1"]["market_competitiveness"] == 5    # enriched from /multi
+        assert ov["c1"]["volume_24hr"] == 4200
+        assert ov["c2"]["volume_24hr"] == 0               # multi-only market kept
+
 
 class TestDisplaySpread:
     def _opp(self, max_spread):

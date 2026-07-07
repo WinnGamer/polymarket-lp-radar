@@ -317,32 +317,22 @@ class Polymarket:
             seen_cursors.add(cursor)
         return out
 
-    async def fetch_rewards_overlay(self) -> dict[str, dict[str, Any]]:
-        """Best-effort map ``condition_id -> raw rewards record`` from the rich
-        ``/rewards/markets`` endpoint (total pool, market_competitiveness,
-        remaining budget) — the fields ``/sampling-markets`` lacks.
+    async def _fetch_overlay_source(self, path: str) -> dict[str, dict[str, Any]]:
+        """Fetch one cursor-paginated rewards endpoint into ``condition_id -> record``.
 
-        This is an *overlay*: ``/sampling-markets`` stays the canonical market
-        list (it alone carries tags + end_date_iso, which we need for the
-        category filter and horizon weighting). On ANY failure this returns
-        ``{}`` so the scan falls back to native-pool-only behaviour unchanged.
-
-        NOTE: the exact request shape (path/params/pagination) of this endpoint
-        could not be verified from the build environment (live API blocked by
-        egress policy). It is written defensively and must be confirmed against
-        a live response — see docs/polymarket-api-facts.md "Open Questions".
+        Tolerant of both ``{"data":[...]}`` and a bare list, and of a missing
+        cursor (single page). Any failure yields whatever was gathered so far.
         """
         out: dict[str, dict[str, Any]] = {}
         cursor = ""
         seen: set[str] = set()
         try:
             for _ in range(50):  # hard cap so an unexpected shape can't loop forever
-                r = await self._get(f"{config.CLOB}/rewards/markets/current",
+                r = await self._get(f"{config.CLOB}{path}",
                                     params={"next_cursor": cursor} if cursor else None)
                 if r.status_code != 200:
                     break
                 j = r.json()
-                # Tolerate both {"data":[...]} and a bare list response.
                 rows = j.get("data") if isinstance(j, dict) else j
                 for rec in rows or []:
                     cid = str(rec.get("condition_id") or "")
@@ -353,8 +343,35 @@ class Polymarket:
                     break
                 seen.add(cursor)
         except (httpx.HTTPError, ValueError, AttributeError):
-            return out
+            pass
         return out
+
+    async def fetch_rewards_overlay(self) -> dict[str, dict[str, Any]]:
+        """Best-effort map ``condition_id -> enrichment record`` — the reward
+        fields ``/sampling-markets`` lacks. Merges TWO verified endpoints
+        (shapes confirmed live 2026-07-07):
+
+        * ``/rewards/markets/current`` — authoritative ``native_daily_rate`` /
+          ``total_daily_rate`` (sponsored-aware pool). Lacks competitiveness/volume.
+        * ``/rewards/markets/multi`` — ``market_competitiveness`` + ``volume_24hr``
+          (+ live ``spread``), which ``/current`` doesn't carry. Merged onto the
+          same ``condition_id`` (only the enrichment fields, so it never clobbers
+          the /current pool).
+
+        This is an *overlay*: ``/sampling-markets`` stays the canonical market
+        list (it alone carries tags + end_date_iso). On ANY failure the relevant
+        source just yields ``{}`` and the scan degrades to native-pool behaviour.
+        """
+        combined = await self._fetch_overlay_source("/rewards/markets/current")
+        # /multi adds the fields /current lacks; attach only those so a market's
+        # /current pool record is never overwritten.
+        multi = await self._fetch_overlay_source("/rewards/markets/multi")
+        for cid, rec in multi.items():
+            target = combined.setdefault(cid, {"condition_id": cid})
+            for k in ("market_competitiveness", "volume_24hr", "spread"):
+                if k in rec:
+                    target[k] = rec[k]
+        return combined
 
     async def event_info(self, market_slug: str) -> tuple[str, str]:
         """Return (event_title, event_slug) for a market, via the Gamma API.

@@ -50,6 +50,12 @@ Critical for PAID phase: placing and immediately cancelling an order earns nothi
 
 **Open question:** Does `rewards_daily_rate` in `/sampling-markets` equal `native_daily_rate` or `total_daily_rate`? Needs empirical check on a live sponsored market.
 
+**VERIFIED LIVE (2026-07-07, from the droplet):**
+- `GET /rewards/markets/current` → **HTTP 200**, `{"data":[{condition_id, rewards_config[], rewards_max_spread, rewards_min_size, native_daily_rate, total_daily_rate}, …]}`. Confirms `native_daily_rate` / `total_daily_rate` field names (both == in current data → no active sponsors on those markets). **Lacks** `market_competitiveness` and `volume_24hr`.
+- `GET /rewards/markets/multi` → **HTTP 200**, richer per-market: `condition_id, market_slug, question, market_competitiveness, rewards_config[], spread, tokens[], volume_24hr (e.g. 303.40), event_slug, one_day_price_change, end_date`. This is the source for **`market_competitiveness`** and **`volume_24hr`**. (Returns a broader set incl. non-reward markets, `rewards_config:[]`.)
+- `GET /rewards/markets` → **HTTP 405** (wrong method).
+- **Implemented:** `fetch_rewards_overlay` now fetches BOTH and merges by `condition_id` — pool from `/current`, competitiveness+volume from `/multi`. The overlay shape is no longer a guess.
+
 ---
 
 ## market_competitiveness Field
@@ -262,13 +268,11 @@ The detector now consumes these facts as follows:
 - **`neg_risk`** is captured from `/sampling-markets` (unused until PAID phase
   order routing).
 
-⚠️ **Needs one live verification** (run from a session that can reach the API —
-e.g. local Claude Code or the droplet): the exact request shape of
-`/rewards/markets` (path / params / pagination) was guessed defensively because
-the build environment blocks the live API. Confirm the response shape and that
-`condition_id`, `total_daily_rate`, `market_competitiveness`, and
-`remaining_reward_amount` are the real field names; adjust `fetch_rewards_overlay`
-/ `apply_rewards_overlay` if they differ.
+✅ **VERIFIED LIVE (2026-07-07).** The overlay shapes were confirmed from the
+droplet (see "VERIFIED LIVE" above): `/current` gives `native_daily_rate` /
+`total_daily_rate`; `/multi` gives `market_competitiveness` + `volume_24hr`.
+`fetch_rewards_overlay` now merges both. Field names match `apply_rewards_overlay`.
+(`remaining_reward_amount` not seen on either — remains best-effort/None, harmless.)
 
 ## Open Questions
 
