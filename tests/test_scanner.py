@@ -557,6 +557,32 @@ def _make_pm(markets=None, comp=None):
 
 
 @pytest.mark.asyncio
+async def test_overlay_cache_reuses_within_ttl(monkeypatch):
+    # The overlay is slow (sorted /multi ~2.8s/page), so it's cached on its own
+    # TTL and reused across the frequent market refreshes instead of re-fetched.
+    import app.scanner as sc
+    sc._cached_overlay = {}
+    sc._cache_overlay_ts = 0.0
+    monkeypatch.setattr(config, "OVERLAY_TTL_SEC", 900)
+    calls = {"n": 0}
+
+    async def fake_overlay():
+        calls["n"] += 1
+        return {"c1": {"total_daily_rate": 5}}
+
+    pm = MagicMock()
+    pm.fetch_rewards_overlay = fake_overlay
+    o1 = await sc._get_overlay(pm)
+    o2 = await sc._get_overlay(pm)                 # within TTL → no re-fetch
+    assert calls["n"] == 1 and o1 == o2 == {"c1": {"total_daily_rate": 5}}
+    sc._cache_overlay_ts -= 1000                   # force stale
+    await sc._get_overlay(pm)
+    assert calls["n"] == 2
+    sc._cached_overlay = {}                         # don't leak into other tests
+    sc._cache_overlay_ts = 0.0
+
+
+@pytest.mark.asyncio
 async def test_scan_returns_empty_when_no_markets():
     import app.scanner as sc
     sc._cached_markets = []

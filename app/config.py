@@ -134,6 +134,12 @@ OVERLAY_MULTI_MAX_PAGES = int(os.environ.get("OVERLAY_MULTI_MAX_PAGES", "20"))
 # stop early and return whatever we gathered. Partial overlay is safe: unknown
 # volume → guard no-op, unfetched pool → native-pool fallback.
 OVERLAY_TIME_BUDGET_SEC = float(os.environ.get("OVERLAY_TIME_BUDGET_SEC", "20"))
+# The overlay (pool / volume / competitiveness) changes SLOWLY and is expensive
+# to fetch (sorted /multi is ~2.8s/page). So it's cached separately from the
+# fast market cache and only re-fetched this often — the frequent ~SCAN_INTERVAL
+# market refreshes reuse it instead of paying the overlay cost every time. Last
+# good overlay is kept if a refresh returns empty.
+OVERLAY_TTL_SEC = int(os.environ.get("OVERLAY_TTL_SEC", "900"))  # 15 min
 
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.

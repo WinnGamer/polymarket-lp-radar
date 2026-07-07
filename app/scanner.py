@@ -447,6 +447,31 @@ _cache_competition: dict[str, float | None] = {}  # token_id -> competition
 _cache_ts: float = 0.0
 _cache_lock: asyncio.Lock | None = None
 
+# Overlay cache (pool / volume / competitiveness) — refreshed on its OWN slow TTL
+# (OVERLAY_TTL_SEC), separate from the fast market cache, because the sorted
+# /multi fetch is expensive (~2.8s/page). Most market refreshes reuse this.
+_cached_overlay: dict[str, dict] = {}
+_cache_overlay_ts: float = 0.0
+
+
+async def _get_overlay(pm: Polymarket) -> dict[str, dict]:
+    """Return the rewards overlay, re-fetching only when older than the TTL.
+
+    Keeps the last good overlay if a refresh yields nothing, so a transient
+    empty/slow fetch never wipes the pool/volume enrichment.
+    """
+    global _cached_overlay, _cache_overlay_ts
+    stale = time.monotonic() - _cache_overlay_ts > config.OVERLAY_TTL_SEC
+    if stale or not _cached_overlay:
+        ov = await pm.fetch_rewards_overlay()
+        if ov:
+            _cached_overlay = ov
+            _cache_overlay_ts = time.monotonic()
+        elif stale:
+            # nothing came back but we tried — avoid hammering until next TTL
+            _cache_overlay_ts = time.monotonic()
+    return _cached_overlay
+
 # Pre-rated opportunity list — built once per cache generation, shared across
 # all users in the same alert tick. See scan_rated() / filter_opportunities().
 _rated_opps: list["Opportunity"] = []
@@ -473,7 +498,7 @@ async def _refresh_cache(pm: Polymarket) -> None:
     # Overlay the richer /rewards/markets data (total pool incl. sponsors,
     # Polymarket's own competitiveness score, remaining budget) onto each
     # market. Best-effort: an empty overlay leaves native-pool behaviour intact.
-    overlay = await pm.fetch_rewards_overlay()
+    overlay = await _get_overlay(pm)  # slow, so cached on its own TTL
     if overlay:
         for m in markets:
             rec = overlay.get(m.condition_id)
