@@ -46,6 +46,29 @@ every minute, and the healthcheck flags the container unhealthy (visible in
 `docker ps`) if that file goes stale — catching a hung event loop that
 `restart: always` alone would miss.
 
+### Down-alerts to the admin (two layers)
+
+So a crash/hang isn't only visible in `docker ps`, the admin gets pinged:
+
+1. **Startup ping (in-app).** On boot the bot sends `🟢 LP Radar online` to
+   `ADMIN_CHAT_ID`. Since `restart: always` + the healthcheck bring it back
+   after a crash/hang, an *unexpected* online ping means it went down and
+   recovered. Zero setup — just needs `ADMIN_CHAT_ID` in `.env`.
+
+2. **External watchdog (`scripts/watchdog.sh`).** Covers the case the bot can't
+   report itself (fully down/hung): a cron job *outside* the container watches
+   the heartbeat file's freshness and Telegram-pings the admin (using the bot
+   token from `.env`) on a down↔up transition. Install once on the droplet:
+
+   ```bash
+   chmod +x /opt/lp-radar/scripts/watchdog.sh
+   ( crontab -l 2>/dev/null; echo '*/2 * * * * /opt/lp-radar/scripts/watchdog.sh' ) | crontab -
+   ```
+
+   Test: `docker compose stop`, wait ~5 min → expect a 🔴 ping, then
+   `docker compose start` → a 🟢 recovered ping. If the named-volume path
+   differs, override `HEARTBEAT=…` in the crontab line (see the script header).
+
 ## 5b. Automatic deploys (CI/CD)
 
 Pushes to `main` deploy automatically via GitHub Actions

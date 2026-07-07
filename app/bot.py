@@ -1036,6 +1036,18 @@ async def _post_init(app: Application) -> None:
         BotCommand("help", "How it works"),
     ])
     log.info("DB initialised, commands published")
+    # Ping the admin on startup. `restart: always` + the healthcheck bring the
+    # bot back after a crash/hang, so an UNEXPECTED "online" ping is the signal
+    # that it went down and recovered. Best-effort — never block startup on it.
+    if config.ADMIN_CHAT_ID:
+        try:
+            await app.bot.send_message(
+                config.ADMIN_CHAT_ID,
+                f"🟢 <b>LP Radar online</b> — started {time.strftime('%H:%M:%S UTC', time.gmtime())}."
+                " (An unexpected ping = it restarted after a crash/hang.)",
+                parse_mode=ParseMode.HTML)
+        except Exception:  # noqa: BLE001 — a failed ping must not stop the bot
+            log.warning("admin startup ping failed", exc_info=True)
 
 
 def _board_sig(opps: list[Opportunity]) -> str:
