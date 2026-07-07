@@ -120,6 +120,14 @@ BOOK_SPREAD_WARN_CENTS = float(os.environ.get("BOOK_SPREAD_WARN_CENTS", "15"))
 # overlay — see fetch_rewards_overlay; gated on that being verified live.)
 VOLUME_FULL_USD = float(os.environ.get("VOLUME_FULL_USD", "1000"))
 VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
+# `/rewards/markets/multi` (source of volume + competitiveness) is the FULL
+# market list — tens of thousands, 100/page — so we can't paginate it whole.
+# Instead we fetch it sorted by volume ASCENDING and stop once a page clears
+# VOLUME_FULL_USD (beyond that the guard gives full credit anyway, so the exact
+# number is irrelevant). This caps the pages: covers the lowest-volume markets
+# (the guard's actual targets) cheaply. Safety bound on pages if the threshold
+# is never reached.
+OVERLAY_MULTI_MAX_PAGES = int(os.environ.get("OVERLAY_MULTI_MAX_PAGES", "20"))
 
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.

@@ -46,7 +46,11 @@ Critical for PAID phase: placing and immediately cancelling an order earns nothi
 
 **Impact:** For sponsored markets (e.g. World Cup), our `pool` from `/sampling-markets` understates the real reward. The `earning` component of the rating should use `total_daily_rate`.
 
-**`volume_24hr` (2026-07-07):** now parsed by `apply_rewards_overlay` (best-effort: `volume_24hr` / `volume24hr` / `volume_24h`) onto `Market.volume_24hr` and consumed by `scanner.volume_quality` — a rating guard that sinks barely-traded markets (the zero-volume fake-S trap). It is **gated on the overlay being verified live**: if the overlay is empty in prod, volume stays None and the guard is a safe no-op. Confirm the real field name when verifying the overlay shape (it may live on `/rewards/markets/multi` rather than `/current` — if so, either that field is added to `/current` or the overlay endpoint is switched).
+**`volume_24hr` (2026-07-07):** parsed by `apply_rewards_overlay` onto `Market.volume_24hr` and consumed by `scanner.volume_quality` (sinks barely-traded markets — the zero-volume fake-S trap).
+
+**`/rewards/markets/multi` pagination — VERIFIED (2026-07-07, droplet):**
+- Both `/current` and `/multi` cursor-paginate via `next_cursor` (base64 of the offset), but page size differs: **`/current` = 500/page** (reward-only → ~14 pages, terminates), **`/multi` = 100/page** and is the **FULL market list** (non-reward included → tens of thousands of markets, does NOT terminate in a sane page budget). A `limit` param is **ignored** (always 100).
+- ⇒ We do NOT paginate `/multi` whole. `_fetch_low_volume_overlay` fetches it **sorted by volume ascending** — working param is **`order_by=volume_24hr` + `ascending=true`** (NOT `order=`/`sort_by=`, those are ignored) — and **stops once a page's max volume clears `VOLUME_FULL_USD`** (above that the guard gives full credit regardless). So we cover the lowest-volume markets (the guard's targets) in a handful of pages. Side effect: `market_competitiveness` is populated only for low-volume markets (it's logged, not rated — acceptable).
 
 **Open question:** Does `rewards_daily_rate` in `/sampling-markets` equal `native_daily_rate` or `total_daily_rate`? Needs empirical check on a live sponsored market.
 

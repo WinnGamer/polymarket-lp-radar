@@ -346,27 +346,77 @@ class Polymarket:
             pass
         return out
 
+    async def _fetch_low_volume_overlay(self) -> dict[str, dict[str, Any]]:
+        """Fetch ``/rewards/markets/multi`` sorted by volume ASCENDING, stopping
+        once a page clears ``VOLUME_FULL_USD``.
+
+        ``/multi`` is the FULL market list (tens of thousands, 100/page), so a
+        blind full pagination is far too heavy (it blocked the cache refresh).
+        But we only NEED volume for markets below the guard's full-credit
+        threshold — above it the guard returns 1.0 whether the volume is known
+        or not. Sorted ascending (verified param `order_by=volume_24hr` +
+        `ascending=true`, 2026-07-07), the zero/low-volume markets — the guard's
+        actual targets — come first, so a handful of pages covers them; once a
+        page's max volume clears the threshold, every later market is above it
+        too and we stop. Bounded by ``OVERLAY_MULTI_MAX_PAGES`` as a safety net.
+        """
+        out: dict[str, dict[str, Any]] = {}
+        cursor = ""
+        seen: set[str] = set()
+        stop_at = config.VOLUME_FULL_USD
+        try:
+            for _ in range(max(1, config.OVERLAY_MULTI_MAX_PAGES)):
+                params: dict[str, Any] = {"order_by": "volume_24hr",
+                                          "ascending": "true"}
+                if cursor:
+                    params["next_cursor"] = cursor
+                r = await self._get(f"{config.CLOB}/rewards/markets/multi",
+                                    params=params)
+                if r.status_code != 200:
+                    break
+                j = r.json()
+                rows = j.get("data") if isinstance(j, dict) else j
+                page_max_vol = 0.0
+                for rec in rows or []:
+                    cid = str(rec.get("condition_id") or "")
+                    if cid:
+                        out[cid] = rec
+                    page_max_vol = max(page_max_vol,
+                                       _safe_float(rec.get("volume_24hr")) or 0.0)
+                # Ascending order → once this page's top volume clears the
+                # threshold, every remaining market is above it. Nothing left
+                # worth fetching (the guard gives them full credit anyway).
+                if stop_at > 0 and page_max_vol >= stop_at:
+                    break
+                cursor = (j.get("next_cursor") or "") if isinstance(j, dict) else ""
+                if not cursor or cursor == "LTE=" or cursor in seen:
+                    break
+                seen.add(cursor)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
+        return out
+
     async def fetch_rewards_overlay(self) -> dict[str, dict[str, Any]]:
         """Best-effort map ``condition_id -> enrichment record`` — the reward
         fields ``/sampling-markets`` lacks. Merges TWO verified endpoints
         (shapes confirmed live 2026-07-07):
 
         * ``/rewards/markets/current`` — authoritative ``native_daily_rate`` /
-          ``total_daily_rate`` (sponsored-aware pool). Lacks competitiveness/volume.
-        * ``/rewards/markets/multi`` — ``market_competitiveness`` + ``volume_24hr``
-          (+ live ``spread``), which ``/current`` doesn't carry. Merged onto the
-          same ``condition_id`` (only the enrichment fields, so it never clobbers
-          the /current pool).
+          ``total_daily_rate`` (sponsored-aware pool), reward-only so it
+          paginates to the end (~14 pages of 500).
+        * ``/rewards/markets/multi`` — ``market_competitiveness`` + ``volume_24hr``,
+          fetched low-volume-first with an early stop (see
+          :meth:`_fetch_low_volume_overlay`) since it's the full market list.
+          Merged onto the same ``condition_id`` (enrichment fields only, so it
+          never clobbers the /current pool).
 
-        This is an *overlay*: ``/sampling-markets`` stays the canonical market
-        list (it alone carries tags + end_date_iso). On ANY failure the relevant
-        source just yields ``{}`` and the scan degrades to native-pool behaviour.
+        On ANY failure the relevant source yields ``{}`` and the scan degrades
+        to native-pool behaviour. Note ``market_competitiveness`` is therefore
+        only populated for low-volume markets (fine — it's logged, not rated).
         """
         combined = await self._fetch_overlay_source("/rewards/markets/current")
-        # /multi adds the fields /current lacks; attach only those so a market's
-        # /current pool record is never overwritten.
-        multi = await self._fetch_overlay_source("/rewards/markets/multi")
-        for cid, rec in multi.items():
+        low_vol = await self._fetch_low_volume_overlay()
+        for cid, rec in low_vol.items():
             target = combined.setdefault(cid, {"condition_id": cid})
             for k in ("market_competitiveness", "volume_24hr", "spread"):
                 if k in rec:

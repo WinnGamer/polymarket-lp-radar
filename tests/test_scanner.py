@@ -468,26 +468,61 @@ class TestVolumeGuard:
 
     @pytest.mark.asyncio
     async def test_overlay_merges_current_pool_with_multi_volume(self):
-        # /current gives the pool; /multi adds competitiveness + volume. The two
-        # must merge onto the same condition_id (verified live shapes 2026-07-07).
+        # /current gives the pool; the low-volume /multi pass adds competitiveness
+        # + volume. The two must merge onto the same condition_id (verified live
+        # shapes 2026-07-07). /multi is fetched via _fetch_low_volume_overlay.
         from app.polymarket import Polymarket
         pm = Polymarket()
 
-        async def fake_source(path):
-            if path.endswith("/current"):
-                return {"c1": {"condition_id": "c1", "total_daily_rate": 100,
-                               "native_daily_rate": 100}}
+        async def fake_current(path):
+            return {"c1": {"condition_id": "c1", "total_daily_rate": 100,
+                           "native_daily_rate": 100}}
+
+        async def fake_low_vol():
             return {"c1": {"condition_id": "c1", "market_competitiveness": 5,
                            "volume_24hr": 4200},
                     "c2": {"condition_id": "c2", "volume_24hr": 0}}
 
-        pm._fetch_overlay_source = fake_source
+        pm._fetch_overlay_source = fake_current
+        pm._fetch_low_volume_overlay = fake_low_vol
         ov = await pm.fetch_rewards_overlay()
         await pm.aclose()
         assert ov["c1"]["total_daily_rate"] == 100        # pool kept from /current
         assert ov["c1"]["market_competitiveness"] == 5    # enriched from /multi
         assert ov["c1"]["volume_24hr"] == 4200
         assert ov["c2"]["volume_24hr"] == 0               # multi-only market kept
+
+    @pytest.mark.asyncio
+    async def test_low_volume_overlay_stops_at_threshold(self, monkeypatch):
+        # /multi is fetched volume-ascending; once a page clears VOLUME_FULL_USD
+        # we stop (later markets are all above the threshold → guard gives full
+        # credit regardless), so we never paginate the whole huge list.
+        import types
+        from app import config
+        from app.polymarket import Polymarket
+        monkeypatch.setattr(config, "VOLUME_FULL_USD", 1000.0)
+        monkeypatch.setattr(config, "OVERLAY_MULTI_MAX_PAGES", 10)
+        pm = Polymarket()
+        pages = [
+            {"data": [{"condition_id": "a", "volume_24hr": 0},
+                      {"condition_id": "b", "volume_24hr": 50}], "next_cursor": "p1"},
+            {"data": [{"condition_id": "c", "volume_24hr": 900},
+                      {"condition_id": "d", "volume_24hr": 1500}], "next_cursor": "p2"},
+            {"data": [{"condition_id": "e", "volume_24hr": 9000}], "next_cursor": ""},
+        ]
+        calls = {"n": 0}
+
+        async def fake_get(url, params=None, attempts=3):
+            i = calls["n"]
+            calls["n"] += 1
+            return types.SimpleNamespace(status_code=200, json=lambda: pages[i])
+
+        pm._get = fake_get
+        out = await pm._fetch_low_volume_overlay()
+        await pm.aclose()
+        assert calls["n"] == 2                     # stopped after the page that cleared $1000
+        assert set(out) == {"a", "b", "c", "d"}    # page-3 (all high-vol) never fetched
+        assert "e" not in out
 
 
 class TestDisplaySpread:
