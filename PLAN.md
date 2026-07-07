@@ -333,9 +333,10 @@ Free делает то же сканирование, но вместо пост
 ### Фаза 1 — Детектор-алертер (бета) ✅ DONE (2026-06-17)
 - [x] CLOB `/sampling-markets`: тянуть рынки и reward pools.
 - [x] Движок фильтров (min_shares, min_lp_pool, max_spread, price_range, term, top_n) + пресеты.
-- [x] Расчёт конкуренции (orderbook `/book`), скоринг и ранжирование.
-- [x] Telegram-бот: `/start`, `/filters`, `/presets`, `/scan`, алерты с дедупом, панельный UX.
-- [x] Деплой 24/7 на DigitalOcean (Docker).
+- [x] Расчёт конкуренции (orderbook батч `POST /books`), скоринг и ранжирование.
+- [x] Telegram-бот: `/start`, `/filters`, `/presets`, `/scan`, алерты (self-updating board с дедупом), панельный UX.
+- [x] Деплой 24/7 на DigitalOcean (Docker), push-to-`main` авто-деплой.
+- [x] **Рейтинг-движок доведён:** 5-компонентный blend + гейты/гварды (payout-floor $1, price-centrality, dislocated-book, zero-volume), event-dedup, двухпроходное измерение книги, `max_competition`-фильтр, overlay (sponsored-пул + `market_competitiveness` + `volume_24hr` — форматы эндпоинтов подтверждены живьём 2026-07-07).
 
 ### Фаза 1.5 — Доступ и закрытие беты
 - [x] Инвайт-коды: таблица `invite_codes` в БД, `/start <код>`, `/admin invite|revoke|users`, `MAX_USERS`-кап. ✅ (в проде)
@@ -349,11 +350,12 @@ Free делает то же сканирование, но вместо пост
 - [ ] Risk manager v1: лимит капитала, kill-switch, `/panic`. Логи ордеров/fills. Техники — см. §4 компонент B.
 - [ ] Прогнать сутки на 1 рынке, замерить rewards vs fills.
 - [ ] Переход с SQLite на PostgreSQL.
+- [ ] Дашборд заработка: `/rewards` + `/earnings` (read-only Data API по адресу кошелька) + `/pnl` = net. См. §6.1 — реализуется вместе с авто-фармом.
 
 ### Фаза 3 — AI Advisor + мультирынок (после Фазы 2)
-- [ ] `/aikey`: pluggable LLM-провайдер, шифрование ключа. `/advice`.
+- [ ] `/aikey`: pluggable LLM-провайдер, шифрование ключа. `/advice` (краткий анализ) + `/fair` (независимая оценка цены YES/NO) — см. §5C, промпт-шаблон готов.
 - [ ] Мультирынок параллельно, аллокация капитала, inventory management.
-- [ ] Адаптивный `target_spread`. `/positions`, `/pnl`.
+- [ ] Адаптивный `target_spread`. `/positions`.
 
 ### Фаза 4 — Масштабирование
 - [ ] Мониторинг, авторестарт, дашборд. Масштабирование капитала по факту положительного net.
