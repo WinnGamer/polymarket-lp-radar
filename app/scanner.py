@@ -31,6 +31,13 @@ RATING_WEIGHTS = {
     "access": 0.09,
 }
 
+# Bump this whenever compute_rating's formula/guards/constants change. It's
+# logged with every scan_log snapshot so the offline analysis can tell which
+# rows were produced by which formula epoch — a rating change makes older rows a
+# different baseline, and mixing them would corrupt any calibration. Filter to
+# the latest version when tuning. Date = the day this formula epoch stabilised.
+RATING_FORMULA_VERSION = "2026-07-07"
+
 # Tier thresholds (score -> (grade, emoji)).
 RATING_TIERS = [
     (80.0, "S", "🔥"),

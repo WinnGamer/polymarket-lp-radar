@@ -40,7 +40,8 @@ from . import categories, config, db
 from .config import PRESETS
 from .polymarket import Polymarket
 from .scanner import (Opportunity, dedupe_by_event, enrich_events, rating_tier,
-                      scan, scan_fresh, scan_rated, filter_opportunities)
+                      scan, scan_fresh, scan_rated, filter_opportunities,
+                      RATING_FORMULA_VERSION)
 
 log = logging.getLogger("lpradar.bot")
 
@@ -1184,7 +1185,8 @@ async def log_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     rows = [
         (now, o.condition_id, o.rating, o.pool, o.competition,
          o.est_daily, o.price, o.min_size, o.max_spread, o.hours_to_close,
-         o.api_competition, o.remaining_reward)
+         o.api_competition, o.remaining_reward, o.volume_24hr,
+         RATING_FORMULA_VERSION)
         for o in opps[:config.LOG_TOP_N]
     ]
     try:

@@ -96,6 +96,8 @@ async def init() -> None:
         for ddl in (
             "ALTER TABLE scan_log ADD COLUMN api_competition REAL",
             "ALTER TABLE scan_log ADD COLUMN remaining_reward REAL",
+            "ALTER TABLE scan_log ADD COLUMN volume_24hr REAL",
+            "ALTER TABLE scan_log ADD COLUMN formula_version TEXT",
         ):
             try:
                 await db.execute(ddl)
@@ -363,7 +365,8 @@ async def list_invite_codes() -> list[tuple]:
 
 _SCAN_LOG_COLS = ("ts", "condition_id", "rating", "pool", "competition",
                   "est_daily", "price", "min_size", "max_spread", "hours_to_close",
-                  "api_competition", "remaining_reward")
+                  "api_competition", "remaining_reward", "volume_24hr",
+                  "formula_version")
 
 
 async def log_scan(rows: list[tuple]) -> None:

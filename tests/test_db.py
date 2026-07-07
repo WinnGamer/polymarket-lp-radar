@@ -15,9 +15,11 @@ def tmp_db(tmp_path, monkeypatch):
 
 
 def _row(ts, cid, rating=50.0, comp=10.0, htc=24.0):
-    # (ts, condition_id, rating, pool, competition, est_daily, price,
-    #  min_size, max_spread, hours_to_close, api_competition, remaining_reward)
-    return (ts, cid, rating, 100.0, comp, 20.0, 0.5, 250.0, 2.0, htc, 0.3, 500.0)
+    # matches _SCAN_LOG_COLS: (ts, condition_id, rating, pool, competition,
+    #  est_daily, price, min_size, max_spread, hours_to_close, api_competition,
+    #  remaining_reward, volume_24hr, formula_version)
+    return (ts, cid, rating, 100.0, comp, 20.0, 0.5, 250.0, 2.0, htc, 0.3, 500.0,
+            1500.0, "2026-07-07")
 
 
 class TestScanLog:

@@ -40,9 +40,13 @@ def main() -> None:
     if not os.path.exists(path):
         sys.exit(f"DB not found: {path}")
     con = sqlite3.connect(path)
+    # formula_version added 2026-07-07; tolerate older DBs that lack it.
+    has_ver = any(c[1] == "formula_version"
+                  for c in con.execute("PRAGMA table_info(scan_log)").fetchall())
+    ver_sel = "formula_version" if has_ver else "NULL"
     rows = con.execute(
-        "SELECT ts, condition_id, rating, pool, competition, est_daily, "
-        "hours_to_close FROM scan_log ORDER BY ts"
+        f"SELECT ts, condition_id, rating, pool, competition, est_daily, "
+        f"hours_to_close, {ver_sel} FROM scan_log ORDER BY ts"
     ).fetchall()
     if not rows:
         sys.exit("scan_log is empty — let the bot run a few snapshots first.")
@@ -52,6 +56,20 @@ def main() -> None:
     span_h = (t1 - t0) / 3600.0
     print(f"rows: {n}   span: {span_h:.1f}h   "
           f"distinct markets: {len({r[1] for r in rows})}")
+
+    # Formula epochs: a rating change makes older rows a different baseline.
+    # Calibrate on the LATEST version only — earlier rows used a different formula.
+    ver_counts: dict[str, int] = defaultdict(int)
+    for r in rows:
+        ver_counts[r[7] or "(pre-versioning)"] += 1
+    if len(ver_counts) > 1:
+        print("\n⚠️  multiple formula versions present — tune on the latest only:")
+        for v, c in sorted(ver_counts.items()):
+            print(f"    {v}: {c} rows")
+        latest = max((r[7] for r in rows if r[7]), default=None)
+        if latest:
+            rows = [r for r in rows if r[7] == latest]
+            print(f"→ analysing only the latest ({latest}): {len(rows)} rows")
 
     # rating distribution by tier
     by_tier: dict[str, int] = defaultdict(int)
