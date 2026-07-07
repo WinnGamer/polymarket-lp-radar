@@ -128,6 +128,12 @@ VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
 # (the guard's actual targets) cheaply. Safety bound on pages if the threshold
 # is never reached.
 OVERLAY_MULTI_MAX_PAGES = int(os.environ.get("OVERLAY_MULTI_MAX_PAGES", "20"))
+# Hard wall-clock budget for the WHOLE rewards overlay fetch (both sources).
+# The overlay runs inside the shared cache-refresh lock, so it must never block
+# scans for long — if the API is slow/rate-limited (429 backoffs stack up), we
+# stop early and return whatever we gathered. Partial overlay is safe: unknown
+# volume → guard no-op, unfetched pool → native-pool fallback.
+OVERLAY_TIME_BUDGET_SEC = float(os.environ.get("OVERLAY_TIME_BUDGET_SEC", "20"))
 
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.

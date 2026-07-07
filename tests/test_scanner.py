@@ -474,11 +474,11 @@ class TestVolumeGuard:
         from app.polymarket import Polymarket
         pm = Polymarket()
 
-        async def fake_current(path):
+        async def fake_current(path, deadline=None):
             return {"c1": {"condition_id": "c1", "total_daily_rate": 100,
                            "native_daily_rate": 100}}
 
-        async def fake_low_vol():
+        async def fake_low_vol(deadline=None):
             return {"c1": {"condition_id": "c1", "market_competitiveness": 5,
                            "volume_24hr": 4200},
                     "c2": {"condition_id": "c2", "volume_24hr": 0}}

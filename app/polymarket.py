@@ -317,17 +317,22 @@ class Polymarket:
             seen_cursors.add(cursor)
         return out
 
-    async def _fetch_overlay_source(self, path: str) -> dict[str, dict[str, Any]]:
+    async def _fetch_overlay_source(self, path: str,
+                                    deadline: float | None = None) -> dict[str, dict[str, Any]]:
         """Fetch one cursor-paginated rewards endpoint into ``condition_id -> record``.
 
         Tolerant of both ``{"data":[...]}`` and a bare list, and of a missing
         cursor (single page). Any failure yields whatever was gathered so far.
+        ``deadline`` (monotonic secs) caps wall-clock time — we stop early if the
+        API is slow/rate-limited rather than block the caller indefinitely.
         """
         out: dict[str, dict[str, Any]] = {}
         cursor = ""
         seen: set[str] = set()
         try:
             for _ in range(50):  # hard cap so an unexpected shape can't loop forever
+                if deadline is not None and time.monotonic() > deadline:
+                    break
                 r = await self._get(f"{config.CLOB}{path}",
                                     params={"next_cursor": cursor} if cursor else None)
                 if r.status_code != 200:
@@ -346,7 +351,7 @@ class Polymarket:
             pass
         return out
 
-    async def _fetch_low_volume_overlay(self) -> dict[str, dict[str, Any]]:
+    async def _fetch_low_volume_overlay(self, deadline: float | None = None) -> dict[str, dict[str, Any]]:
         """Fetch ``/rewards/markets/multi`` sorted by volume ASCENDING, stopping
         once a page clears ``VOLUME_FULL_USD``.
 
@@ -366,6 +371,8 @@ class Polymarket:
         stop_at = config.VOLUME_FULL_USD
         try:
             for _ in range(max(1, config.OVERLAY_MULTI_MAX_PAGES)):
+                if deadline is not None and time.monotonic() > deadline:
+                    break
                 params: dict[str, Any] = {"order_by": "volume_24hr",
                                           "ascending": "true"}
                 if cursor:
@@ -414,8 +421,10 @@ class Polymarket:
         to native-pool behaviour. Note ``market_competitiveness`` is therefore
         only populated for low-volume markets (fine — it's logged, not rated).
         """
-        combined = await self._fetch_overlay_source("/rewards/markets/current")
-        low_vol = await self._fetch_low_volume_overlay()
+        deadline = time.monotonic() + config.OVERLAY_TIME_BUDGET_SEC
+        combined = await self._fetch_overlay_source(
+            "/rewards/markets/current", deadline=deadline)
+        low_vol = await self._fetch_low_volume_overlay(deadline=deadline)
         for cid, rec in low_vol.items():
             target = combined.setdefault(cid, {"condition_id": cid})
             for k in ("market_competitiveness", "volume_24hr", "spread"):
