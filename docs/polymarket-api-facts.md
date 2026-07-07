@@ -46,6 +46,8 @@ Critical for PAID phase: placing and immediately cancelling an order earns nothi
 
 **Impact:** For sponsored markets (e.g. World Cup), our `pool` from `/sampling-markets` understates the real reward. The `earning` component of the rating should use `total_daily_rate`.
 
+**`volume_24hr` (2026-07-07):** now parsed by `apply_rewards_overlay` (best-effort: `volume_24hr` / `volume24hr` / `volume_24h`) onto `Market.volume_24hr` and consumed by `scanner.volume_quality` — a rating guard that sinks barely-traded markets (the zero-volume fake-S trap). It is **gated on the overlay being verified live**: if the overlay is empty in prod, volume stays None and the guard is a safe no-op. Confirm the real field name when verifying the overlay shape (it may live on `/rewards/markets/multi` rather than `/current` — if so, either that field is added to `/current` or the overlay endpoint is switched).
+
 **Open question:** Does `rewards_daily_rate` in `/sampling-markets` equal `native_daily_rate` or `total_daily_rate`? Needs empirical check on a live sponsored market.
 
 ---

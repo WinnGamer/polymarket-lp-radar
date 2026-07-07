@@ -424,6 +424,49 @@ class TestBookSpreadGuard:
         assert a == b
 
 
+class TestVolumeGuard:
+    """A barely-traded market has no real price discovery, so its rating inputs
+    are noise — the guard sinks it until it has some 24h volume. Unknown volume
+    is a safe no-op (e.g. rewards overlay unavailable)."""
+
+    def test_unknown_volume_no_penalty(self):
+        from app.scanner import volume_quality
+        assert volume_quality(None) == 1.0
+
+    def test_full_credit_above_threshold(self):
+        from app.scanner import volume_quality
+        assert volume_quality(config.VOLUME_FULL_USD) == 1.0
+        assert volume_quality(1e9) == 1.0
+
+    def test_floor_at_zero_volume(self):
+        from app.scanner import volume_quality
+        assert volume_quality(0.0) == config.VOLUME_MIN_PENALTY
+
+    def test_ramps_between(self):
+        from app.scanner import volume_quality
+        mid = volume_quality(config.VOLUME_FULL_USD / 2.0)
+        assert config.VOLUME_MIN_PENALTY < mid < 1.0
+
+    def test_zero_volume_rates_below_traded(self):
+        end = time.time() + 14 * 86400
+        fresh = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end, volume_24hr=0.0)
+        traded = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end, volume_24hr=5000.0)
+        assert fresh < traded
+
+    def test_unknown_volume_matches_no_arg(self):
+        end = time.time() + 14 * 86400
+        a = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end, volume_24hr=None)
+        b = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end)  # default None
+        assert a == b
+
+    def test_overlay_parses_volume(self):
+        from app.polymarket import Market, apply_rewards_overlay
+        m = Market(condition_id="c", question="q", slug="s", pool=10.0,
+                   max_spread=3.0, min_size=50.0, price=0.5, token_id_yes="t")
+        apply_rewards_overlay(m, {"volume_24hr": "4200.5"})
+        assert m.volume_24hr == 4200.5
+
+
 class TestDisplaySpread:
     def _opp(self, max_spread):
         return Opportunity(

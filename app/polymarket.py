@@ -46,6 +46,7 @@ class Market:
     total_pool: float = 0.0        # native + sponsored daily rate; 0 → fall back to pool
     api_competition: float | None = None  # Polymarket's market_competitiveness score
     remaining_reward: float | None = None  # remaining budget (fixed-budget programs)
+    volume_24hr: float | None = None  # 24h traded volume USD (from rewards overlay; None=unknown)
     # Live top-of-book spread (best_ask-best_bid, price units), set during the
     # competition pass from the same book fetch. None = book not fetched/one side
     # empty. Display-only (the actual market spread, NOT the reward max_spread).
@@ -220,6 +221,16 @@ def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
         rem = _safe_float(data.get("remaining_reward"))
     if rem is not None:
         m.remaining_reward = rem
+
+    # 24h traded volume — the zero-volume-trap signal (see scanner.volume_quality).
+    # Field name unconfirmed against the live overlay; try the likely variants.
+    vol = _safe_float(data.get("volume_24hr"))
+    if vol is None:
+        vol = _safe_float(data.get("volume24hr"))
+    if vol is None:
+        vol = _safe_float(data.get("volume_24h"))
+    if vol is not None:
+        m.volume_24hr = vol
 
 
 class Polymarket:

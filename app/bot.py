@@ -110,7 +110,9 @@ HELP_TEXT = (
     "⚖️ ≈50/50 markets favoured over extremes (a longshot / near-certainty "
     "sits by the 0/1 edge where a resolution gap wipes your position).\n"
     "⚠️ Closing soon → penalised (little time to earn).\n"
-    "⚠️ Cut under $1/day → pays $0, rating crushed to zero.\n\n"
+    "⚠️ Cut under $1/day → pays $0, rating crushed to zero.\n"
+    "⚠️ Untrustworthy markets sunk → a wildly wide book (dislocated / likely "
+    "already-resolved) or almost no 24h volume (no real price yet).\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
     "• ⭐ <b>Min rating</b> — hide markets below a tier\n"

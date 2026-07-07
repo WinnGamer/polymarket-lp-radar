@@ -140,11 +140,35 @@ def book_spread_quality(book_spread: float | None) -> float:
     return 1.0 - frac * (1.0 - floor)
 
 
+def volume_quality(volume_24hr: float | None) -> float:
+    """0..1 multiplier that distrusts the rating on markets that barely trade.
+
+    A market with little/no 24h volume has no real price discovery: its snapshot
+    price and thin book are unreliable, so the competition/price/book signals the
+    rating rests on are noise. Rather than let a fresh, untraded market post a
+    fake S, haircut it until it has some volume: floor ``VOLUME_MIN_PENALTY`` at
+    $0 traded, ramping linearly to full credit by ``VOLUME_FULL_USD``.
+
+    Unknown volume (None — e.g. the rewards overlay is unavailable, so we simply
+    don't have the figure) is left untouched (returns 1.0), so the guard is a
+    safe no-op until real volume data flows in. ``VOLUME_FULL_USD`` ≤ 0 disables.
+    """
+    if volume_24hr is None:
+        return 1.0
+    full = config.VOLUME_FULL_USD
+    if full <= 0:
+        return 1.0
+    floor = config.VOLUME_MIN_PENALTY
+    frac = min(max(volume_24hr, 0.0) / full, 1.0)
+    return floor + frac * (1.0 - floor)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
                    end_date: float = 0.0,
-                   book_spread: float | None = None) -> float:
+                   book_spread: float | None = None,
+                   volume_24hr: float | None = None) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
@@ -156,6 +180,10 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     dislocated-book guard (``book_spread_quality``) that crushes markets whose
     two sides are grossly far apart — the effectively-resolved / un-quotable
     trap. None (one-sided / unmeasured book) is left untouched.
+
+    ``volume_24hr`` drives a zero-volume guard (``volume_quality``) that
+    distrusts markets which have barely traded (unreliable price/book → fake
+    ratings). None (unknown volume) is left untouched.
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -214,6 +242,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # Dislocated-book guard: crush markets whose live spread is grossly wide
     # (effectively-resolved / un-quotable traps) — see book_spread_quality.
     score *= book_spread_quality(book_spread)
+    # Zero-volume guard: distrust the rating on markets that have barely traded
+    # (no real price discovery → the inputs are noise) — see volume_quality.
+    score *= volume_quality(volume_24hr)
     return round(100.0 * score, 1)
 
 
@@ -248,6 +279,7 @@ class Opportunity:
     remaining_reward: float | None = None  # remaining budget, fixed-budget programs
     book_spread: float | None = None  # live top-of-book spread, price units (display-only)
     book_state: str | None = None  # two_sided/bid_only/ask_only/empty (None=not fetched)
+    volume_24hr: float | None = None  # 24h traded volume USD (None=unknown; drives volume guard)
 
     @property
     def hours_to_close(self) -> float | None:
@@ -523,14 +555,15 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         price=m.price,
         competition=comp,
         est_daily=est,
-        rating=compute_rating(pool, est, m.min_size, m.price,
-                              m.max_spread, comp, m.end_date, m.book_spread),
+        rating=compute_rating(pool, est, m.min_size, m.price, m.max_spread,
+                              comp, m.end_date, m.book_spread, m.volume_24hr),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
         remaining_reward=m.remaining_reward,
         book_spread=m.book_spread,
         book_state=m.book_state,
+        volume_24hr=m.volume_24hr,
     )
 
 
@@ -580,7 +613,7 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread)
+                                      m.book_spread, m.volume_24hr)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -699,7 +732,7 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread)
+                                      m.book_spread, m.volume_24hr)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

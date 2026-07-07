@@ -107,6 +107,20 @@ BOOK_SPREAD_BAD_CENTS = float(os.environ.get("BOOK_SPREAD_BAD_CENTS", "30"))
 BOOK_SPREAD_MAX_PENALTY = float(os.environ.get("BOOK_SPREAD_MAX_PENALTY", "0.30"))
 BOOK_SPREAD_WARN_CENTS = float(os.environ.get("BOOK_SPREAD_WARN_CENTS", "15"))
 
+# --- zero-volume guard: distrust the rating on markets that haven't traded ---
+# A brand-new market has no real price discovery — its snapshot price and thin
+# book are unreliable, so the competition/price/book signals the rating rests on
+# are noise, and a fresh untraded market can post a fake S. 24h volume is the
+# cleanest "is this market real yet" proxy. compute_rating multiplies the score
+# by a 0..1 factor (scanner.volume_quality): floor VOLUME_MIN_PENALTY at $0
+# traded, ramping to full credit by VOLUME_FULL_USD. Only applies when volume is
+# KNOWN — unknown (None, e.g. the rewards overlay unavailable) is left untouched,
+# so the guard is a safe no-op until volume actually flows in. VOLUME_FULL_USD=0
+# disables it. Guesses pending scan_log tuning. (Volume comes from the rewards
+# overlay — see fetch_rewards_overlay; gated on that being verified live.)
+VOLUME_FULL_USD = float(os.environ.get("VOLUME_FULL_USD", "1000"))
+VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
+
 # Competition level thresholds (multiples of min_size) for the UI label.
 # Maps to Polymarket's own "Comp." labels: Low / Mild / Medium / High / Intense.
 # Thresholds are relative to min_size so they scale naturally across markets
