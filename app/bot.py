@@ -112,8 +112,10 @@ HELP_TEXT = (
     "sits by the 0/1 edge where a resolution gap wipes your position).\n"
     "⚠️ Closing soon → penalised (little time to earn).\n"
     "⚠️ Cut under $1/day → pays $0, rating crushed to zero.\n"
-    "⚠️ Untrustworthy markets sunk → a wildly wide book (dislocated / likely "
-    "already-resolved) or almost no 24h volume (no real price yet).\n\n"
+    "⚠️ Trap markets sunk → an orderbook that already prices the outcome as "
+    "decided (a wildly wide spread, or one side collapsed to the 0/1 edge), or "
+    "an old market that's barely traded (brand-new markets get a grace period, "
+    "so fresh low-competition pools still surface).\n\n"
 
     "🎛 <b>Filters</b> (/filters)\n"
     "• ⭐ <b>Min rating</b> — hide markets below a tier\n"
