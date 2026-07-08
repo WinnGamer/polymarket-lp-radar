@@ -55,6 +55,12 @@ class Market:
     # (None = not fetched). Lets the card show 'bid-only'/'ask-only' when there's
     # no two-sided spread, instead of dropping the field.
     book_state: str | None = None
+    # Live best bid / best ask (price units), set during the competition pass.
+    # Feed the boundary-collapse guard: a one-sided book with the resting side
+    # at the 0/1 edge = the live book pricing the outcome as decided. None = that
+    # side is empty / the book wasn't fetched.
+    best_bid: float | None = None
+    best_ask: float | None = None
     created_at: float = 0.0  # market creation time, epoch seconds (0 = unknown;
     # from rewards overlay `created_at`). Lets a brand-new market get a grace
     # period on the zero-volume guard — it hasn't had TIME to trade yet, which
@@ -157,6 +163,18 @@ def book_state(book: Any) -> str | None:
     if has_ask:
         return "ask_only"
     return "empty"
+
+
+def book_best(book: Any) -> tuple[float | None, float | None]:
+    """Return ``(best_bid, best_ask)`` prices from a book, each None if empty.
+
+    Feeds the boundary-collapse guard (a one-sided book whose resting side sits
+    at the 0/1 edge = the market pricing the outcome as decided).
+    """
+    if not book:
+        return None, None
+    return (_best_price(book.get("bids") or [], max),
+            _best_price(book.get("asks") or [], min))
 
 
 def _yes_token(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:

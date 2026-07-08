@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from . import config
 from .config import Filters
 from .polymarket import (Market, Polymarket, apply_rewards_overlay,
-                         book_spread, book_state)
+                         book_spread, book_state, book_best)
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends five signals,
@@ -147,6 +147,43 @@ def book_spread_quality(book_spread: float | None) -> float:
     return 1.0 - frac * (1.0 - floor)
 
 
+def boundary_quality(best_bid: float | None, best_ask: float | None) -> float:
+    """0..1 multiplier that sinks a ONE-SIDED book priced at the 0/1 boundary.
+
+    Complements ``book_spread_quality`` (which only fires on a two-sided book).
+    The residual trap: an effectively-resolved market whose live book is strictly
+    one-sided with the resting side sitting at the edge — the book pricing the
+    outcome as decided even while the snapshot price still lags:
+
+    * **ask-only** with ``best_ask`` ≈ 1 → outcome ≈ certain (only sellers, at ~$1).
+    * **bid-only** with ``best_bid`` ≈ 0 → outcome ≈ dead (only buyers, at ~$0).
+
+    Graded by the resting side's distance to its boundary: full credit while ≥
+    ``BOUNDARY_OK_CENTS``, ramping to ``BOUNDARY_MAX_PENALTY`` by
+    ``BOUNDARY_BAD_CENTS``. A TWO-SIDED book (both prices present) returns 1.0 —
+    it's left to ``book_spread_quality`` so a genuine tight longshot isn't
+    double-penalised; an empty/unfetched book (both None) also returns 1.0.
+    """
+    if best_bid is not None and best_ask is not None:
+        return 1.0  # two-sided → handled by book_spread_quality
+    if best_ask is not None and best_bid is None:      # ask-only
+        dist = 1.0 - best_ask                          # distance to the top edge
+    elif best_bid is not None and best_ask is None:    # bid-only
+        dist = best_bid                                # distance to the bottom edge
+    else:
+        return 1.0                                     # empty / unfetched
+    cents = max(dist, 0.0) * 100.0
+    lo = config.BOUNDARY_OK_CENTS
+    bad = config.BOUNDARY_BAD_CENTS
+    floor = config.BOUNDARY_MAX_PENALTY
+    if cents >= lo:
+        return 1.0
+    if cents <= bad:
+        return floor
+    frac = (cents - bad) / max(lo - bad, 1e-6)
+    return floor + frac * (1.0 - floor)
+
+
 def volume_quality(volume_24hr: float | None, created_at: float = 0.0,
                    *, now: float | None = None) -> float:
     """0..1 multiplier that distrusts the rating on markets that barely trade.
@@ -189,7 +226,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
                    end_date: float = 0.0,
                    book_spread: float | None = None,
                    volume_24hr: float | None = None,
-                   created_at: float = 0.0) -> float:
+                   created_at: float = 0.0,
+                   best_bid: float | None = None,
+                   best_ask: float | None = None) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
@@ -207,6 +246,11 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     ratings). None (unknown volume) is left untouched. ``created_at`` (market
     creation time) exempts a BRAND-NEW market from this guard — it hasn't had
     time to trade yet, unlike an old market nobody trades.
+
+    ``best_bid`` / ``best_ask`` (live top of book) drive a boundary-collapse
+    guard (``boundary_quality``) for the residual resolved-market trap that
+    ``book_spread_quality`` misses: a strictly one-sided book priced at the 0/1
+    edge. Two-sided / empty books are left untouched here.
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -265,6 +309,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # Dislocated-book guard: crush markets whose live spread is grossly wide
     # (effectively-resolved / un-quotable traps) — see book_spread_quality.
     score *= book_spread_quality(book_spread)
+    # Boundary-collapse guard: crush a one-sided book priced at the 0/1 edge —
+    # the resolved-market trap that book_spread misses — see boundary_quality.
+    score *= boundary_quality(best_bid, best_ask)
     # Zero-volume guard: distrust the rating on markets that have barely traded
     # (no real price discovery → the inputs are noise) — see volume_quality.
     # Brand-new markets (created_at) get a grace period — see volume_quality.
@@ -550,9 +597,11 @@ async def _gather_competition(
     for m in markets:
         book = books.get(m.token_id_yes)
         out[m.token_id_yes] = await pm.competition_in_zone(m, book=book)
-        # Capture the live top-of-book spread + sidedness from the same fetch.
+        # Capture the live top-of-book spread + sidedness + best prices from the
+        # same fetch (best prices feed the boundary-collapse guard).
         m.book_spread = book_spread(book)
         m.book_state = book_state(book)
+        m.best_bid, m.best_ask = book_best(book)
     return out
 
 
@@ -607,7 +656,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         est_daily=est,
         rating=compute_rating(pool, est, m.min_size, m.price, m.max_spread,
                               comp, m.end_date, m.book_spread, m.volume_24hr,
-                              m.created_at),
+                              m.created_at, m.best_bid, m.best_ask),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
@@ -665,7 +714,8 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread, m.volume_24hr, m.created_at)
+                                      m.book_spread, m.volume_24hr, m.created_at,
+                                      m.best_bid, m.best_ask)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -784,7 +834,8 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread, m.volume_24hr, m.created_at)
+                                      m.book_spread, m.volume_24hr, m.created_at,
+                                      m.best_bid, m.best_ask)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

@@ -107,6 +107,22 @@ BOOK_SPREAD_BAD_CENTS = float(os.environ.get("BOOK_SPREAD_BAD_CENTS", "30"))
 BOOK_SPREAD_MAX_PENALTY = float(os.environ.get("BOOK_SPREAD_MAX_PENALTY", "0.30"))
 BOOK_SPREAD_WARN_CENTS = float(os.environ.get("BOOK_SPREAD_WARN_CENTS", "15"))
 
+# --- boundary-collapse guard: sink one-sided books priced at the 0/1 edge ---
+# Complements the dislocated-book guard, which only fires on a MEASURED TWO-SIDED
+# book. The residual trap: an effectively-resolved market whose book is strictly
+# ONE-SIDED (only asks, or only bids) with the resting side sitting at the 0/1
+# boundary — the live book pricing the outcome as decided even while the snapshot
+# price still lags. Signature: ask-only with best_ask ≈ 1 (outcome ≈ certain) or
+# bid-only with best_bid ≈ 0 (outcome ≈ dead). compute_rating multiplies the
+# score by scanner.boundary_quality: full credit while the resting side is ≥
+# BOUNDARY_OK_CENTS from its boundary, ramping to BOUNDARY_MAX_PENALTY by
+# BOUNDARY_BAD_CENTS. TWO-SIDED books are left to book_spread_quality (so a
+# genuine tight longshot isn't double-penalised); price_quality separately
+# handles an already-extreme snapshot price. Guesses pending scan_log tuning.
+BOUNDARY_OK_CENTS = float(os.environ.get("BOUNDARY_OK_CENTS", "4"))
+BOUNDARY_BAD_CENTS = float(os.environ.get("BOUNDARY_BAD_CENTS", "1"))
+BOUNDARY_MAX_PENALTY = float(os.environ.get("BOUNDARY_MAX_PENALTY", "0.35"))
+
 # --- zero-volume guard: distrust the rating on markets that haven't traded ---
 # A brand-new market has no real price discovery — its snapshot price and thin
 # book are unreliable, so the competition/price/book signals the rating rests on

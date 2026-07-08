@@ -425,6 +425,52 @@ class TestBookSpreadGuard:
         assert a == b
 
 
+class TestBoundaryGuard:
+    """A strictly one-sided book priced at the 0/1 edge = the live book pricing
+    the outcome as decided (the resolved-market trap book_spread_quality misses,
+    since it only fires on two-sided books)."""
+
+    def test_ask_only_at_top_boundary_penalised(self):
+        from app.scanner import boundary_quality
+        # ask-only, best_ask 0.995 → 0.5¢ from the top → floor penalty
+        assert boundary_quality(None, 0.995) == config.BOUNDARY_MAX_PENALTY
+
+    def test_bid_only_at_bottom_boundary_penalised(self):
+        from app.scanner import boundary_quality
+        # bid-only, best_bid 0.005 → 0.5¢ from the bottom → floor penalty
+        assert boundary_quality(0.005, None) == config.BOUNDARY_MAX_PENALTY
+
+    def test_one_sided_away_from_boundary_full_credit(self):
+        from app.scanner import boundary_quality
+        assert boundary_quality(None, 0.60) == 1.0   # ask-only mid → fine (thin, not resolved)
+        assert boundary_quality(0.40, None) == 1.0   # bid-only mid → fine
+
+    def test_two_sided_book_untouched(self):
+        from app.scanner import boundary_quality
+        # both sides present → left to book_spread_quality, even at the edge
+        assert boundary_quality(0.001, 0.98) == 1.0
+
+    def test_empty_or_unfetched_untouched(self):
+        from app.scanner import boundary_quality
+        assert boundary_quality(None, None) == 1.0
+
+    def test_ramps_between(self):
+        from app.scanner import boundary_quality
+        mid = boundary_quality(None, 0.975)   # 2.5¢ from top, between bad(1) and ok(4)
+        assert config.BOUNDARY_MAX_PENALTY < mid < 1.0
+
+    def test_resolved_one_sided_market_sinks_in_rating(self):
+        # End-to-end: a fat pool, moderate snapshot price (0.43), but the LIVE
+        # book is ask-only at 0.99 → effectively resolved → must be crushed.
+        end = time.time() + 14 * 86400
+        trap = compute_rating(976, 160, 50, 0.43, 4, 0.0, end_date=end,
+                              best_bid=None, best_ask=0.99)
+        healthy = compute_rating(976, 160, 50, 0.43, 4, 0.0, end_date=end,
+                                 best_bid=0.42, best_ask=0.44)
+        assert trap < healthy
+        assert trap <= healthy * config.BOUNDARY_MAX_PENALTY + 1e-6
+
+
 class TestVolumeGuard:
     """A barely-traded market has no real price discovery, so its rating inputs
     are noise — the guard sinks it until it has some 24h volume. Unknown volume
