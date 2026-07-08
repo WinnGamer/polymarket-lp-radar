@@ -147,19 +147,32 @@ def book_spread_quality(book_spread: float | None) -> float:
     return 1.0 - frac * (1.0 - floor)
 
 
-def volume_quality(volume_24hr: float | None) -> float:
+def volume_quality(volume_24hr: float | None, created_at: float = 0.0,
+                   *, now: float | None = None) -> float:
     """0..1 multiplier that distrusts the rating on markets that barely trade.
 
     A market with little/no 24h volume has no real price discovery: its snapshot
     price and thin book are unreliable, so the competition/price/book signals the
-    rating rests on are noise. Rather than let a fresh, untraded market post a
-    fake S, haircut it until it has some volume: floor ``VOLUME_MIN_PENALTY`` at
-    $0 traded, ramping linearly to full credit by ``VOLUME_FULL_USD``.
+    rating rests on are noise. Rather than let an OLD, still-untraded market post
+    a fake S, haircut it until it has some volume: floor ``VOLUME_MIN_PENALTY``
+    at $0 traded, ramping linearly to full credit by ``VOLUME_FULL_USD``.
+
+    But zero volume on a BRAND-NEW market means nothing — it hasn't had time to
+    trade yet, and a freshly-listed market with zero competition and an active
+    pool is exactly what the detector should surface, not sink. So a market
+    younger than ``VOLUME_GRACE_HOURS`` (known via ``created_at``) is exempt from
+    this guard entirely, regardless of its volume. Unknown age (``created_at``
+    0/unset) gets no grace and falls through to the normal volume-based haircut.
 
     Unknown volume (None — e.g. the rewards overlay is unavailable, so we simply
     don't have the figure) is left untouched (returns 1.0), so the guard is a
     safe no-op until real volume data flows in. ``VOLUME_FULL_USD`` ≤ 0 disables.
     """
+    if created_at > 0 and config.VOLUME_GRACE_HOURS > 0:
+        t = now if now is not None else time.time()
+        age_hours = (t - created_at) / 3600.0
+        if age_hours < config.VOLUME_GRACE_HOURS:
+            return 1.0  # too new to judge — grace period
     if volume_24hr is None:
         return 1.0
     full = config.VOLUME_FULL_USD
@@ -175,7 +188,8 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
                    competition: float | None,
                    end_date: float = 0.0,
                    book_spread: float | None = None,
-                   volume_24hr: float | None = None) -> float:
+                   volume_24hr: float | None = None,
+                   created_at: float = 0.0) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
@@ -190,7 +204,9 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
 
     ``volume_24hr`` drives a zero-volume guard (``volume_quality``) that
     distrusts markets which have barely traded (unreliable price/book → fake
-    ratings). None (unknown volume) is left untouched.
+    ratings). None (unknown volume) is left untouched. ``created_at`` (market
+    creation time) exempts a BRAND-NEW market from this guard — it hasn't had
+    time to trade yet, unlike an old market nobody trades.
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -251,7 +267,8 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     score *= book_spread_quality(book_spread)
     # Zero-volume guard: distrust the rating on markets that have barely traded
     # (no real price discovery → the inputs are noise) — see volume_quality.
-    score *= volume_quality(volume_24hr)
+    # Brand-new markets (created_at) get a grace period — see volume_quality.
+    score *= volume_quality(volume_24hr, created_at)
     return round(100.0 * score, 1)
 
 
@@ -287,6 +304,7 @@ class Opportunity:
     book_spread: float | None = None  # live top-of-book spread, price units (display-only)
     book_state: str | None = None  # two_sided/bid_only/ask_only/empty (None=not fetched)
     volume_24hr: float | None = None  # 24h traded volume USD (None=unknown; drives volume guard)
+    created_at: float = 0.0  # market creation time, epoch (0=unknown; grants zero-volume grace)
 
     @property
     def hours_to_close(self) -> float | None:
@@ -588,7 +606,8 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         competition=comp,
         est_daily=est,
         rating=compute_rating(pool, est, m.min_size, m.price, m.max_spread,
-                              comp, m.end_date, m.book_spread, m.volume_24hr),
+                              comp, m.end_date, m.book_spread, m.volume_24hr,
+                              m.created_at),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
@@ -596,6 +615,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         book_spread=m.book_spread,
         book_state=m.book_state,
         volume_24hr=m.volume_24hr,
+        created_at=m.created_at,
     )
 
 
@@ -645,7 +665,7 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread, m.volume_24hr)
+                                      m.book_spread, m.volume_24hr, m.created_at)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -764,7 +784,7 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
-                                      m.book_spread, m.volume_24hr)
+                                      m.book_spread, m.volume_24hr, m.created_at)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

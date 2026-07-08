@@ -17,6 +17,7 @@ from app.scanner import (
     payout_gate,
     scan,
     scan_fresh,
+    volume_quality,
 )
 
 
@@ -523,6 +524,61 @@ class TestVolumeGuard:
         assert calls["n"] == 2                     # stopped after the page that cleared $1000
         assert set(out) == {"a", "b", "c", "d"}    # page-3 (all high-vol) never fetched
         assert "e" not in out
+
+
+class TestVolumeGraceForNewMarkets:
+    """Zero volume on a BRAND-NEW market means nothing — it hasn't had time to
+    trade yet. This is the opposite of the zero-volume trap: a freshly-listed
+    market with zero competition is exactly what the detector should surface,
+    so it must be exempt from the volume guard during a grace period."""
+
+    def test_young_market_zero_volume_gets_full_credit(self):
+        now = time.time()
+        created = now - 3600  # 1 hour old
+        assert volume_quality(0.0, created, now=now) == 1.0
+
+    def test_old_market_zero_volume_still_penalised(self):
+        now = time.time()
+        created = now - 30 * 86400  # 30 days old
+        assert volume_quality(0.0, created, now=now) == config.VOLUME_MIN_PENALTY
+
+    def test_grace_expires_at_threshold(self):
+        now = time.time()
+        just_inside = now - (config.VOLUME_GRACE_HOURS - 1) * 3600
+        just_outside = now - (config.VOLUME_GRACE_HOURS + 1) * 3600
+        assert volume_quality(0.0, just_inside, now=now) == 1.0
+        assert volume_quality(0.0, just_outside, now=now) == config.VOLUME_MIN_PENALTY
+
+    def test_unknown_created_at_gets_no_grace(self):
+        # created_at=0 (unknown) must NOT be treated as "brand new" — it falls
+        # through to the normal volume-based haircut like before this feature.
+        now = time.time()
+        assert volume_quality(0.0, 0.0, now=now) == config.VOLUME_MIN_PENALTY
+
+    def test_grace_disabled_when_zero(self, monkeypatch):
+        monkeypatch.setattr(config, "VOLUME_GRACE_HOURS", 0.0)
+        now = time.time()
+        created = now - 3600
+        assert volume_quality(0.0, created, now=now) == config.VOLUME_MIN_PENALTY
+
+    def test_young_market_rating_not_crushed(self):
+        # End-to-end: a 1-hour-old market with zero volume must rate the same
+        # as one with plenty of volume — the guard shouldn't touch it at all.
+        end = time.time() + 14 * 86400
+        now = time.time()
+        created = now - 3600
+        young_zero_vol = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end,
+                                        volume_24hr=0.0, created_at=created)
+        traded = compute_rating(500, 80, 50, 0.5, 4, 50, end_date=end,
+                                volume_24hr=5000.0, created_at=created)
+        assert young_zero_vol == traded
+
+    def test_overlay_parses_created_at(self):
+        from app.polymarket import Market, apply_rewards_overlay
+        m = Market(condition_id="c", question="q", slug="s", pool=10.0,
+                   max_spread=3.0, min_size=50.0, price=0.5, token_id_yes="t")
+        apply_rewards_overlay(m, {"created_at": "2026-07-07T12:00:00Z"})
+        assert m.created_at > 0
 
 
 class TestDisplaySpread:

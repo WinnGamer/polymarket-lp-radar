@@ -55,6 +55,10 @@ class Market:
     # (None = not fetched). Lets the card show 'bid-only'/'ask-only' when there's
     # no two-sided spread, instead of dropping the field.
     book_state: str | None = None
+    created_at: float = 0.0  # market creation time, epoch seconds (0 = unknown;
+    # from rewards overlay `created_at`). Lets a brand-new market get a grace
+    # period on the zero-volume guard — it hasn't had TIME to trade yet, which
+    # is different from an old market nobody trades (see volume_quality).
 
     @property
     def effective_pool(self) -> float:
@@ -223,7 +227,7 @@ def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
         m.remaining_reward = rem
 
     # 24h traded volume — the zero-volume-trap signal (see scanner.volume_quality).
-    # Field name unconfirmed against the live overlay; try the likely variants.
+    # Field name confirmed live on /rewards/markets/multi (2026-07-07).
     vol = _safe_float(data.get("volume_24hr"))
     if vol is None:
         vol = _safe_float(data.get("volume24hr"))
@@ -231,6 +235,13 @@ def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
         vol = _safe_float(data.get("volume_24h"))
     if vol is not None:
         m.volume_24hr = vol
+
+    # Market creation time — seen live on /rewards/markets/multi as `created_at`
+    # (ISO8601). Gives a brand-new market a grace period on the zero-volume
+    # guard: it hasn't had TIME to trade yet, unlike an old market nobody trades.
+    created = _parse_end(data.get("created_at"))
+    if created > 0:
+        m.created_at = created
 
 
 class Polymarket:

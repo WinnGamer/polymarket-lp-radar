@@ -120,6 +120,15 @@ BOOK_SPREAD_WARN_CENTS = float(os.environ.get("BOOK_SPREAD_WARN_CENTS", "15"))
 # overlay — see fetch_rewards_overlay; gated on that being verified live.)
 VOLUME_FULL_USD = float(os.environ.get("VOLUME_FULL_USD", "1000"))
 VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
+# A brand-new market hasn't had TIME to trade — zero volume there means nothing
+# (unlike an old market nobody trades, which IS a real red flag). This is
+# actually the opposite of a trap: a freshly-listed market with zero competition
+# and an active pool is exactly what the detector should surface. So a market
+# younger than VOLUME_GRACE_HOURS is exempt from the zero-volume guard entirely
+# (volume_quality returns 1.0) regardless of its volume_24hr. Needs a known
+# `created_at` (from the rewards overlay) to apply; unknown age gets no grace
+# (falls through to the normal volume-based haircut). 0 disables the grace period.
+VOLUME_GRACE_HOURS = float(os.environ.get("VOLUME_GRACE_HOURS", "24"))
 # `/rewards/markets/multi` (source of volume + competitiveness) is the FULL
 # market list — tens of thousands, 100/page — so we can't paginate it whole.
 # Instead we fetch it sorted by volume ASCENDING and stop once a page clears
