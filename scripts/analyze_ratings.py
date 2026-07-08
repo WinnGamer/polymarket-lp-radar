@@ -71,24 +71,36 @@ def main() -> None:
             rows = [r for r in rows if r[7] == latest]
             print(f"→ analysing only the latest ({latest}): {len(rows)} rows")
 
-    # rating distribution by tier
-    by_tier: dict[str, int] = defaultdict(int)
-    for r in rows:
-        by_tier[tier(r[2])] += 1
-    print("\nrating distribution:")
-    for _thr, name in TIERS:
-        c = by_tier[name]
-        bar = "#" * round(40 * c / n)
-        print(f"  {name}: {c:5d} {bar}")
+    m = len(rows)  # count after version filtering
+
+    def _dist(subset, label):
+        if not subset:
+            return
+        by: dict[str, int] = defaultdict(int)
+        for r in subset:
+            by[tier(r[2])] += 1
+        mx = max(r[2] for r in subset)
+        print(f"\nrating distribution — {label} (n={len(subset)}, max {mx}):")
+        for _thr, name in TIERS:
+            c = by[name]
+            bar = "#" * round(40 * c / len(subset))
+            print(f"  {name}: {c:5d} {bar}")
+
+    _dist(rows, "ALL logged (top-100 by rating, mostly UNmeasured comp)")
 
     # competition coverage
-    live = sum(1 for r in rows if r[4] is not None)
-    print(f"\ncompetition: {live}/{n} live ({100*live/n:.0f}%), "
-          f"{n-live} estimated")
+    live_rows = [r for r in rows if r[4] is not None]
+    live = len(live_rows)
+    print(f"\ncompetition: {live}/{m} live ({100*live/m:.0f}%), {m-live} estimated")
+
+    # The displayed top slice is always booked (two-pass), so the MEASURED subset
+    # is closest to what users actually see — judge tier calibration against THIS.
+    _dist(live_rows, "MEASURED markets only (live competition)")
 
     # stability: markets seen in >1 snapshot — did rating predict comp staying low?
     seen: dict[str, list] = defaultdict(list)
-    for ts, cid, rating, pool, comp, est, htc in rows:
+    for r in rows:
+        cid, rating, comp = r[1], r[2], r[4]
         seen[cid].append((rating, comp))
     repeated = {k: v for k, v in seen.items() if len(v) > 1 and all(c is not None for _, c in v)}
     if repeated:
