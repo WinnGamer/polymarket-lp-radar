@@ -409,7 +409,19 @@ own wallet, in exactly 3 one-time steps, and never touches our server.
      (this flow) and withdrawal capability (`bridge.polymarket.com`, entirely
      separate) are architecturally distinct flows the UI itself keeps apart.
 3. Only after all three are done does clicking "+ Create New" again yield the
-   actual **key / secret / passphrase** — what the user pastes into `/wallet`.
+   actual credentials — a **"View API Details"** modal showing exactly three
+   fields: **`apiKey`, `secret`, `passphrase`** (confirmed live; maps 1:1 to
+   `ApiCreds(api_key, api_secret, api_passphrase)`). Two hard UX facts from
+   that modal, both of which the bot's `/wallet` flow MUST account for:
+   - ⚠️ **"Save these keys now — you won't be able to see them again!"** The
+     secret/passphrase are shown ONCE. If the user loses them they must
+     Create New (issuing a fresh key). `/wallet` must tell the user to copy
+     all three immediately, at creation.
+   - ⚠️ **"Never share your key... If it leaks, Polymarket may disable it."**
+     Keys have a lifecycle (the list shows `Status: ACTIVE`). So (a) store
+     encrypted, never log, never expose — as planned; and (b) the quoter must
+     handle a **disabled/revoked key** gracefully (detect the auth failure →
+     cancel that user's orders, pause them, notify — do NOT spin on errors).
 4. **Settings → Trading → "Auto-redeem wins"** — confirmed present (and
    togglable) on the same fresh account: "Automatically redeem your winnings
    from markets when they close. One-time approval, always on." Recommend the
