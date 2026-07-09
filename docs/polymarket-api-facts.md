@@ -225,6 +225,19 @@ Our detector receives this field from `/sampling-markets` but doesn't use it. Mu
 - Current tier: **Unverified** (100 relay txn/day limit).
 - For PAID phase with real volume: apply for **Verified** (10k/day) at builder@polymarket.com.
 - Builder code (bytes32) must be attached to every order — provides attribution and eligibility for weekly USDC grants.
+- **Clarified (2026-07-08, live test-account walkthrough):** these Unverified/
+  Verified tiers gate **relayer transaction throughput** (on-chain, gasless
+  ops) for whoever owns that specific Builder Profile — they do NOT gate
+  whether a Polymarket user can create their OWN Builder Profile + CLOB
+  trading API keys. A brand-new account created a Builder Profile instantly
+  (name + one click, no approval, no waiting) and immediately got a working
+  CLOB API-keys flow (see `PAID_PHASE.md` §"Onboarding — confirmed live").
+  So EACH bot user gets their own Builder Profile independently — this tier
+  system is about *our* (winngamer's) relay throughput as bot operator, not a
+  gate our users have to clear. Since bot users never call the relayer (no
+  WALLET-batch ops — approvals/redeem are covered by the one-time onboarding
+  flow + Polymarket's own "Auto-redeem wins" toggle), their individual relay
+  tier is irrelevant to them in practice.
 
 ---
 

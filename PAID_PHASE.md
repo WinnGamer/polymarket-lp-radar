@@ -365,8 +365,62 @@ key is only needed for one-time setup the USER does themselves on polymarket.com
 The user then pastes key/secret/passphrase into the bot (`/wallet`); we store
 them encrypted (Fernet/KMS), never logged. **Merge/redeem** (cashing out winning
 tokens post-resolution) is NOT part of reward farming and not in the quoter loop
-— the user does it themselves when they want, so no server-side private key for
+— the user does it themselves when they want (or via Polymarket's own
+**"Auto-redeem wins"** toggle, see below), so no server-side private key for
 auto-redeem is required. This keeps us cleanly in Вариант Б.
+
+## Onboarding — confirmed live (2026-07-08, fresh test account walkthrough)
+
+This resolves the S1 open question from `PHASE2_BUILD_PLAN.md`: **does order
+placement need a private key on our side?** Verified by walking a brand-new
+(non-Builder) Polymarket account through the real UI, screenshots reviewed
+step by step. Answer: **no** — the private key is used by the USER, in their
+own wallet, in exactly 3 one-time steps, and never touches our server.
+
+**Step-by-step (exact UI flow, confirmed live):**
+
+1. **Settings → Builders.** A fresh account shows "You don't have a builder
+   profile yet." + a name field + **Create Builder Profile** button. Entering
+   any name and clicking creates the profile **instantly** — no application,
+   no approval wait, no vetting. This is a required naming step, not a gated
+   program. Result: a Builder page identical in structure to an established
+   one (own deterministic `Address` — "Do not send funds to this address, For
+   API use only" — `Builder code`, 0% Maker/Taker Fee Rate by default, and an
+   empty **API keys** section).
+2. Clicking **"+ Create New"** under API keys opens an **"Enable Trading"**
+   modal with exactly three rows, each its own one-time wallet-signed action:
+   - **Deploy Wallet** → button *Deploy* — "Deploy a smart contract wallet to
+     enable trading." Matches `relayer.deploy_deposit_wallet()` above.
+   - **Enable Trading** → button *Sign* — **"Sign a message to generate your
+     API keys."** This is the L1 step from §Auth quick reference below
+     ("L1... create/derive CLOB API keys") — ONE signature, ONE time, and it
+     is what *produces* the L2 key/secret/passphrase. Confirms: order signing
+     itself does not need a fresh wallet signature — placing/cancelling orders
+     afterward runs purely on the resulting L2 creds (matches "L2... all
+     trading endpoints" in §Auth quick reference).
+   - **Approve Tokens** → button *Sign* — "Approve token spending for
+     trading." This is the WALLET-batch approval (§Token approvals above).
+     Confirmed one-time and **not per-market**: conditional tokens for ALL
+     markets share one ERC-1155 contract (`CTF`), so `setApprovalForAll`
+     covers every current and future market at once; the pUSD ERC-20
+     allowance likewise isn't market-scoped. No approval step is ever needed
+     again when a new reward-eligible market appears.
+   - The modal never mentions bridge/withdrawal at all — trading capability
+     (this flow) and withdrawal capability (`bridge.polymarket.com`, entirely
+     separate) are architecturally distinct flows the UI itself keeps apart.
+3. Only after all three are done does clicking "+ Create New" again yield the
+   actual **key / secret / passphrase** — what the user pastes into `/wallet`.
+4. **Settings → Trading → "Auto-redeem wins"** — confirmed present (and
+   togglable) on the same fresh account: "Automatically redeem your winnings
+   from markets when they close. One-time approval, always on." Recommend the
+   bot's `/wallet` onboarding message tell the user to enable this once — it
+   fully replaces any need for our bot (or the user manually) to redeem.
+
+**Net effect:** the `/wallet` onboarding message to write for users is exactly
+this 4-step sequence (Create Builder Profile → the 3-signature Enable Trading
+modal → copy the resulting API keys → optionally enable Auto-redeem wins),
+plus "paste key/secret/passphrase below." Nothing here is guessed — all 4
+screens were seen live on a throwaway test account.
 
 ## Open questions before Phase 2 starts (owner must decide)
 
