@@ -101,21 +101,21 @@ go на Фазу 2. Составлен СТРОГО по нашим перене
   → Builders → Create Builder Profile (любое имя); (2) API keys → Create New →
   пройти модалку «Enable Trading» (Deploy Wallet → Enable Trading-подпись →
   Approve Tokens, 3 разовые подписи своим кошельком); (3) скопировать
-  key/secret/passphrase + Address (Builders-страница) — вставить в бота;
-  (4) рекомендовать включить Settings → Trading → **Auto-redeem wins**
-  (одноразовый тумблер, дальше выигрыши редимятся автоматически без бота).
-  Бот принимает: **apiKey / secret / passphrase** (точные имена полей
-  подтверждены живой модалкой «View API Details», 2026-07-08) + **адрес
-  deposit-кошелька** (из S2 — ВСЁ ЕЩЁ ОТКРЫТО, см. ниже). Валидация: тестовый
-  L2-запрос (`GET /balance-allowance`, API_DETAILS §6). Сообщение-ликбез:
-  приватный ключ юзера НИКОГДА не вводится в бота — только то, что получено
-  после модалки (PAID_PHASE §Key model).
+  **apiKey / secret / passphrase** (точные имена полей подтверждены живой
+  модалкой «View API Details», 2026-07-08) — вставить в бота; (4) рекомендовать
+  включить Settings → Trading → **Auto-redeem wins** (одноразовый тумблер,
+  дальше выигрыши редимятся автоматически без бота). Юзер вводит ТОЛЬКО эти 3
+  поля — `funder`-адрес (если SDK его вообще требует) бот добывает сам, не
+  спрашивая юзера (см. S2). Валидация: тестовый L2-запрос
+  (`GET /balance-allowance`, API_DETAILS §6). Сообщение-ликбез: приватный ключ
+  юзера НИКОГДА не вводится в бота — только то, что получено после модалки
+  (PAID_PHASE §Key model).
   **Два подтверждённых UX-требования (модалка View API Details):**
   (1) secret/passphrase показываются ОДИН раз («you won't be able to see them
   again») → в инструкции явно «скопируй все 3 сразу»; потерял → Create New.
   (2) Polymarket может отключить ключ при утечке (у ключа есть `Status`) →
   бот должен ловить auth-отказ, снимать ордера юзера, ставить на паузу и
-  уведомлять (см. E4/риск-менеджер), а не спамить ошибками.
+  уведомлять (см. E5), а не спамить ошибками.
 - [ ] **B3. PostgreSQL.** Отдельный контейнер в compose (PLAN §5: SQLite →
   Postgres для Фазы 2). Таблицы: users-creds, orders, fills, positions,
   quoter_log. SQLite детектора не трогаем (или мигрируем позже отдельно).
@@ -191,8 +191,13 @@ FEASIBILITY §Путь п.2: цель — проверить механику н
   CONFIRMED/FAILED терминальны) → учёт fills/позиций в Postgres.
 - [ ] **D7. Kill-switch `/panic`.** `cancel_all()` + стоп цикла (PLAN §6).
   Плюс автостоп при недоступности heartbeat (если сами не можем слать — выходим).
-- [ ] **D8. Прогон 24ч на 1 рынке** (daily Up/Down, Reward=1, min_size), замер:
-  rewards получено vs потери на fills vs комиссии. Гейт на Stage E/масштаб.
+- [ ] **D8. Прогон 24ч на 1 рынке**, min_size, замер: rewards получено vs
+  потери на fills vs комиссии. Гейт на Stage E/масштаб. Выбор рынка: FEASIBILITY
+  предлагает daily Up/Down (Reward=1 = копейки на кону) как дешёвую ПЕСОЧНИЦУ
+  для проверки механики — но владелец верно отметил, что Up/Down волатильны
+  (adverse selection), поэтому это НЕ фарм-стратегия, а только тест; допустим и
+  другой спокойный low-competition рынок с малым пулом — критерий «терять почти
+  нечего», не «Up/Down обязательно».
 
 ## Stage E — Risk Manager (до любого масштабирования!)
 
@@ -266,6 +271,8 @@ docker-compose:
 - НЕ онбордим кошельки через SDK — юзер сам на polymarket.com (API_DETAILS §7:
   сайт сам деплоит кошелёк и даёт approvals).
 - НЕ квотим Geopolitics (feesEnabled=false → нет LP-ревордов; PAID_PHASE §Fees).
+- НЕ квотим neg-risk рынки в ранних фазах (отдельный NEG_RISK_EXCHANGE контракт,
+  свой апрув-вопрос; вернёмся после стабильных Stage D/E — Stage G).
 - НЕ cancel-and-replace на каждый тик мидпойнта (сброс oas/b; §oas).
 
 ## Definition of Done по фазе
