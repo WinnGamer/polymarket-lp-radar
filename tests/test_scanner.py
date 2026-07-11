@@ -415,7 +415,10 @@ class TestBookSpreadGuard:
         wide = compute_rating(419, 70, 50, 0.43, 4, 0.0, end_date=end,
                               book_spread=0.74)
         assert wide < tight
-        assert wide <= tight * config.BOOK_SPREAD_MAX_PENALTY + 1e-6
+        # compute_rating rounds its return to 1 decimal, so allow a small
+        # rounding slack instead of an exact-equality epsilon (the underlying
+        # unrounded ratio is exactly BOOK_SPREAD_MAX_PENALTY).
+        assert wide <= tight * config.BOOK_SPREAD_MAX_PENALTY + 0.1
 
     def test_none_book_spread_no_penalty(self):
         # A one-sided/unmeasured book must not be penalised by this guard.
@@ -468,7 +471,8 @@ class TestBoundaryGuard:
         healthy = compute_rating(976, 160, 50, 0.43, 4, 0.0, end_date=end,
                                  best_bid=0.42, best_ask=0.44)
         assert trap < healthy
-        assert trap <= healthy * config.BOUNDARY_MAX_PENALTY + 1e-6
+        # Same rounding-slack rationale as the book-spread guard test above.
+        assert trap <= healthy * config.BOUNDARY_MAX_PENALTY + 0.1
 
 
 class TestVolumeGuard:
@@ -868,6 +872,59 @@ class TestRating:
         assert rating_tier(55)[0] == "B"
         assert rating_tier(40)[0] == "C"
         assert rating_tier(10)[0] == "D"
+
+
+class TestSizePriority:
+    """A lower min_size (fewer shares required) must rate strictly higher, all
+    else equal — not just via the capital proxy in efficiency/access, which
+    was too weak to guarantee this on its own (see scanner.size_priority_quality
+    docstring)."""
+
+    def _rate(self, size, pool=300.0, competition=None):
+        end = time.time() + 14 * 86400
+        est = estimate_daily(pool, competition, size)
+        return compute_rating(pool, est, size, 0.5, 4, competition, end_date=end)
+
+    def test_smaller_size_rates_higher_same_relative_competition(self):
+        # competition scales with size (2x min_size each time) — a scenario
+        # where est_daily is identical for every size.
+        sizes = [10, 20, 50, 100, 250, 500, 1000]
+        ratings = [self._rate(s, competition=2 * s) for s in sizes]
+        assert ratings == sorted(ratings, reverse=True)
+        assert ratings[0] > ratings[-1]
+
+    def test_smaller_size_beats_much_bigger_size_fixed_absolute_competition(self):
+        # A FIXED absolute amount of competing liquidity means a small size
+        # faces much heavier RELATIVE crowding than a large one at the same
+        # comp value (e.g. comp=100 is "Intense" for a 20-share market but
+        # "Low" for a 1000-share one) — a genuinely worse opportunity, so
+        # full monotonicity isn't expected here. But the two extremes, where
+        # the small size still clears the $1/day payout floor, must keep
+        # size 20 rated at least as high as a 50x-bigger size once earnings
+        # aren't crushed by the floor.
+        far_apart = self._rate(20, competition=100.0), self._rate(1000, competition=100.0)
+        assert far_apart[0] >= far_apart[1]
+
+    def test_smaller_size_rates_higher_confirmed_empty_book(self):
+        sizes = [10, 20, 50, 100, 250, 500, 1000]
+        ratings = [self._rate(s, competition=0.0) for s in sizes]
+        assert ratings == sorted(ratings, reverse=True)
+
+    def test_size_priority_quality_monotonic_and_bounded(self):
+        from app.scanner import size_priority_quality
+        sizes = [1, 10, 20, 50, 100, 250, 500, 1000, 5000]
+        vals = [size_priority_quality(s) for s in sizes]
+        assert vals == sorted(vals, reverse=True)
+        assert all(0.0 < v <= 1.0 for v in vals)
+
+    def test_size_priority_horizon_weighted(self):
+        # A near-expiry market shouldn't get propped up by a low min_size —
+        # size_priority is horizon-weighted like efficiency/earning.
+        far = time.time() + 14 * 86400
+        near = time.time() + 1 * 3600
+        r_far = compute_rating(300, 150, 20, 0.5, 4, 50, end_date=far)
+        r_near = compute_rating(300, 150, 20, 0.5, 4, 50, end_date=near)
+        assert r_far > r_near * 3
 
     def test_opportunity_tier_properties(self):
         o = Opportunity(

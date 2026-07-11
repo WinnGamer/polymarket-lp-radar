@@ -12,23 +12,37 @@ from .polymarket import (Market, Polymarket, apply_rewards_overlay,
                          book_spread, book_state, book_best)
 
 # --- LP Rating ------------------------------------------------------------
-# A single 0–100 "how good is this LP play" score. It blends five signals,
+# A single 0–100 "how good is this LP play" score. It blends six signals,
 # kept as orthogonal as possible so each weight means what it says:
-#   • efficiency  — estimated daily return on the capital you must post
-#   • earning     — size of the daily reward pool (the prize, before your cut)
-#   • share       — how much of that pool you actually capture (low competition)
-#   • spread_room — wider eligible band = easier/safer to stay qualified
-#   • access      — low capital barrier (friendly to small bankrolls), gated by
-#                   real earnings so trivial pools don't score for free
+#   • efficiency    — estimated daily return on the capital you must post
+#   • earning       — size of the daily reward pool (the prize, before your cut)
+#   • share         — how much of that pool you actually capture (low competition)
+#   • spread_room   — wider eligible band = easier/safer to stay qualified
+#   • access        — low capital barrier (friendly to small bankrolls), gated by
+#                     real earnings so trivial pools don't score for free
+#   • size_priority — direct, monotonic preference for a LOWER min_size, on top
+#                     of what `access`/`efficiency` already give it through the
+#                     capital proxy. Those two only discount min_size's effect
+#                     via a saturating capital term, which barely separates
+#                     small sizes (20 vs 50 vs 100 shares differ by a few
+#                     points) and can even let a BIGGER min_size rate higher
+#                     when it captures a bigger absolute slice of a fixed
+#                     amount of competition (earning more than offsets the
+#                     smaller access score). size_priority fixes that: a
+#                     smooth, strictly decreasing 0..1 curve of min_size alone,
+#                     so "fewer shares required" is rewarded directly and
+#                     can't be outweighed by a bigger pool/earning that happens
+#                     to come with a bigger min_size.
 #
 # efficiency and earning are both multiplied by a horizon weight (0..1) so
 # markets closing in hours rank below equally-attractive long-running ones.
 RATING_WEIGHTS = {
-    "efficiency": 0.40,
-    "earning": 0.24,
+    "efficiency": 0.36,
+    "earning": 0.20,
     "share": 0.18,
     "spread_room": 0.09,
-    "access": 0.09,
+    "access": 0.05,
+    "size_priority": 0.12,
 }
 
 # Bump this whenever compute_rating's formula/guards/constants change. It's
@@ -36,7 +50,7 @@ RATING_WEIGHTS = {
 # rows were produced by which formula epoch — a rating change makes older rows a
 # different baseline, and mixing them would corrupt any calibration. Filter to
 # the latest version when tuning. Date = the day this formula epoch stabilised.
-RATING_FORMULA_VERSION = "2026-07-07"
+RATING_FORMULA_VERSION = "2026-07-11"
 
 # Tier thresholds (score -> (grade, emoji)).
 RATING_TIERS = [
@@ -220,6 +234,30 @@ def volume_quality(volume_24hr: float | None, created_at: float = 0.0,
     return floor + frac * (1.0 - floor)
 
 
+def size_priority_quality(min_size: float) -> float:
+    """0..1 factor giving a DIRECT, monotonically decreasing preference for a
+    lower ``min_size`` (fewer shares required to qualify for the reward zone).
+
+    ``efficiency`` and ``access`` already discount a larger min_size through
+    the capital proxy, but only via a saturating term — over the real range of
+    min_size values (20 to 1000+ shares) that barely separates small sizes
+    (20 vs 50 vs 100 differ by only a few points) and can be swamped by
+    ``earning``/``share`` when a bigger min_size happens to sit on a bigger
+    pool or a fixed absolute amount of competition (a bigger order captures a
+    bigger slice of that fixed competition, so its ``share`` score rises with
+    size — the opposite of what a "prefer fewer shares" rating should do).
+    This factor is a plain function of ``min_size`` alone, immune to that
+    interaction: 1.0 as size → 0, ~0.5 at ``SIZE_PRIORITY_K`` shares, and
+    decaying smoothly (but never hitting a hard floor) as size grows further.
+    """
+    size = max(min_size, 1.0)
+    k = config.SIZE_PRIORITY_K
+    if k <= 0:
+        return 1.0
+    power = max(config.SIZE_PRIORITY_POW, 0.01)
+    return 1.0 / (1.0 + (size / k) ** power)
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
@@ -291,12 +329,21 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # earned ~8 free points just for a cheap entry. Now affordability only
     # scores when est_daily is non-trivial.
     access = (1.0 - min(capital / 500.0, 1.0)) * _sat(est_daily, 40.0)
+    # Direct, monotonic preference for a lower min_size — see
+    # size_priority_quality's docstring for why efficiency/access alone aren't
+    # enough (they can be outweighed by earning/share when a bigger min_size
+    # rides a bigger pool or a fixed absolute amount of competition). Also
+    # horizon-weighted like efficiency/earning: a market closing in an hour
+    # gives you no time to actually use a low capital requirement, so "easy to
+    # enter" shouldn't prop up a near-expiry market's score either.
+    size_priority = size_priority_quality(min_size) * hw
     score = (
         RATING_WEIGHTS["efficiency"] * efficiency
         + RATING_WEIGHTS["earning"] * earning
         + RATING_WEIGHTS["share"] * share
         + RATING_WEIGHTS["spread_room"] * spread_room
         + RATING_WEIGHTS["access"] * access
+        + RATING_WEIGHTS["size_priority"] * size_priority
     )
     if competition is None:
         score *= config.RATING_UNKNOWN_PENALTY         # unmeasured → rank lower

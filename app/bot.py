@@ -107,7 +107,7 @@ HELP_TEXT = (
 
     "⭐ <b>The rating</b> — 🔥 S 80+ · 🟢 A 66+ · 🔵 B 52+ · 🟡 C 38+ · ⚪ D &lt;38\n"
     "Weighs ROI on capital, pool size, your share vs competition, zone width, "
-    "entry cost. Plus:\n"
+    "entry cost, and a direct priority for a LOWER min-shares requirement. Plus:\n"
     "⚖️ ≈50/50 markets favoured over extremes (a longshot / near-certainty "
     "sits by the 0/1 edge where a resolution gap wipes your position).\n"
     "⚠️ Closing soon → penalised (little time to earn).\n"
