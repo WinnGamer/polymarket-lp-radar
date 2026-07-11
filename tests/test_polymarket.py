@@ -182,6 +182,65 @@ class TestCompetitionInZone:
         assert asyncio.run(pm.competition_in_zone(self._mkt())) is None
 
 
+class TestZoneScore:
+    """zone_score weights each level by Polymarket's real quadratic scoring
+    rule (distance from midpoint), unlike competition_in_zone's flat sum."""
+
+    def _mkt(self, price=0.50, max_spread=4.0, min_size=100.0):
+        return Market(condition_id="c", question="q", slug="s", pool=10.0,
+                      max_spread=max_spread, min_size=min_size, price=price,
+                      token_id_yes="t")
+
+    def test_at_midpoint_scores_full_size(self):
+        # Both levels sit exactly on the midpoint -> s=0 -> weight=1.0.
+        book = {"bids": [{"price": "0.50", "size": "100"}],
+                "asks": [{"price": "0.50", "size": "200"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        total = asyncio.run(pm.zone_score(self._mkt(price=0.50)))
+        assert total == pytest.approx(300.0)
+
+    def test_at_zone_edge_scores_near_zero(self):
+        # max_spread=4c; midpoint=0.50 (single side, falls back to price);
+        # level 4c away sits exactly on the zone boundary -> weight=0.
+        book = {"bids": [], "asks": [{"price": "0.54", "size": "500"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        total = asyncio.run(pm.zone_score(self._mkt(price=0.50, max_spread=4.0)))
+        assert total == pytest.approx(0.0)
+
+    def test_scores_strictly_less_than_flat_sum_off_center(self):
+        # A level halfway to the zone edge still counts fully toward the flat
+        # sum (competition_in_zone) but only partially toward zone_score.
+        book = {"bids": [], "asks": [{"price": "0.52", "size": "500"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        weighted = asyncio.run(pm.zone_score(self._mkt(price=0.50, max_spread=4.0)))
+        flat = asyncio.run(pm.competition_in_zone(self._mkt(price=0.50, max_spread=4.0)))
+        assert 0.0 < weighted < flat == 500.0
+
+    def test_levels_outside_zone_excluded(self):
+        book = {"bids": [{"price": "0.40", "size": "999"}],
+                "asks": [{"price": "0.605", "size": "70"}]}
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=book)
+        total = asyncio.run(pm.zone_score(self._mkt(price=0.50, max_spread=2.0)))
+        assert total == 0.0
+
+    def test_no_book_returns_none(self):
+        pm = Polymarket()
+        pm.get_book = AsyncMock(return_value=None)
+        assert asyncio.run(pm.zone_score(self._mkt())) is None
+
+    def test_fetches_book_when_not_prefetched(self):
+        pm = Polymarket()
+        pm.get_book = AsyncMock(
+            return_value={"bids": [{"price": "0.50", "size": "50"}], "asks": []})
+        total = asyncio.run(pm.zone_score(self._mkt(price=0.50)))
+        assert total == pytest.approx(50.0)
+        pm.get_book.assert_awaited_once()
+
+
 class TestEventInfoCache:
     def test_second_lookup_uses_cache(self):
         pm = Polymarket()

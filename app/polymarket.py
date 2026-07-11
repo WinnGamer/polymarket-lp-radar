@@ -581,3 +581,58 @@ class Polymarket:
                 if abs(price - center) <= band:
                     total += size
         return total
+
+    async def zone_score(self, m: Market, book: Any = _UNSET) -> float | None:
+        """Distance-weighted resting competition, in Polymarket's own reward
+        units — a more realistic input for est_daily than the plain share sum
+        in :meth:`competition_in_zone`.
+
+        Polymarket's real scoring rule is quadratic in distance from the
+        midpoint, not flat: an order's score is
+        ``size * ((v - s) / v) ** 2`` where ``v`` = ``max_spread`` (cents) and
+        ``s`` = the order's distance from the midpoint (cents) — see
+        ``docs/polymarket-api-facts.md``. An order resting right at the
+        midpoint scores its full size; one sitting at the very edge of the
+        zone scores ~0 even though it counts fully toward the flat sum. So
+        ``competition_in_zone`` (equal weight regardless of distance)
+        systematically overstates how much a market's fattest-but-farthest
+        resting size actually competes for the reward.
+
+        Known limitation: the real per-maker formula also gives up to a 3x
+        bonus (``c``) to a maker quoting BOTH sides, computed per-maker from
+        their own matched bid+ask size. A public orderbook doesn't expose
+        maker identity, so we can't reconstruct that per-maker pairing here —
+        this returns the flat (un-bonused) distance-weighted sum of ALL
+        resting size on both sides, which is still a materially better proxy
+        than an unweighted sum, but can understate a market whose real makers
+        are predominantly quoting two-sided (in which case the true total
+        competing score would be higher, up to 3x, than this estimate).
+
+        Returns None when there's no orderbook data, 0.0 when the book is
+        fetched but nothing scores in the zone. ``book`` may be pre-fetched
+        (e.g. from a batched :meth:`get_books` call) to skip the round-trip.
+        """
+        if m.max_spread <= 0 or not m.token_id_yes:
+            return None
+        v = m.max_spread  # cents
+        if book is _UNSET:
+            book = await self.get_book(m.token_id_yes)
+        if not book:
+            return None
+        bids = book.get("bids") or []
+        asks = book.get("asks") or []
+        center = _midpoint(bids, asks, m.price)
+        total = 0.0
+        for levels in (bids, asks):
+            for lvl in levels:
+                try:
+                    price = float(lvl["price"])
+                    size = float(lvl["size"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                s = abs(price - center) * 100.0  # price units -> cents
+                if s > v:
+                    continue
+                weight = ((v - s) / v) ** 2
+                total += size * weight
+        return total

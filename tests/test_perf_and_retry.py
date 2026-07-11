@@ -27,6 +27,7 @@ class TestGatherCompetition:
         pm = MagicMock()
         pm.get_books = AsyncMock(return_value={"a": {}, "b": {}, "c": {}})
         pm.competition_in_zone = AsyncMock(side_effect=[1.0, 2.0, None])
+        pm.zone_score = AsyncMock(side_effect=[1.0, 2.0, None])
         markets = [_mk("a"), _mk("b"), _mk("c")]
         out = asyncio.run(_gather_competition(pm, markets))
         assert out == {"a": 1.0, "b": 2.0, "c": None}
