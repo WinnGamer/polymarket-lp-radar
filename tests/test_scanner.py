@@ -659,6 +659,7 @@ def _make_pm(markets=None, comp=None):
     pm.fetch_rewards_overlay = AsyncMock(return_value={})
     pm.get_books = AsyncMock(return_value={})
     pm.competition_in_zone = AsyncMock(return_value=comp)
+    pm.zone_score = AsyncMock(return_value=comp)
     return pm
 
 

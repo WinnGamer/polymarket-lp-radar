@@ -643,7 +643,12 @@ async def _gather_competition(
     out: dict[str, float | None] = {}
     for m in markets:
         book = books.get(m.token_id_yes)
-        out[m.token_id_yes] = await pm.competition_in_zone(m, book=book)
+        # Distance-weighted (quadratic, matches Polymarket's real scoring
+        # rule) rather than a flat share sum — see Polymarket.zone_score.
+        # Drives display_competition, the rating's share/capture math, AND
+        # est_daily (the "~$/day you" card figure), so all three now reason
+        # about the same realistic "how much this actually competes" number.
+        out[m.token_id_yes] = await pm.zone_score(m, book=book)
         # Capture the live top-of-book spread + sidedness + best prices from the
         # same fetch (best prices feed the boundary-collapse guard).
         m.book_spread = book_spread(book)
