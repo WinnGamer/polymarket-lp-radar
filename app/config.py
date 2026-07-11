@@ -181,6 +181,20 @@ COMP_HIGH_X   = float(os.environ.get("COMP_HIGH_X",   "150"))  # <= 150× → Hi
 COMP_LOW_LIFT = float(os.environ.get("COMP_LOW_LIFT", "1.15"))
                                                                  # >  50× → Intense
 
+# --- size priority: direct preference for a lower min_size (fewer shares) ---
+# efficiency/access already discount a bigger min_size through the capital
+# proxy, but only weakly (saturating curve) and can be outweighed by earning/
+# share when a bigger min_size happens to sit on a bigger pool or capture a
+# bigger absolute slice of fixed competition. scanner.size_priority_quality is
+# a plain, monotonically decreasing function of min_size alone (0..1): full
+# credit as min_size → 0, ~0.5 at SIZE_PRIORITY_K shares, decaying smoothly (no
+# hard floor) beyond it. SIZE_PRIORITY_POW shapes the decay rate (<1 = gentler
+# tail so very large sizes aren't crushed to ~0, keeping the overall rating
+# still earnings-aware, not a pure shares-ascending sort). SIZE_PRIORITY_K ≤ 0
+# disables the factor (returns 1.0). Guess pending scan_log tuning.
+SIZE_PRIORITY_K = float(os.environ.get("SIZE_PRIORITY_K", "100"))
+SIZE_PRIORITY_POW = float(os.environ.get("SIZE_PRIORITY_POW", "0.7"))
+
 # How many orderbook fetches may run concurrently. The competition pass is
 # purely network-bound, so fetching books in parallel (bounded) makes /scan
 # many times faster without hammering the API.
