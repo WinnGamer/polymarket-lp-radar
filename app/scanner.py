@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 
 from . import config
+from .categories import is_geo_risk
 from .config import Filters
 from .polymarket import (Market, Polymarket, apply_rewards_overlay,
                          book_spread, book_state, book_best)
@@ -50,7 +51,7 @@ RATING_WEIGHTS = {
 # rows were produced by which formula epoch — a rating change makes older rows a
 # different baseline, and mixing them would corrupt any calibration. Filter to
 # the latest version when tuning. Date = the day this formula epoch stabilised.
-RATING_FORMULA_VERSION = "2026-07-11"
+RATING_FORMULA_VERSION = "2026-07-12"
 
 # Tier thresholds (score -> (grade, emoji)).
 RATING_TIERS = [
@@ -258,6 +259,22 @@ def size_priority_quality(min_size: float) -> float:
     return 1.0 / (1.0 + (size / k) ** power)
 
 
+def geo_risk_quality(question: str) -> float:
+    """0..1 multiplier haircutting markets flagged as elevated geopolitical/
+    military shock-risk (see ``config.GEO_RISK_PENALTY`` docstring).
+
+    Flat, not graded: 1.0 normally, ``1.0 - GEO_RISK_PENALTY`` when the
+    question text matches ``categories.GEO_RISK_KEYWORDS`` (a real-world event
+    like a strike/invasion/blockade can gap the price any day regardless of
+    how the book looks right now — a risk axis ``price_quality`` doesn't
+    cover). ``GEO_RISK_PENALTY`` ≤ 0 disables it (returns 1.0).
+    """
+    pen = config.GEO_RISK_PENALTY
+    if pen <= 0:
+        return 1.0
+    return 1.0 - pen if is_geo_risk(question) else 1.0
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
@@ -266,7 +283,8 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
                    volume_24hr: float | None = None,
                    created_at: float = 0.0,
                    best_bid: float | None = None,
-                   best_ask: float | None = None) -> float:
+                   best_ask: float | None = None,
+                   question: str = "") -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
@@ -289,6 +307,12 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     guard (``boundary_quality``) for the residual resolved-market trap that
     ``book_spread_quality`` misses: a strictly one-sided book priced at the 0/1
     edge. Two-sided / empty books are left untouched here.
+
+    ``question`` drives a flat geopolitical/military shock-risk haircut
+    (``geo_risk_quality``) — a different risk axis than ``price_quality``:
+    a real-world event (strike/invasion/blockade...) can gap the price any
+    day regardless of what the book looks like right now. Empty/unset
+    question is left untouched (never flagged).
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -363,6 +387,10 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # (no real price discovery → the inputs are noise) — see volume_quality.
     # Brand-new markets (created_at) get a grace period — see volume_quality.
     score *= volume_quality(volume_24hr, created_at)
+    # Geopolitical/military shock-risk guard: flat haircut on markets whose
+    # question signals a real-world event that can gap the price any day —
+    # see geo_risk_quality.
+    score *= geo_risk_quality(question)
     return round(100.0 * score, 1)
 
 
@@ -708,7 +736,7 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         est_daily=est,
         rating=compute_rating(pool, est, m.min_size, m.price, m.max_spread,
                               comp, m.end_date, m.book_spread, m.volume_24hr,
-                              m.created_at, m.best_bid, m.best_ask),
+                              m.created_at, m.best_bid, m.best_ask, m.question),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
@@ -767,7 +795,7 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
                                       m.book_spread, m.volume_24hr, m.created_at,
-                                      m.best_bid, m.best_ask)
+                                      m.best_bid, m.best_ask, m.question)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -887,7 +915,7 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
                                       m.book_spread, m.volume_24hr, m.created_at,
-                                      m.best_bid, m.best_ask)
+                                      m.best_bid, m.best_ask, m.question)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

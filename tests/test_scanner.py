@@ -14,6 +14,7 @@ from app.scanner import (
     coarse_pass,
     compute_rating,
     estimate_daily,
+    geo_risk_quality,
     payout_gate,
     scan,
     scan_fresh,
@@ -288,6 +289,42 @@ class TestPriceCentrality:
         flip = compute_rating(300, 150, 100, 0.5, 4, 50, end_date=end)
         high = compute_rating(300, 150, 100, 0.95, 4, 50, end_date=end)
         assert flip > high
+
+
+class TestGeoRiskQuality:
+    """Flat haircut for markets whose question signals geopolitical/military
+    shock risk (owner request, 2026-07-12 — the Iran-blockade example)."""
+
+    def test_flagged_question_is_haircut(self, monkeypatch):
+        monkeypatch.setattr(config, "GEO_RISK_PENALTY", 0.25)
+        assert geo_risk_quality(
+            "Will the US announce a blockade on Iran by July 31?") == 0.75
+
+    def test_ordinary_question_is_untouched(self, monkeypatch):
+        monkeypatch.setattr(config, "GEO_RISK_PENALTY", 0.25)
+        assert geo_risk_quality("Will the Lakers win the NBA title?") == 1.0
+
+    def test_disabled_when_penalty_zero(self, monkeypatch):
+        monkeypatch.setattr(config, "GEO_RISK_PENALTY", 0.0)
+        assert geo_risk_quality("Will there be a military strike on Iran?") == 1.0
+
+    def test_compute_rating_sinks_flagged_market(self):
+        # Same pool/est/size/spread/competition/price/horizon — only the
+        # question differs (the owner's exact Iran-blockade example vs a
+        # neutral question of otherwise-identical shape).
+        end = time.time() + 19 * 86400
+        risky = compute_rating(1002, 236, 200, 0.48, 4, 50, end_date=end,
+                               question="Will the US announce a blockade on Iran by July 31?")
+        neutral = compute_rating(1002, 236, 200, 0.48, 4, 50, end_date=end,
+                                 question="Will it rain in NYC on July 31?")
+        assert risky < neutral
+
+    def test_default_empty_question_never_flagged(self):
+        end = time.time() + 19 * 86400
+        no_question = compute_rating(1002, 236, 200, 0.48, 4, 50, end_date=end)
+        neutral = compute_rating(1002, 236, 200, 0.48, 4, 50, end_date=end,
+                                 question="Will it rain in NYC on July 31?")
+        assert no_question == neutral
 
 
 class TestBookSpread:

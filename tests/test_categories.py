@@ -34,6 +34,38 @@ class TestCategorize:
         assert categories.categorize([]) == "Other"
 
 
+class TestGeoRisk:
+    def test_owner_example_iran_blockade(self):
+        # The exact market that prompted this guard (owner request, 2026-07-12).
+        assert categories.is_geo_risk(
+            "Will the US announce a blockade on Iran by July 31?")
+
+    def test_various_conflict_keywords(self):
+        assert categories.is_geo_risk("Will Russia invade Ukraine in 2026?")
+        assert categories.is_geo_risk("Will there be a ceasefire by June?")
+        assert categories.is_geo_risk("Will Israel launch an airstrike on Iran?")
+        assert categories.is_geo_risk("Will a coup happen in country X?")
+        assert categories.is_geo_risk("Will the US declare war on country Y?")
+
+    def test_case_insensitive(self):
+        assert categories.is_geo_risk("WILL THERE BE A MILITARY STRIKE?")
+
+    def test_ordinary_market_not_flagged(self):
+        assert not categories.is_geo_risk("Will the Lakers win the NBA title?")
+        assert not categories.is_geo_risk("Will Bitcoin hit $150k by July?")
+
+    def test_no_false_positive_on_substrings(self):
+        # "war" must not fire inside "award"/"reward"/"warriors" etc — whole
+        # word/phrase match only (see GEO_RISK_KEYWORDS docstring).
+        assert not categories.is_geo_risk("Will X win an award this year?")
+        assert not categories.is_geo_risk("Will the reward pool exceed $500?")
+        assert not categories.is_geo_risk("Will the Golden State Warriors win?")
+
+    def test_empty_or_none(self):
+        assert not categories.is_geo_risk("")
+        assert not categories.is_geo_risk(None)
+
+
 class TestCategoryFilter:
     def test_no_category_filter_passes_all(self):
         f = Filters(min_lp_pool=0, max_spread=10, max_min_shares=99999,
