@@ -136,6 +136,23 @@ BOUNDARY_MAX_PENALTY = float(os.environ.get("BOUNDARY_MAX_PENALTY", "0.35"))
 # overlay — see fetch_rewards_overlay; gated on that being verified live.)
 VOLUME_FULL_USD = float(os.environ.get("VOLUME_FULL_USD", "1000"))
 VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
+
+# --- geopolitical/military shock-risk guard (owner request, 2026-07-12) ----
+# Flagged by a market's own request: e.g. "Will the US announce a blockade on
+# Iran by July 31?" — an S-tier rating (fat pool, low competition) on a market
+# where a real-world military/conflict event can gap the price overnight, any
+# day between now and close, independent of anything visible in the book right
+# now. This is a DIFFERENT risk axis than price_quality (which only cares about
+# 50/50-vs-extreme for LP-mechanics/inventory-symmetry reasons) — a centred,
+# tight-book, low-competition Iran-blockade market still carries this risk.
+# compute_rating multiplies the score by a flat 0..1 factor
+# (scanner.geo_risk_quality / categories.is_geo_risk, keyword-matched against
+# the market question — see categories.GEO_RISK_KEYWORDS): 1.0 - GEO_RISK_PENALTY
+# when flagged, 1.0 otherwise. Flat (not graded) — grading real-world event
+# severity from a question string is guesswork, so this only answers "is this
+# the kind of market at all", not "how bad". Penalty 0 disables it. Guess
+# pending scan_log tuning / owner feedback on false positives.
+GEO_RISK_PENALTY = float(os.environ.get("GEO_RISK_PENALTY", "0.25"))
 # A brand-new market hasn't had TIME to trade — zero volume there means nothing
 # (unlike an old market nobody trades, which IS a real red flag). This is
 # actually the opposite of a trap: a freshly-listed market with zero competition

@@ -8,6 +8,8 @@ carries the "Sports" tag is classified as Esports).
 """
 from __future__ import annotations
 
+import re
+
 # (display name, emoji, lowercase keywords). Short keywords (<4 chars, e.g.
 # "ai", "btc", "f1") must match a tag *exactly* to avoid false hits inside
 # words like "campaign" or "Ukraine"; longer keywords match as a substring.
@@ -61,4 +63,32 @@ def categorize(tags) -> str:
 
 def emoji_for(name: str) -> str:
     return _EMOJI.get(name, "📌")
+
+
+# --- geopolitical/military shock-risk flag (owner request, 2026-07-12) -----
+# Deliberately narrower than the "Politics" category above (which also catches
+# elections/appointments — slower-moving, scheduled events, not this kind of
+# risk). This targets a different failure mode entirely: a sudden real-world
+# military/conflict event (a strike, an invasion, a blockade...) can gap an
+# LP's resting price overnight, any day, regardless of how the book looks
+# right now. `price_quality` already prefers centred (~50/50) markets for
+# LP-MECHANICS reasons (symmetric inventory) — it has no opinion on this kind
+# of tail/event risk, hence a separate flag. Matched against the market
+# QUESTION TEXT (not tags — Market doesn't carry raw tags, only the collapsed
+# category), whole-word/phrase so "war" doesn't fire on "award"/"reward" etc.
+GEO_RISK_KEYWORDS: tuple[str, ...] = (
+    "war", "invasion", "invade", "blockade", "airstrike", "air strike",
+    "missile", "nuclear", "troops", "ceasefire", "martial law", "coup",
+    "assassinate", "assassination", "annex", "annexation",
+    "military strike", "military action", "ground invasion", "declare war",
+)
+
+_GEO_RISK_PATTERNS = [re.compile(r"\b" + re.escape(kw) + r"\b") for kw in GEO_RISK_KEYWORDS]
+
+
+def is_geo_risk(question: str) -> bool:
+    """True if a market's question text signals elevated geopolitical/military
+    shock risk (see GEO_RISK_KEYWORDS docstring above)."""
+    q = (question or "").lower()
+    return any(p.search(q) for p in _GEO_RISK_PATTERNS)
 
