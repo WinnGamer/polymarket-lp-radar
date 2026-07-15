@@ -7,6 +7,13 @@ from dataclasses import dataclass, asdict
 # --- runtime config (from env) ---
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
+# WAL lets a reader and a writer touch the DB at once instead of a single
+# file-level lock (SQLite's default DELETE journal mode) — the bot has many
+# concurrent handlers (alert_job, scan, admin commands) each opening their own
+# short-lived connection, so this avoids "database is locked" under load.
+# busy_timeout makes a connection that DOES hit a lock retry for this many ms
+# before raising, instead of failing immediately.
+DB_BUSY_TIMEOUT_MS = int(os.environ.get("DB_BUSY_TIMEOUT_MS", "5000"))
 ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID", "0"))
 MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
 SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default

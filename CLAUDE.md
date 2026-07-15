@@ -16,7 +16,7 @@ Full spec, scoring math, architecture, and roadmap live in **`PLAN.md`** (writte
 
 - **Free MVP (Phase 1) is BUILT and DEPLOYED 24/7** on a DigitalOcean droplet via Docker. Python scanner + filter engine + Telegram bot + alert dedup are live.
 - Implementation lives under `app/` (see the BUILD STATUS UPDATE section at the bottom for the module map). Test suite under `tests/` (run `python3.12 -m pytest tests/ -q`).
-- `prototype/scan.ts` is a **legacy** read-only TS validation script (sweeps LP-reward markets, prints top opportunities). Superseded by the Python `app/` — kept only for reference; safe to ignore/remove.
+- `prototype/scan.ts` — legacy read-only TS validation script, superseded by the Python `app/`. Removed 2026-07-15 (was reference-only, no longer needed).
 - NOT built yet: the paid auto-quoter and AI advisor tiers (Phases 2–3 in PLAN.md). No wallet/key handling anywhere.
 
 ## Verified API facts (don't re-discover these)

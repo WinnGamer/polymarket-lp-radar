@@ -200,7 +200,7 @@ CONFIDENCE: low|medium|high
 Команды: `/aikey` (привязать ключ), `/advice <market>` (краткий анализ), `/fair <market>` (только оценка справедливой цены YES/NO от ИИ).
 
 **D. Polymarket интеграция**
-- `py-clob-client` (Python). REST: создание/отмена ордеров, баланс, история наград. WS: real-time orderbook, статусы, fills.
+- `py-clob-client-v2` (Python). REST: создание/отмена ордеров, баланс, история наград. WS: real-time orderbook, статусы, fills.
 - L2 auth: API key/secret/passphrase, деривед от приватного ключа кошелька (только paid).
 
 **E. Telegram Bot + Control API**
@@ -352,7 +352,7 @@ Free делает то же сканирование, но вместо пост
 > источник в перенесённых доках Polymarket. Чеклист ниже — краткая выжимка.
 
 - [ ] `/wallet`: приём и зашифрованное хранение **CLOB API ключей** юзера (key/secret/passphrase). Не приватный ключ кошелька.
-- [ ] Quoter loop: двусторонние котировки на 1 рынке, малый размер (Post/cancel через `py-clob-client`).
+- [ ] Quoter loop: двусторонние котировки на 1 рынке, малый размер (Post/cancel через `py-clob-client-v2`).
 - [ ] Risk manager v1: лимит капитала, kill-switch, `/panic`. Логи ордеров/fills. Техники — см. §4 компонент B.
 - [ ] Прогнать сутки на 1 рынке, замерить rewards vs fills.
 - [ ] Переход с SQLite на PostgreSQL.
