@@ -11,10 +11,12 @@ from app.polymarket import Market
 from app import config
 from app.scanner import (
     Opportunity,
+    build_sibling_counts,
     coarse_pass,
     compute_rating,
     estimate_daily,
     geo_risk_quality,
+    negrisk_structural_quality,
     payout_gate,
     scan,
     scan_fresh,
@@ -325,6 +327,59 @@ class TestGeoRiskQuality:
         neutral = compute_rating(1002, 236, 200, 0.48, 4, 50, end_date=end,
                                  question="Will it rain in NYC on July 31?")
         assert no_question == neutral
+
+
+class TestNegriskStructuralGuard:
+    """Structural-competition haircut for a multi-outcome neg-risk market
+    splitting one pool across many actively-scanned siblings (owner Task 9,
+    2026-07-15 — replaces a rejected volume/age-based penalty that would also
+    have hit legit new low-competition binary markets)."""
+
+    def test_negrisk_structural_quality_thresholds(self):
+        assert negrisk_structural_quality(None) == 1.0
+        assert negrisk_structural_quality(0) == 1.0
+        assert negrisk_structural_quality(3) == 1.0
+        assert negrisk_structural_quality(4) == config.NEGRISK_MULT_SMALL
+        assert negrisk_structural_quality(9) == config.NEGRISK_MULT_SMALL
+        assert negrisk_structural_quality(10) == config.NEGRISK_MULT_MEDIUM
+        assert negrisk_structural_quality(24) == config.NEGRISK_MULT_MEDIUM
+        assert negrisk_structural_quality(25) == config.NEGRISK_MULT_LARGE
+        assert negrisk_structural_quality(46) == config.NEGRISK_MULT_LARGE
+
+    def test_build_sibling_counts_groups_by_group_id(self):
+        markets = (
+            [make_market(condition_id=f"c{i}", token_id_yes=f"t{i}",
+                         neg_risk=True, neg_risk_market_id="event-A")
+             for i in range(5)]
+            + [make_market(condition_id="c5", token_id_yes="t5",
+                            neg_risk=True, neg_risk_market_id="event-B")]
+        )
+        counts = build_sibling_counts(markets)
+        assert counts == {"event-A": 5, "event-B": 1}
+
+    def test_build_sibling_counts_ignores_binary_and_unset_id(self):
+        markets = [
+            make_market(condition_id="bin", neg_risk=False),
+            make_market(condition_id="unset-id", neg_risk=True, neg_risk_market_id=""),
+        ]
+        assert build_sibling_counts(markets) == {}
+
+    def test_compute_rating_sinks_large_negrisk_group(self):
+        # Same everything except sibling count -- Gowdy-style 46-candidate
+        # event vs an identical market with no siblings.
+        base = dict(pool=1002, est_daily=236, min_size=200, price=0.48,
+                    max_spread=4, competition=50)
+        crowded = compute_rating(**base, negrisk_sibling_count=46)
+        solo = compute_rating(**base, negrisk_sibling_count=None)
+        assert crowded < solo
+        assert crowded == round(solo * config.NEGRISK_MULT_LARGE, 1)
+
+    def test_compute_rating_untouched_below_threshold(self):
+        base = dict(pool=1002, est_daily=236, min_size=200, price=0.48,
+                    max_spread=4, competition=50)
+        few_siblings = compute_rating(**base, negrisk_sibling_count=3)
+        solo = compute_rating(**base, negrisk_sibling_count=None)
+        assert few_siblings == solo
 
 
 class TestBookSpread:

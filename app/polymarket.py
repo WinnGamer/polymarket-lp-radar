@@ -41,6 +41,13 @@ class Market:
     category: str = ""   # canonical top-level category (see categories.py)
     end_date: float = 0.0  # market close time, epoch seconds (0 = unknown)
     neg_risk: bool = False  # multi-outcome (neg-risk) market — needed for PAID order routing
+    # Shared group id across every mutually-exclusive outcome of one neg-risk
+    # event (e.g. all ~46 candidates in an election-style market). Free on
+    # every /sampling-markets scan — lets us count how many *actively
+    # reward-eligible* siblings a market has (see scanner.build_sibling_counts /
+    # negrisk_structural_quality) without any extra API calls. "" when unset
+    # or when neg_risk is False (plain binary markets are never affected).
+    neg_risk_market_id: str = ""
     # Enriched from /rewards/markets/* (optional — set to sensible defaults when
     # the enrichment call fails or a market isn't in the rewards response).
     total_pool: float = 0.0        # native + sponsored daily rate; 0 → fall back to pool
@@ -210,6 +217,7 @@ def normalize(raw: dict[str, Any]) -> Market | None:
         category=categorize(raw.get("tags")),
         end_date=_parse_end(raw.get("end_date_iso")),
         neg_risk=bool(raw.get("neg_risk") or False),
+        neg_risk_market_id=str(raw.get("neg_risk_market_id") or ""),
     )
 
 

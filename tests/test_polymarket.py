@@ -81,6 +81,16 @@ class TestNormalize:
         raw["rewards"]["rates"] = []
         assert normalize(raw) is None
 
+    def test_neg_risk_market_id_parsed(self):
+        m = normalize(self._raw(neg_risk=True, neg_risk_market_id="event-123"))
+        assert m.neg_risk is True
+        assert m.neg_risk_market_id == "event-123"
+
+    def test_neg_risk_market_id_defaults_empty(self):
+        m = normalize(self._raw())
+        assert m.neg_risk is False
+        assert m.neg_risk_market_id == ""
+
 
 class TestEffectivePool:
     def _mkt(self, **kw):
