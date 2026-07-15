@@ -273,3 +273,51 @@ class TestAlertBoard:
         await bot.alert_job(ctx)
         assert rb.deleted == [(chat_id, old_id)]
         assert len(rb.sent) == 2
+
+
+class TestRevokeDisablesAlerts:
+    """Regression: /admin revoke must stop alert_job() pushes immediately,
+    not just lock out interactive commands (owner-reported gap)."""
+
+    @pytest.mark.asyncio
+    async def test_revoke_by_chat_id_disables_filters(self, tmp_db):
+        await db.init()
+        chat_id = 111
+        await db.upsert_user(chat_id)
+        await db.create_invite_codes(["ABC123"])
+        assert await db.use_invite_code("ABC123", chat_id) == "ok"
+        assert chat_id in await db.enabled_users()
+
+        removed = await db.revoke_by_chat_id(chat_id)
+        assert removed is True
+        assert await db.is_user_allowed(chat_id) is False
+        # The real bug: filters.enabled must also flip to 0, or alert_job()
+        # (which only reads enabled_users(), never re-checks invite access)
+        # keeps pushing the background board to a revoked user.
+        assert chat_id not in await db.enabled_users()
+
+    @pytest.mark.asyncio
+    async def test_revoke_by_code_disables_filters(self, tmp_db):
+        await db.init()
+        chat_id = 222
+        await db.upsert_user(chat_id)
+        await db.create_invite_codes(["XYZ789"])
+        assert await db.use_invite_code("XYZ789", chat_id) == "ok"
+        assert chat_id in await db.enabled_users()
+
+        uid = await db.revoke_by_code("XYZ789")
+        assert uid == chat_id
+        assert await db.is_user_allowed(chat_id) is False
+        assert chat_id not in await db.enabled_users()
+
+    @pytest.mark.asyncio
+    async def test_revoke_by_chat_id_no_codes_still_returns_false(self, tmp_db):
+        await db.init()
+        # A chat_id that never redeemed a code: no codes to remove, but the
+        # UPDATE is harmless (no matching filters row either).
+        assert await db.revoke_by_chat_id(999) is False
+
+    @pytest.mark.asyncio
+    async def test_revoke_by_code_unknown_code_returns_none(self, tmp_db):
+        await db.init()
+        assert await db.revoke_by_code("NOPE00") is None
