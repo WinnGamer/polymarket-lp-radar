@@ -330,7 +330,14 @@ async def count_allowed_users() -> int:
 
 
 async def revoke_by_code(code: str) -> int | None:
-    """Delete the code and return the chat_id it was used by (or None)."""
+    """Delete the code and return the chat_id it was used by (or None).
+
+    Also disables alerts (``filters.enabled = 0``) for that chat_id, in the
+    same transaction, so a revoked user's background board immediately stops
+    — otherwise they'd keep receiving ``alert_job()`` pushes (which only
+    reads ``enabled_users()``/``filters``, never re-checks invite access)
+    even though bot commands are already locked out via ``is_user_allowed``.
+    """
     async with aiosqlite.connect(config.DB_PATH) as db:
         cur = await db.execute(
             "SELECT used_by_chat_id FROM invite_codes WHERE code = ?", (code,))
@@ -339,17 +346,28 @@ async def revoke_by_code(code: str) -> int | None:
             return None
         chat_id = row[0]
         await db.execute("DELETE FROM invite_codes WHERE code = ?", (code,))
+        if chat_id is not None:
+            await db.execute(
+                "UPDATE filters SET enabled = 0 WHERE chat_id = ?", (chat_id,))
         await db.commit()
         return chat_id
 
 
 async def revoke_by_chat_id(chat_id: int) -> bool:
-    """Remove all codes claimed by this user. Returns True if any removed."""
+    """Remove all codes claimed by this user and disable their alerts.
+
+    Returns True if any invite code was removed. Both statements run in one
+    transaction — see ``revoke_by_code`` for why ``filters.enabled`` must be
+    cleared alongside the invite-code delete.
+    """
     async with aiosqlite.connect(config.DB_PATH) as db:
         cur = await db.execute(
             "DELETE FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
+        removed = cur.rowcount > 0
+        await db.execute(
+            "UPDATE filters SET enabled = 0 WHERE chat_id = ?", (chat_id,))
         await db.commit()
-        return cur.rowcount > 0
+        return removed
 
 
 async def list_invite_codes() -> list[tuple]:
