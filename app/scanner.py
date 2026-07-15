@@ -275,6 +275,45 @@ def geo_risk_quality(question: str) -> float:
     return 1.0 - pen if is_geo_risk(question) else 1.0
 
 
+def build_sibling_counts(markets: list[Market]) -> dict[str, int]:
+    """Group *markets* by ``neg_risk_market_id`` and count actively-scanned
+    siblings per group (only markets with ``neg_risk`` true and a non-empty
+    id are counted — plain binary markets never contribute or get looked up).
+
+    Deliberately counts the in-memory scanned list, not the raw Gamma
+    candidate count: it's free (no extra API calls, reuses this cycle's
+    scan) and more precise (only reflects markets someone could actually be
+    farming right now, not every dead/inactive candidate in the event).
+    """
+    counts: dict[str, int] = {}
+    for m in markets:
+        if not getattr(m, "neg_risk", False):
+            continue
+        gid = getattr(m, "neg_risk_market_id", "")
+        if not gid:
+            continue
+        counts[gid] = counts.get(gid, 0) + 1
+    return counts
+
+
+def negrisk_structural_quality(sibling_count: int | None) -> float:
+    """0..1 multiplier haircutting a neg-risk market with many actively-scanned
+    siblings sharing its single reward pool (see ``config`` module docstring
+    above ``NEGRISK_MULT_SMALL`` for the full rationale).
+
+    ``sibling_count`` is None for a plain binary market (no ``neg_risk_market_id``
+    to group by) — always full credit. Thresholds are on the sibling count
+    INCLUDING the market itself, matching how many-way the actual pool split is.
+    """
+    if sibling_count is None or sibling_count < 4:
+        return 1.0
+    if sibling_count < 10:
+        return config.NEGRISK_MULT_SMALL
+    if sibling_count < 25:
+        return config.NEGRISK_MULT_MEDIUM
+    return config.NEGRISK_MULT_LARGE
+
+
 def compute_rating(pool: float, est_daily: float, min_size: float,
                    price: float, max_spread: float,
                    competition: float | None,
@@ -284,7 +323,8 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
                    created_at: float = 0.0,
                    best_bid: float | None = None,
                    best_ask: float | None = None,
-                   question: str = "") -> float:
+                   question: str = "",
+                   negrisk_sibling_count: int | None = None) -> float:
     """Composite 0–100 LP rating. Robust to unknown competition and end date.
 
     ``price`` drives a centrality factor (``price_quality``): markets near
@@ -313,6 +353,11 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     a real-world event (strike/invasion/blockade...) can gap the price any
     day regardless of what the book looks like right now. Empty/unset
     question is left untouched (never flagged).
+
+    ``negrisk_sibling_count`` (from ``build_sibling_counts``) drives a
+    structural-competition haircut (``negrisk_structural_quality``) for a
+    multi-outcome neg-risk market splitting one pool across many actively-
+    scanned siblings. None (plain binary market) is left untouched.
     """
     size = max(min_size, 1.0)
     # Capital you must tie up, in dollars. LP rewards require quoting BOTH sides
@@ -391,6 +436,10 @@ def compute_rating(pool: float, est_daily: float, min_size: float,
     # question signals a real-world event that can gap the price any day —
     # see geo_risk_quality.
     score *= geo_risk_quality(question)
+    # negRisk structural-competition guard: haircut a multi-outcome market
+    # splitting one pool across many actively-scanned siblings — see
+    # negrisk_structural_quality.
+    score *= negrisk_structural_quality(negrisk_sibling_count)
     return round(100.0 * score, 1)
 
 
@@ -720,10 +769,12 @@ async def _ensure_competition(pm: Polymarket, candidates: list[Market],
         comp_map.update(await _gather_competition(pm, todo))
 
 
-def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportunity:
+def _build_opportunity(m: Market, comp_map: dict[str, float | None],
+                        sibling_counts: dict[str, int] | None = None) -> Opportunity:
     comp = comp_map.get(m.token_id_yes)
     pool = m.effective_pool
     est = estimate_daily(pool, comp, m.min_size)
+    sib = (sibling_counts or {}).get(m.neg_risk_market_id) if m.neg_risk and m.neg_risk_market_id else None
     return Opportunity(
         condition_id=m.condition_id,
         question=m.question,
@@ -736,7 +787,8 @@ def _build_opportunity(m: Market, comp_map: dict[str, float | None]) -> Opportun
         est_daily=est,
         rating=compute_rating(pool, est, m.min_size, m.price, m.max_spread,
                               comp, m.end_date, m.book_spread, m.volume_24hr,
-                              m.created_at, m.best_bid, m.best_ask, m.question),
+                              m.created_at, m.best_bid, m.best_ask, m.question,
+                              sib),
         category=m.category,
         end_date=m.end_date,
         api_competition=m.api_competition,
@@ -769,7 +821,8 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
         # comp_map is mutated in place by _gather_competition; take reference.
 
     by_cond = {m.condition_id: m for m in markets_snap}
-    opps = [_build_opportunity(m, comp_map) for m in markets_snap]
+    sibling_counts = build_sibling_counts(markets_snap)
+    opps = [_build_opportunity(m, comp_map, sibling_counts) for m in markets_snap]
     opps.sort(key=lambda o: o.rating, reverse=True)
 
     # Second pass: fill competition for unmeasured markets in the global top
@@ -792,10 +845,11 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
             o.book_spread = m.book_spread  # measured in the same second pass
             o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
+            sib = sibling_counts.get(m.neg_risk_market_id) if m.neg_risk and m.neg_risk_market_id else None
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
                                       m.book_spread, m.volume_24hr, m.created_at,
-                                      m.best_bid, m.best_ask, m.question)
+                                      m.best_bid, m.best_ask, m.question, sib)
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
@@ -883,11 +937,17 @@ async def scan(pm: Polymarket, f: Filters, *,
 
     candidates = [m for m in markets if coarse_pass(m, f)]
     by_cond = {m.condition_id: m for m in candidates}
+    # Sibling counts are built from the FULL unfiltered market universe, not
+    # just this user's filtered candidates — the structural fact of "how many
+    # siblings share this neg-risk pool" shouldn't vary with one user's filter
+    # settings (e.g. a category filter hiding most siblings would otherwise
+    # undercount the real competition).
+    sibling_counts = build_sibling_counts(markets)
     # First pass: book the highest-pool candidates so the bulk of the ranking
     # rests on real data.
     await _ensure_competition(pm, candidates, comp_map, config.MAX_BOOKS_PER_SCAN)
 
-    opportunities = [_build_opportunity(m, comp_map) for m in candidates]
+    opportunities = [_build_opportunity(m, comp_map, sibling_counts) for m in candidates]
     opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     # Second pass: we book by POOL but display by RATING, so a high-rated
@@ -912,10 +972,11 @@ async def scan(pm: Polymarket, f: Filters, *,
             o.book_spread = m.book_spread  # measured in the same second pass
             o.book_state = m.book_state
             o.est_daily = estimate_daily(m.effective_pool, comp, m.min_size)
+            sib = sibling_counts.get(m.neg_risk_market_id) if m.neg_risk and m.neg_risk_market_id else None
             o.rating = compute_rating(m.effective_pool, o.est_daily, m.min_size,
                                       m.price, m.max_spread, comp, m.end_date,
                                       m.book_spread, m.volume_24hr, m.created_at,
-                                      m.best_bid, m.best_ask, m.question)
+                                      m.best_bid, m.best_ask, m.question, sib)
         opportunities.sort(key=lambda o: o.rating, reverse=True)
 
     if f.min_expected_payout > 0:

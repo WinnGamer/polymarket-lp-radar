@@ -160,6 +160,24 @@ VOLUME_MIN_PENALTY = float(os.environ.get("VOLUME_MIN_PENALTY", "0.40"))
 # the kind of market at all", not "how bad". Penalty 0 disables it. Guess
 # pending scan_log tuning / owner feedback on false positives.
 GEO_RISK_PENALTY = float(os.environ.get("GEO_RISK_PENALTY", "0.25"))
+
+# --- negRisk structural-competition guard (owner request, Task 9, 2026-07-15) ---
+# A neg-risk (multi-outcome, mutually-exclusive) event splits ITS SINGLE reward
+# pool across every sibling outcome that's actively being scanned/quoted right
+# now (e.g. a 46-candidate election market) — a per-market rating computed as
+# if you had the whole pool to yourself is fantasy once the group is large.
+# Unlike a volume/age-based penalty (rejected: would also punish a brand-new,
+# genuinely low-competition binary market), this only fires when neg_risk is
+# true AND the market has 4+ *currently scanned* siblings sharing its
+# neg_risk_market_id (see scanner.build_sibling_counts) — a plain Yes/No
+# market, including a brand-new zero-competition one, is never touched.
+# Multiplier steps down as the sibling count grows (see
+# scanner.negrisk_structural_quality): <4 siblings → 1.0 (no penalty),
+# 4-9 → NEGRISK_MULT_SMALL, 10-24 → NEGRISK_MULT_MEDIUM, 25+ →
+# NEGRISK_MULT_LARGE. Set all three to 1.0 to disable.
+NEGRISK_MULT_SMALL = float(os.environ.get("NEGRISK_MULT_SMALL", "0.9"))
+NEGRISK_MULT_MEDIUM = float(os.environ.get("NEGRISK_MULT_MEDIUM", "0.75"))
+NEGRISK_MULT_LARGE = float(os.environ.get("NEGRISK_MULT_LARGE", "0.55"))
 # A brand-new market hasn't had TIME to trade — zero volume there means nothing
 # (unlike an old market nobody trades, which IS a real red flag). This is
 # actually the opposite of a trap: a freshly-listed market with zero competition
@@ -182,7 +200,7 @@ OVERLAY_MULTI_MAX_PAGES = int(os.environ.get("OVERLAY_MULTI_MAX_PAGES", "20"))
 # scans for long — if the API is slow/rate-limited (429 backoffs stack up), we
 # stop early and return whatever we gathered. Partial overlay is safe: unknown
 # volume → guard no-op, unfetched pool → native-pool fallback.
-OVERLAY_TIME_BUDGET_SEC = float(os.environ.get("OVERLAY_TIME_BUDGET_SEC", "20"))
+OVERLAY_TIME_BUDGET_SEC = float(os.environ.get("OVERLAY_TIME_BUDGET_SEC", "28"))
 # The overlay (pool / volume / competitiveness) changes SLOWLY and is expensive
 # to fetch (sorted /multi is ~2.8s/page). So it's cached separately from the
 # fast market cache and only re-fetched this often — the frequent ~SCAN_INTERVAL
