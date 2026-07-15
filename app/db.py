@@ -2,11 +2,24 @@
 from __future__ import annotations
 
 import time
+from contextlib import asynccontextmanager
 
 import aiosqlite
 
 from . import config
 from .config import Filters
+
+
+@asynccontextmanager
+async def _connect():
+    """Open a connection with WAL + busy_timeout set, so concurrent handlers
+    (alert_job, scan, admin commands) retry-and-wait on a lock instead of
+    immediately raising "database is locked". See config.DB_BUSY_TIMEOUT_MS.
+    """
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute(f"PRAGMA busy_timeout={config.DB_BUSY_TIMEOUT_MS}")
+        yield db
 
 _FILTER_COLS = ["min_lp_pool", "max_spread", "max_min_shares",
                 "min_price", "max_price", "min_rating",
@@ -18,7 +31,7 @@ _INT_COLS = {"enabled", "top_n"}
 
 
 async def init() -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(
             """CREATE TABLE IF NOT EXISTS users (
                 chat_id INTEGER PRIMARY KEY,
@@ -109,7 +122,7 @@ async def init() -> None:
 
 
 async def upsert_user(chat_id: int) -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(
             "INSERT OR IGNORE INTO users (chat_id, created_at) VALUES (?, ?)",
             (chat_id, int(time.time())),
@@ -131,7 +144,7 @@ async def upsert_user(chat_id: int) -> None:
 
 
 async def get_filters(chat_id: int) -> Filters:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             f"SELECT {', '.join(_FILTER_COLS)}, category, term "
             "FROM filters WHERE chat_id = ?",
@@ -151,13 +164,13 @@ async def get_filters(chat_id: int) -> Filters:
 async def set_filter(chat_id: int, key: str, value: float) -> None:
     if key not in _FILTER_COLS:
         raise ValueError(f"unknown filter: {key}")
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(f"UPDATE filters SET {key} = ? WHERE chat_id = ?", (value, chat_id))
         await db.commit()
 
 
 async def set_filters(chat_id: int, f: Filters) -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         vals = [
             int(getattr(f, c)) if c in _INT_COLS else getattr(f, c)
             for c in _FILTER_COLS
@@ -171,21 +184,21 @@ async def set_filters(chat_id: int, f: Filters) -> None:
 
 
 async def set_category(chat_id: int, category: str) -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(
             "UPDATE filters SET category = ? WHERE chat_id = ?", (category, chat_id))
         await db.commit()
 
 
 async def set_term(chat_id: int, term: str) -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(
             "UPDATE filters SET term = ? WHERE chat_id = ?", (term, chat_id))
         await db.commit()
 
 
 async def enabled_users() -> list[int]:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute("SELECT chat_id FROM filters WHERE enabled = 1")
         return [r[0] for r in await cur.fetchall()]
 
@@ -216,7 +229,7 @@ async def should_alert_many(chat_id: int,
     ids = [cid for cid, _ in items]
     placeholders = ",".join("?" * len(ids))
     existing: dict[str, tuple] = {}
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT condition_id, last_pool, alerted_at FROM alerts "
             f"WHERE chat_id = ? AND condition_id IN ({placeholders})",
@@ -235,7 +248,7 @@ async def mark_alerted_many(chat_id: int,
         return
     now = int(time.time())
     rows = [(chat_id, cid, pool, now) for cid, pool in items]
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.executemany(
             "INSERT OR REPLACE INTO alerts (chat_id, condition_id, last_pool, alerted_at) "
             "VALUES (?, ?, ?, ?)",
@@ -250,7 +263,7 @@ async def get_alert_state(chat_id: int) -> tuple[int | None, int, str]:
     Defaults to (None, 0, "") when the user has no board yet, so the first
     alert cycle posts a fresh message and isn't gated by the interval.
     """
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT msg_id, last_ts, sig FROM alert_state WHERE chat_id = ?",
             (chat_id,),
@@ -263,7 +276,7 @@ async def get_alert_state(chat_id: int) -> tuple[int | None, int, str]:
 
 async def set_alert_state(chat_id: int, msg_id: int | None,
                           last_ts: int, sig: str) -> None:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.execute(
             "INSERT OR REPLACE INTO alert_state (chat_id, msg_id, last_ts, sig) "
             "VALUES (?, ?, ?, ?)",
@@ -278,7 +291,7 @@ async def is_user_allowed(chat_id: int) -> bool:
     """True if the user has access (admin or used a valid invite code)."""
     if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
         return True
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT 1 FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
         return await cur.fetchone() is not None
@@ -286,7 +299,7 @@ async def is_user_allowed(chat_id: int) -> bool:
 
 async def create_invite_codes(codes: list[str]) -> None:
     now = int(time.time())
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.executemany(
             "INSERT OR IGNORE INTO invite_codes (code, created_at) VALUES (?, ?)",
             [(c, now) for c in codes],
@@ -298,7 +311,7 @@ async def use_invite_code(code: str, chat_id: int) -> str:
     """Try to claim a code. Returns: 'ok' | 'already_member' | 'invalid' | 'used' | 'full'."""
     if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
         return "already_member"
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT 1 FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
         if await cur.fetchone():
@@ -323,7 +336,7 @@ async def use_invite_code(code: str, chat_id: int) -> str:
 
 
 async def count_allowed_users() -> int:
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT COUNT(*) FROM invite_codes WHERE used_by_chat_id IS NOT NULL")
         return (await cur.fetchone())[0]
@@ -338,7 +351,7 @@ async def revoke_by_code(code: str) -> int | None:
     reads ``enabled_users()``/``filters``, never re-checks invite access)
     even though bot commands are already locked out via ``is_user_allowed``.
     """
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT used_by_chat_id FROM invite_codes WHERE code = ?", (code,))
         row = await cur.fetchone()
@@ -360,7 +373,7 @@ async def revoke_by_chat_id(chat_id: int) -> bool:
     transaction — see ``revoke_by_code`` for why ``filters.enabled`` must be
     cleared alongside the invite-code delete.
     """
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "DELETE FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
         removed = cur.rowcount > 0
@@ -372,7 +385,7 @@ async def revoke_by_chat_id(chat_id: int) -> bool:
 
 async def list_invite_codes() -> list[tuple]:
     """Return all codes: (code, created_at, used_by_chat_id, used_at)."""
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             "SELECT code, created_at, used_by_chat_id, used_at "
             "FROM invite_codes ORDER BY created_at DESC")
@@ -391,7 +404,7 @@ async def log_scan(rows: list[tuple]) -> None:
     """Append snapshot rows to scan_log. Each row matches _SCAN_LOG_COLS order."""
     if not rows:
         return
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         await db.executemany(
             f"INSERT INTO scan_log ({', '.join(_SCAN_LOG_COLS)}) "
             f"VALUES ({', '.join('?' * len(_SCAN_LOG_COLS))})",
@@ -403,7 +416,7 @@ async def log_scan(rows: list[tuple]) -> None:
 async def purge_scan_log(max_age_days: float) -> int:
     """Delete scan_log rows older than max_age_days. Returns rows removed."""
     cutoff = int(time.time()) - int(max_age_days * 86400)
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute("DELETE FROM scan_log WHERE ts < ?", (cutoff,))
         await db.commit()
         return cur.rowcount
@@ -411,7 +424,7 @@ async def purge_scan_log(max_age_days: float) -> int:
 
 async def recent_scan_log(limit: int = 100) -> list[tuple]:
     """Most-recent scan_log rows (newest first) — for the offline analysis script."""
-    async with aiosqlite.connect(config.DB_PATH) as db:
+    async with _connect() as db:
         cur = await db.execute(
             f"SELECT {', '.join(_SCAN_LOG_COLS)} FROM scan_log "
             "ORDER BY ts DESC LIMIT ?", (limit,))
