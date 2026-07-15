@@ -71,11 +71,17 @@ So a crash/hang isn't only visible in `docker ps`, the admin gets pinged:
 
 ## 5b. Automatic deploys (CI/CD)
 
-Pushes to `main` deploy automatically via GitHub Actions
-(`.github/workflows/deploy.yml`): the workflow SSHes into the droplet, runs
-`git pull` + `docker compose up -d --build`, and prunes old images. It does
-**not** run `compose down` first, so a broken build leaves the running bot
-untouched instead of taking it offline.
+Pushes to `main` (and every PR into it) run the `test` job first — installs
+`requirements.txt` + pytest and runs the full suite. Only once tests pass does
+the `deploy` job SSH into the droplet, run `git pull` + `docker compose up -d
+--build`, and prune old images. It does **not** run `compose down` first, so a
+broken build leaves the running bot untouched instead of taking it offline. A
+red test run now blocks the deploy entirely instead of shipping straight to
+production.
+
+The deploy step also polls `docker inspect`'s health status for up to 5
+minutes after `up -d --build`, so a build that succeeds but crashes/hangs on
+boot fails the workflow run instead of going green blind.
 
 The workflow has `script_stop: true`, so if any step fails (e.g. the droplet's
 `git pull` loses auth), the run goes **red** instead of silently "succeeding"
