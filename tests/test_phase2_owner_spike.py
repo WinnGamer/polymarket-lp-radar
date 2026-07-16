@@ -2,8 +2,8 @@ from argparse import Namespace
 
 import pytest
 
-from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, LIVE_CONFIRMATION,
-                                OwnerSpikeConfig)
+from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
+                                LIVE_CONFIRMATION, OwnerSpikeConfig)
 
 
 def cfg(**changes):
@@ -48,7 +48,14 @@ def test_live_requires_explicit_confirmation():
 
 def test_live_rejects_order_above_hard_cap():
     with pytest.raises(ValueError, match="exceeds"):
-        auth_cfg(mode="live", token_id="123", price=0.5, size=11,
+        auth_cfg(mode="live", token_id="123", price=0.99, size=21,
+                 confirmation=LIVE_CONFIRMATION).validate()
+
+
+def test_live_rejects_more_than_twenty_shares():
+    with pytest.raises(ValueError, match="shares"):
+        auth_cfg(mode="live", token_id="123", price=0.1,
+                 size=DEFAULT_HARD_MAX_SHARES + 1,
                  confirmation=LIVE_CONFIRMATION).validate()
 
 

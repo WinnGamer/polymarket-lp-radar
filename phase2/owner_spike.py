@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 
 LIVE_CONFIRMATION = "I_ACCEPT_REAL_MONEY_RISK"
-DEFAULT_HARD_CAP_USD = 5.0
+DEFAULT_HARD_CAP_USD = 20.0
+DEFAULT_HARD_MAX_SHARES = 20.0
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _PRIVATE_KEY = re.compile(r"^(0x)?[0-9a-fA-F]{64}$")
 _BYTES32 = re.compile(r"^0x[0-9a-fA-F]{64}$")
@@ -93,6 +94,10 @@ class OwnerSpikeConfig:
             raise ValueError(
                 f"order notional ${self.notional_usd:.4f} exceeds "
                 f"hard cap ${self.max_notional_usd:.2f}")
+        if self.size > DEFAULT_HARD_MAX_SHARES:
+            raise ValueError(
+                f"order size {self.size:g} exceeds hard cap "
+                f"{DEFAULT_HARD_MAX_SHARES:g} shares")
 
 
 def build_parser() -> argparse.ArgumentParser:
