@@ -335,6 +335,31 @@ docker-compose:
   свой апрув-вопрос; вернёмся после стабильных Stage D/E — Stage G).
 - НЕ cancel-and-replace на каждый тик мидпойнта (сброс oas/b; §oas).
 
+## Stage C implementation checkpoint (2026-07-16)
+
+`phase2/quoter.py` — первый owner-only paper-quoter. Он принципиально read-only:
+не читает signer/CLOB secrets и не имеет live-режима. Реализовано: один рынок,
+две BUY-стороны YES/NO, hard caps 20 shares / $20, сверка condition/token/outcome,
+двух источников reward metadata, `neg_risk`, tick/post-only и reward-zone gates;
+paper state machine `PLACE/HOLD/REPLACE`, сохранение возраста до `moas`, JSONL
+лог и heartbeat-файл. Midpoint пока является консервативной paper-аппроксимацией:
+лучшие dust-уровни меньше `rewards.min_size` игнорируются; точный внутренний
+size-cutoff Polymarket публично не раскрывает, поэтому перед live auto-reprice
+нужна эмпирическая сверка с `/order-scoring`.
+
+Живой трёхцикловый paper-run на Claude market дал ожидаемое
+`PLACE → HOLD → HOLD`, капитал $19.80 и `would_score=true` на 30-й секунде. Это
+закрывает каркас C3/C4, но не C1 (WS), C2 empirical cutoff и недельный gate C5.
+
+Запуск одного безопасного цикла:
+
+```powershell
+python -m phase2.quoter --condition-id <condition> `
+  --yes-token-id <yes> --no-token-id <no> --cycles 1
+```
+
+`--cycles 0` работает до SIGINT/SIGTERM; это всё ещё paper-only.
+
 ## Definition of Done по фазе
 
 Фаза 2 «стабильна» (гейт для биллинга и Фазы 3), когда: ≥2 недели живого фарма
