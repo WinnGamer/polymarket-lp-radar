@@ -13,7 +13,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -123,6 +123,23 @@ ctf_proposals = Table(
     Column("created_at", Float, nullable=False),
 )
 
+relayer_payloads = Table(
+    "phase2_relayer_payloads", metadata,
+    Column("fingerprint", String(64), primary_key=True),
+    Column("proposal_digest", String(64), nullable=False, index=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("kind", String(32), nullable=False),
+    Column("from_address", String(42), nullable=False),
+    Column("wallet_address", String(42), nullable=False),
+    Column("nonce", String(78), nullable=False),
+    Column("deadline", String(78), nullable=False),
+    Column("calls_digest", String(64), nullable=False),
+    Column("signature_digest", String(64), nullable=False),
+    Column("verified", Boolean, nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -137,7 +154,7 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
-            elif version in {1, 2}:
+            elif version in {1, 2, 3}:
                 conn.execute(update(schema_meta).where(
                     schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
@@ -416,6 +433,41 @@ class Phase2Store:
                     left = None if left is None else int(left)
                 if left != right:
                     raise RuntimeError("fail-closed: CTF proposal digest collision")
+
+    def record_signed_batch(self, batch: Any) -> None:
+        """Persist a verified redacted fingerprint, never the raw signature."""
+        if batch.verified is not True:
+            raise RuntimeError("fail-closed: unverified relayer payload rejected")
+        values = {
+            "fingerprint": batch.fingerprint,
+            "proposal_digest": batch.proposal_digest,
+            "condition_id": batch.condition_id,
+            "kind": batch.kind,
+            "from_address": batch.from_address,
+            "wallet_address": batch.wallet_address,
+            "nonce": batch.nonce,
+            "deadline": batch.deadline,
+            "calls_digest": batch.calls_digest,
+            "signature_digest": batch.signature_digest,
+            "verified": True,
+            "status": "OFFLINE_SIGNED",
+            "created_at": time.time(),
+        }
+        with self.engine.begin() as conn:
+            existing = conn.execute(select(relayer_payloads).where(
+                relayer_payloads.c.fingerprint == batch.fingerprint
+            )).mappings().first()
+            if existing is None:
+                conn.execute(insert(relayer_payloads).values(**values))
+                return
+            for key in (
+                "proposal_digest", "condition_id", "kind", "from_address",
+                "wallet_address", "nonce", "deadline", "calls_digest",
+                "signature_digest", "verified", "status",
+            ):
+                if existing[key] != values[key]:
+                    raise RuntimeError(
+                        "fail-closed: relayer payload fingerprint collision")
 
     @staticmethod
     def _upsert_position_from_state(conn: Any, condition_id: str, token_id: str,

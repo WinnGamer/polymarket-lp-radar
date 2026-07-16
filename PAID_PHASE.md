@@ -378,13 +378,14 @@ UmaCtfAdapter v3.0:    0x157Ce2d672854c848c9b79C49a8Cc6cc89176a49  (oracle for r
 | `REDEEM_READY` | Data API reports the resolved position redeemable | durable `PROPOSE_REDEEM` |
 
 Only `FLAT` may resume quoting. Every decision is stored in
-`phase2_inventory_decisions` (schema v3), including balances, paired/excess shares,
+`phase2_inventory_decisions` (schema v4), including balances, paired/excess shares,
 cost, reason, and `auto_execute=false`. The v1-to-v2 migration is additive. Unknown
 tokens, negative/malformed values, or decision-persistence failure stop fail-closed.
 The live owner database was migrated and a real REST reconciliation returned
 `FLAT` with 0 orders, 0 trades, and 0 positions on 2026-07-16. The same additive
-migration was smoke-tested against an ephemeral PostgreSQL 16 instance. Schema v3
-has 9 tables, including `phase2_inventory_decisions` and `phase2_ctf_proposals`.
+migration was smoke-tested against an ephemeral PostgreSQL 16 instance. Schema v4
+has 10 tables, including `phase2_inventory_decisions`, `phase2_ctf_proposals`, and
+`phase2_relayer_payloads`.
 
 All outcome tokens are ERC-1155. Every Yes+No pair is backed by exactly $1 pUSD.
 All ops are gasless via the relayer.
@@ -410,6 +411,25 @@ Only authoritative inventory decisions can create merge/redeem proposals. Live
 read-only verification confirmed that the derived Deposit Wallet matches the
 configured wallet and that collateral, YES, and NO allowances are sufficient for
 all three spenders. Actual relayer submission remains a later, separately armed gate.
+
+### Offline Deposit Wallet batch signing gate
+
+`phase2/relayer_payload.py` turns a non-executable CTF proposal into the official
+Deposit Wallet `Batch` EIP-712 request without submitting it. The signer is the
+owner EOA; the EIP-712 domain is `DepositWallet` version `1`, chain ID `137`, with
+the Deposit Wallet as `verifyingContract`. Before signing, the caller must obtain
+the current relayer nonce through the read-only nonce endpoint and choose a deadline
+between 30 and 900 seconds from the local clock. Malformed nonce/deadline values,
+an owner mismatch, an executable proposal, or failed local signature recovery stop
+fail-closed.
+
+The full signed SDK request exists only in process memory. Public output redacts the
+65-byte signature. `phase2_relayer_payloads` stores only the owner/wallet, nonce,
+deadline, proposal/calls/signature SHA-256 digests, payload fingerprint, and local
+verification result. It never stores the private key, raw signature, calldata
+request object, or Builder credentials. The module deliberately has no
+`RelayClient`, `/submit`, or execution method; sending remains a later owner-armed
+gate.
 
 **Redeem** (after resolution, winning tokens → pUSD):
 ```python
