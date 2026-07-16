@@ -203,6 +203,10 @@ Owner-only mechanical spike (2026-07-16, Finland): CLOB принял post-only B
 контракт `cancel_order(OrderPayload(orderID=...))` вместо строки; аварийный
 `cancel_all()` оставил 0 открытых ордеров, после чего wrapper и regression-test
 были исправлены. Любой live-run сохраняет `cancel_all()` как последний fallback.
+Повторный typed-cancel прошёл штатно. Затем двухсторонний scoring-spike выставил
+post-only BUY YES `20 @ 0.53` и BUY NO `20 @ 0.46` (всего $19.80), поддерживал
+heartbeat каждые 5 секунд и после 40 секунд получил `scoring=true` для обеих
+заявок. Fill не было; batch-cancel оставил 0 открытых ордеров и 26 pUSD.
 
 - [ ] **D1. Order-клиент.** `create_and_post_order` c GTC + **`postOnly:true`**
   (гарантия maker; API_DETAILS §3) + `builder_code` (bytes32, нативное поле V2 —
