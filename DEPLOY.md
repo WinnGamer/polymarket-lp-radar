@@ -40,34 +40,38 @@ nano .env   # paste your TELEGRAM_BOT_TOKEN
 docker compose up -d --build
 ```
 
-The container has `restart: always`, so it survives reboots and crashes. It also
-exposes a Docker **healthcheck**: a background job rewrites `/data/heartbeat`
-every minute, and the healthcheck flags the container unhealthy (visible in
-`docker ps`) if that file goes stale — catching a hung event loop that
-`restart: always` alone would miss.
+The container has `restart: always`, so it survives reboots and process crashes.
+It also exposes a Docker **healthcheck**: a background job rewrites
+`/data/heartbeat` every minute, and the healthcheck flags the container
+unhealthy (visible in `docker ps`) if that file goes stale. Docker does **not**
+restart an unhealthy container by itself; the external watchdog below closes
+that gap.
 
 ### Down-alerts to the admin (two layers)
 
 So a crash/hang isn't only visible in `docker ps`, the admin gets pinged:
 
 1. **Startup ping (in-app).** On boot the bot sends `🟢 LP Radar online` to
-   `ADMIN_CHAT_ID`. Since `restart: always` + the healthcheck bring it back
-   after a crash/hang, an *unexpected* online ping means it went down and
-   recovered. Zero setup — just needs `ADMIN_CHAT_ID` in `.env`.
+   `ADMIN_CHAT_ID`. An unexpected online ping means the process restarted.
+   Zero setup — just needs `ADMIN_CHAT_ID` in `.env`.
 
 2. **External watchdog (`scripts/watchdog.sh`).** Covers the case the bot can't
-   report itself (fully down/hung): a cron job *outside* the container watches
-   the heartbeat file's freshness and Telegram-pings the admin (using the bot
-   token from `.env`) on a down↔up transition. Install once on the droplet:
+   report itself (fully down/hung). A cron job outside the container reads the
+   Docker health status, restarts missing/stopped/unhealthy services, throttles
+   retries to once per 10 minutes, and Telegram-pings the admin on transitions.
+   It discovers the Compose container dynamically and does not depend on a
+   Docker named-volume path. Install the versioned cron and logrotate configs
+   once on the droplet:
 
    ```bash
    chmod +x /opt/lp-radar/scripts/watchdog.sh
-   ( crontab -l 2>/dev/null; echo '*/2 * * * * /opt/lp-radar/scripts/watchdog.sh' ) | crontab -
+   install -m 0644 /opt/lp-radar/ops/lp-radar-watchdog.cron /etc/cron.d/lp-radar-watchdog
+   install -m 0644 /opt/lp-radar/ops/lp-radar-watchdog.logrotate /etc/logrotate.d/lp-radar-watchdog
    ```
 
-   Test: `docker compose stop`, wait ~5 min → expect a 🔴 ping, then
-   `docker compose start` → a 🟢 recovered ping. If the named-volume path
-   differs, override `HEARTBEAT=…` in the crontab line (see the script header).
+   Safe check: run `WATCHDOG_DRY_RUN=1 scripts/watchdog.sh`. A destructive
+   recovery drill (`docker compose stop`) should only be done during a planned
+   maintenance window; within two minutes the watchdog should start it again.
 
 ## 5b. Automatic deploys (CI/CD)
 
