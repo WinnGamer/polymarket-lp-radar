@@ -213,6 +213,12 @@ Automatic cancellation is disabled unless
 is risk-reduction and remains available independently of quote placement; this flag
 must never enable posting orders.
 
+Owner-only live evidence (2026-07-16): a registered post-only order for 20 shares was
+removed by one V2 batch cancel; two subsequent clean snapshots enabled resume. No
+fill occurred, no position appeared, and collateral was unchanged. A newly observed
+`CONFIRMED` trade still blocks resume even before Data API position indexing catches
+up (`PULL_RECOVERY_NEW_CONFIRMED_TRADE`).
+
 ---
 
 ## Placing orders

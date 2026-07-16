@@ -461,10 +461,20 @@ snapshot именно в текущем запуске. Любая сущест�
 известный order даёт `KILL_RECOVERY_CANCEL_REQUIRED`.
 
 Живой clean-account smoke из Финляндии: 2 snapshot, `safe_resume=true`, User WS
-`HOLD`, `cancel_attempts=0`. Реальная batch-отмена в этом checkpoint не вызывалась;
-контракт отмены покрыт unit-тестами, а одиночный owner-order ранее был успешно отменён
-живым V2 typed cancel. До настоящего restart-теста с resting order и последующего
-inventory manager controlled recovery остаётся pre-live gate, не разрешением фарма.
+`HOLD`, `cancel_attempts=0`. Затем выполнен owner-only live batch-cancel smoke на
+активном NVIDIA negRisk reward market (`min_size=20`, competition=0): один post-only
+BUY YES `20 @ 0.02` (максимальный notional $0.40) сначала записан в durable registry,
+после чего controller сделал один batch `DELETE /orders`. Результат: 3 snapshot
+(open → clean → clean), `safe_resume=true`, emergency fallback не понадобился,
+`0 open orders / 0 trades / 0 positions`, collateral `26.000000 → 26.000000`.
+Отложенная повторная проверка через 10 секунд дала те же нули и баланс. Fill не было.
+
+Перед live smoke закрыт дополнительный settlement-gap: новый `CONFIRMED` trade,
+которого не было в hydrated durable ledger на старте recovery, теперь даёт
+`PULL_RECOVERY_NEW_CONFIRMED_TRADE` даже если Data API positions ещё показывает ноль.
+Это не позволяет position-indexing lag ошибочно открыть resume. Controlled recovery
+механически проверен, но до inventory manager и общего quoter loop остаётся pre-live
+gate, не разрешение непрерывного фарма.
 
 ## Definition of Done по фазе
 

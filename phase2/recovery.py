@@ -70,6 +70,7 @@ class RecoveryController:
                   condition_ids: tuple[str, ...]) -> RecoveryResult:
         deadline = time.monotonic() + self.policy.timeout_sec
         known = await asyncio.to_thread(self.store.known_order_ids, condition_ids)
+        known_applied_trades = set(state.applied_trades)
         snapshots = cancel_attempts = canceled_requested = 0
         last_clean_digest = ""
         clean_streak = 0
@@ -109,6 +110,15 @@ class RecoveryController:
                 await self._record_wait(state, snapshot, "RECOVERY_WAIT_SETTLEMENT")
                 await self._pause(deadline)
                 continue
+
+            new_confirmed = {
+                str(row.get("id") or "") for row in snapshot.trades
+                if _trade_status(row.get("status")) == "CONFIRMED"
+            } - known_applied_trades
+            if new_confirmed:
+                return await self._stop(
+                    state, snapshot, "PULL_RECOVERY_NEW_CONFIRMED_TRADE",
+                    snapshots, cancel_attempts, canceled_requested)
 
             candidate = UserRiskState()
             await asyncio.to_thread(

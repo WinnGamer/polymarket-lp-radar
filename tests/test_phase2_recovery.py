@@ -145,6 +145,18 @@ async def test_position_blocks_automatic_resume(store):
 
 
 @pytest.mark.asyncio
+async def test_new_confirmed_trade_blocks_resume_even_before_position_api_updates(store):
+    confirmed = {"id": "new-trade", "market": CONDITION,
+                 "status": "CONFIRMED"}
+    result = await RecoveryController(
+        Reconciler((snapshot(trades=(confirmed,)),)), store,
+        policy=RecoveryPolicy(timeout_sec=1, poll_interval_sec=0),
+    ).run(UserRiskState(), (CONDITION,))
+    assert result.action == "PULL_RECOVERY_NEW_CONFIRMED_TRADE"
+    assert result.safe_resume is False
+
+
+@pytest.mark.asyncio
 async def test_recovery_times_out_when_known_order_never_disappears(store):
     register_order(store)
     result = await RecoveryController(
