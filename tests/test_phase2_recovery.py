@@ -178,6 +178,35 @@ async def test_new_confirmed_trade_blocks_resume_even_before_position_api_update
 
 
 @pytest.mark.asyncio
+async def test_restart_after_missed_confirmed_trade_converges_to_inventory(store):
+    confirmed = {"id": "new-trade", "market": CONDITION,
+                 "status": "CONFIRMED"}
+    position = {"conditionId": CONDITION, "asset": YES, "size": 4,
+                "initialValue": 2.12, "outcome": "YES"}
+    observed = snapshot(trades=(confirmed,), positions=(position,))
+
+    first = UserRiskState()
+    stopped = await RecoveryController(
+        Reconciler((observed,)), store,
+        policy=RecoveryPolicy(timeout_sec=1, poll_interval_sec=0),
+    ).run(first, (CONDITION,))
+    assert stopped.action == "PULL_RECOVERY_NEW_CONFIRMED_TRADE"
+
+    restarted = UserRiskState()
+    store.hydrate_state(restarted, (CONDITION,))
+    assert "new-trade" in restarted.applied_trades
+    assert restarted.shares_by_token == {YES: 4}
+    converged = await RecoveryController(
+        Reconciler((observed, observed)), store,
+        policy=RecoveryPolicy(timeout_sec=1, poll_interval_sec=0),
+    ).run(restarted, (CONDITION,))
+    assert converged.action == "PULL_RECONCILED_POSITION"
+    assert converged.safe_resume is False
+    assert converged.snapshots == 2
+    assert restarted.shares_by_token == {YES: 4}
+
+
+@pytest.mark.asyncio
 async def test_recovery_times_out_when_known_order_never_disappears(store):
     register_order(store)
     result = await RecoveryController(

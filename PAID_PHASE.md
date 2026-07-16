@@ -221,7 +221,10 @@ Owner-only live evidence (2026-07-16): a registered post-only order for 20 share
 removed by one V2 batch cancel; two subsequent clean snapshots enabled resume. No
 fill occurred, no position appeared, and collateral was unchanged. A newly observed
 `CONFIRMED` trade still blocks resume even before Data API position indexing catches
-up (`PULL_RECOVERY_NEW_CONFIRMED_TRADE`).
+up (`PULL_RECOVERY_NEW_CONFIRMED_TRADE`). That snapshot is persisted before stop.
+On restart the trade is hydrated as applied, its position is restored, and two
+identical current snapshots converge to `PULL_RECONCILED_POSITION`; the quoter does
+not loop forever on the same missed WebSocket fill and cannot post a new quote.
 
 ### Unified owner-only quote cycle
 
@@ -283,6 +286,16 @@ ran the public reward-zone guard every 10 seconds, then canceled both orders and
 finished `safe_cleanup=true`. The delayed snapshot again showed 26 pUSD, 0 open
 orders, 0 trades, and 0 positions; every durable test-order row was
 `CLOSED_RECONCILED`.
+
+A later identity revalidation caught stale test IDs before signing: the previously
+recorded condition belonged to an unrelated song market, not the supplied
+`2nd Largest Company end of August?` event. Live tests therefore resolved the event
+again and used its Apple outcome (`min_size=20`, `max_spread=4.5`, then-current
+reward 181 pUSD/day) instead of trusting copied IDs. Two bounded sessions (180 and
+300 seconds) each posted 20 YES + 20 NO shares for at most 19.80 pUSD, passed the
+two-order scoring check, canceled both orders, and reconciled flat. No external fill
+arrived; none was manufactured through self-trading. Final state remained exactly
+26 pUSD and zero orders, trades, positions, YES, or NO tokens.
 
 ---
 
