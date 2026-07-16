@@ -824,6 +824,13 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             "1. Clear your chat history with the bot\n"
             "2. Send /start to relaunch"
         ),
+        "phase2": (
+            "⚠️ Доступ к боту временно ограничен в связи с подготовкой "
+            "следующей фазы — автоматического размещения ордеров. Это "
+            "необходимо, чтобы тщательно проверить безопасность работы с "
+            "ключами и исключить риск потери средств пользователей. О "
+            "возобновлении доступа сообщу отдельно."
+        ),
     }
 
     if subcmd in ("preview", "broadcast"):
@@ -858,7 +865,8 @@ async def cmd_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         "/admin revoke <code|chat_id> — revoke access\n"
         "/admin users — list users and codes\n"
         "/admin preview <key> — send broadcast preview to yourself\n"
-        "/admin broadcast <key> — send message to all users\nKeys: update",
+        "/admin broadcast <key> — send message to all users\n"
+        "Keys: update, phase2",
         reply_markup=_ADMIN_DEL_KB)
 
 
