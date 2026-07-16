@@ -410,12 +410,34 @@ resting order нельзя автоматически считать нашим.
 Живой read-only reconciliation smoke из Финляндии: `0 orders / 0 trades / 0 positions`,
 затем 2 PONG User WS, 0 reconnect, итог `HOLD`; POST/DELETE не выполнялись.
 
-Это ещё не закрывает D6 целиком. Перед persistent live-quoter нужны: (1) общий
-Postgres-реестр order ID между постановщиком и User WS; (2) durable checkpoints
-orders/fills/positions, позволяющие безопасно принять известные resting orders после
-reconnect; (3) согласованный цикл cancel → settlement → два стабильных REST snapshot
-перед автоматическим resume. До этого любой неоднозначный reconnect остаётся kill,
-а не resume.
+Один REST gate ещё не закрывает D6 целиком: нужен durable реестр и согласованный цикл
+cancel → settlement → stable snapshots перед автоматическим resume. До полного цикла
+любой неоднозначный reconnect остаётся kill, а не resume.
+
+### Durable state checkpoint (2026-07-16)
+
+`phase2/store.py` реализует отдельное SQL-хранилище Phase 2 через SQLAlchemy Core;
+SQLite и таблицы Free-бота не меняются. Production dialect — PostgreSQL через Psycopg
+3. Таблицы: `phase2_orders`, `phase2_trades`, `phase2_fills`, `phase2_positions`,
+`phase2_reconciliation_runs`, `phase2_checkpoints` и версия схемы. Денежные, price и
+size-поля хранятся как `NUMERIC(38,18)`, не float. Credentials намеренно отсутствуют:
+owner-only signer остаётся во внешнем защищённом env; мультиюзерное шифрование B1/B2
+не разрешено этой итерацией.
+
+User WS сначала восстанавливает известные order ID, applied trade ID, позиции и
+активный fill-streak cooldown из БД. Каждый `order`/`trade` записывается одной
+транзакцией; ошибка записи → `KILL_PERSISTENCE_FAILED`. Reconciliation также
+транзакционно заменяет позиции и пишет checkpoint. `safe_resume=true` появляется
+только после двух подряд одинаковых safety-critical snapshots; market-value/PnL поля
+в fingerprint не входят, а order size/status, trade lifecycle и inventory входят.
+Изменение второго snapshot сбрасывает стабильность и даёт
+`KILL_RECONCILIATION_UNSTABLE`.
+
+CLI теперь требует `PHASE2_DATABASE_URL`; для production ожидается URL вида
+`postgresql+psycopg://...`. Локальный read-only durable smoke на изолированной SQLite
+БД: два одинаковых чистых snapshot, `stable_count=2`, `safe_resume=true`, затем User
+WS `HOLD`; торговых запросов не было. Это закрывает durable foundation B3/D6, но не
+сам Postgres service/deploy B3 и не автоматический cancel/settlement/resume D7.
 
 ## Definition of Done по фазе
 

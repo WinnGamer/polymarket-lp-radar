@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -112,6 +114,33 @@ class RestReconciler:
             if len(page) < 500:
                 return rows
             params["offset"] += 500
+
+
+def snapshot_fingerprint(snapshot: ReconciliationSnapshot) -> str:
+    """Stable digest excluding fetch time; suitable for two-snapshot gating."""
+    payload = {
+        "condition_ids": sorted(snapshot.condition_ids),
+        "orders": sorted((_safety_fields(row, (
+            "id", "market", "asset_id", "side", "price", "original_size",
+            "size_matched", "status")) for row in snapshot.orders),
+            key=lambda row: str(row.get("id") or "")),
+        "trades": sorted((_safety_fields(row, (
+            "id", "market", "asset_id", "side", "size", "price", "status",
+            "taker_order_id", "trader_side", "maker_orders"))
+            for row in snapshot.trades),
+            key=lambda row: str(row.get("id") or "")),
+        "positions": sorted((_safety_fields(row, (
+            "conditionId", "asset", "size", "avgPrice", "initialValue",
+            "totalBought", "outcome")) for row in snapshot.positions),
+            key=lambda row: str(row.get("asset") or "")),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, default=str).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _safety_fields(row: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    return {field: row.get(field) for field in fields if field in row}
 
 
 def _dedupe_rows(rows: list[Any], key: str) -> list[dict[str, Any]]:

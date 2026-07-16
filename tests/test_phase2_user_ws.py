@@ -195,6 +195,35 @@ async def test_monitor_reconciles_before_consuming_user_stream():
 
 
 @pytest.mark.asyncio
+async def test_monitor_fails_closed_when_event_persistence_fails():
+    class Store:
+        def hydrate_state(self, _state, _conditions):
+            return None
+
+        def record_reconciliation(self, snapshot_value, _state, action, _digest):
+            return action == "HOLD"
+
+        def record_event(self, _event, _state):
+            raise RuntimeError("database unavailable")
+
+    class Reconciler:
+        async def fetch(self):
+            return snapshot()
+
+    class Client:
+        async def run(self, _credentials, _conditions, handler, stop, reconcile):
+            await reconcile()
+            await handler(order_event())
+            stop.set()
+
+    state = await monitor_user(
+        UserCredentials("key", "secret", "pass"), (CONDITION,), 1,
+        client=Client(), reconciler=Reconciler(), store=Store(),
+        stable_snapshot_delay=0)
+    assert state.action == "KILL_PERSISTENCE_FAILED"
+
+
+@pytest.mark.asyncio
 async def test_user_connection_sends_text_ping_and_receives_pong():
     stop = asyncio.Event()
     received = []

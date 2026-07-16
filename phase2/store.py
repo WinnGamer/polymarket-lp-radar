@@ -1,0 +1,330 @@
+"""Durable SQL store for Phase 2 orders, fills, positions, and checkpoints."""
+from __future__ import annotations
+
+import json
+import time
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric, String,
+                        Table, Text, and_, create_engine, delete,
+                        insert, select, update)
+
+
+metadata = MetaData()
+SCHEMA_VERSION = 1
+
+schema_meta = Table(
+    "phase2_schema_meta", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("version", Integer, nullable=False),
+)
+
+orders = Table(
+    "phase2_orders", metadata,
+    Column("order_id", String(100), primary_key=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("token_id", String(100), nullable=False),
+    Column("outcome", String(32), nullable=False),
+    Column("side", String(8), nullable=False),
+    Column("price", Numeric(38, 18), nullable=False),
+    Column("original_size", Numeric(38, 18), nullable=False),
+    Column("size_matched", Numeric(38, 18), nullable=False),
+    Column("event_type", String(32), nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("known", Boolean, nullable=False, default=True),
+    Column("updated_at", Float, nullable=False),
+)
+
+trades = Table(
+    "phase2_trades", metadata,
+    Column("trade_id", String(100), primary_key=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("status", String(64), nullable=False),
+    Column("applied", Boolean, nullable=False),
+    Column("updated_at", Float, nullable=False),
+)
+
+fills = Table(
+    "phase2_fills", metadata,
+    Column("trade_id", String(100), primary_key=True),
+    Column("order_id", String(100), primary_key=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("token_id", String(100), nullable=False),
+    Column("outcome", String(32), nullable=False),
+    Column("side", String(8), nullable=False),
+    Column("size", Numeric(38, 18), nullable=False),
+    Column("price", Numeric(38, 18), nullable=False),
+    Column("applied", Boolean, nullable=False),
+    Column("confirmed_at", Float),
+    Column("updated_at", Float, nullable=False),
+)
+
+positions = Table(
+    "phase2_positions", metadata,
+    Column("condition_id", String(66), primary_key=True),
+    Column("token_id", String(100), primary_key=True),
+    Column("outcome", String(32), nullable=False),
+    Column("shares", Numeric(38, 18), nullable=False),
+    Column("initial_value", Numeric(38, 18), nullable=False),
+    Column("source", String(32), nullable=False),
+    Column("updated_at", Float, nullable=False),
+)
+
+reconciliation_runs = Table(
+    "phase2_reconciliation_runs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("scope_key", Text, nullable=False, index=True),
+    Column("snapshot_hash", String(64), nullable=False),
+    Column("orders_count", Integer, nullable=False),
+    Column("trades_count", Integer, nullable=False),
+    Column("positions_count", Integer, nullable=False),
+    Column("action", String(64), nullable=False),
+    Column("fetched_at", Float, nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
+checkpoints = Table(
+    "phase2_checkpoints", metadata,
+    Column("scope_key", Text, primary_key=True),
+    Column("snapshot_hash", String(64), nullable=False),
+    Column("stable_count", Integer, nullable=False),
+    Column("safe_resume", Boolean, nullable=False),
+    Column("state_json", JSON, nullable=False),
+    Column("updated_at", Float, nullable=False),
+)
+
+
+class Phase2Store:
+    def __init__(self, database_url: str, *, engine: Any | None = None):
+        if not database_url and engine is None:
+            raise ValueError("Phase 2 database URL is required")
+        self.engine = engine or create_engine(database_url, pool_pre_ping=True)
+
+    def create_schema(self) -> None:
+        metadata.create_all(self.engine)
+        with self.engine.begin() as conn:
+            version = conn.execute(select(schema_meta.c.version).where(
+                schema_meta.c.id == 1)).scalar_one_or_none()
+            if version is None:
+                conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
+            elif version != SCHEMA_VERSION:
+                raise RuntimeError("unsupported Phase 2 database schema version")
+
+    def hydrate_state(self, state: Any, condition_ids: tuple[str, ...]) -> None:
+        from .user_ws import FillRecord, FillStreak, OrderRecord
+
+        scope = set(condition_ids)
+        if not scope:
+            raise ValueError("at least one condition ID is required")
+        with self.engine.begin() as conn:
+            order_rows = conn.execute(select(orders).where(
+                orders.c.condition_id.in_(scope))).mappings().all()
+            trade_rows = conn.execute(select(trades).where(
+                trades.c.condition_id.in_(scope))).mappings().all()
+            fill_rows = conn.execute(select(fills).where(
+                fills.c.condition_id.in_(scope))).mappings().all()
+            position_rows = conn.execute(select(positions).where(
+                positions.c.condition_id.in_(scope))).mappings().all()
+
+        for row in order_rows:
+            state.orders[row["order_id"]] = OrderRecord(
+                row["order_id"], row["condition_id"], row["token_id"],
+                row["outcome"], row["side"], _float(row["price"]),
+                _float(row["original_size"]), _float(row["size_matched"]),
+                row["event_type"], row["status"],
+            )
+        state.applied_trades.update(
+            row["trade_id"] for row in trade_rows if row["applied"])
+        trade_by_id = {row["trade_id"]: row for row in trade_rows}
+        for row in fill_rows:
+            record = FillRecord(
+                row["trade_id"], row["order_id"], row["condition_id"],
+                row["token_id"], row["outcome"], row["side"],
+                _float(row["size"]), _float(row["price"]),
+            )
+            trade = trade_by_id.get(row["trade_id"])
+            if trade and not trade["applied"] and trade["status"] != "FAILED":
+                state.fills_by_trade.setdefault(row["trade_id"], []).append(record)
+        state.fills_by_trade = {
+            key: tuple(value) for key, value in state.fills_by_trade.items()}
+        state.pending_fills.update(state.fills_by_trade)
+        recent_fills = sorted(
+            (row for row in fill_rows
+             if row["applied"] and row["confirmed_at"] is not None),
+            key=lambda row: _float(row["confirmed_at"]),
+        )
+        now = time.time()
+        for row in recent_fills:
+            confirmed_at = _float(row["confirmed_at"])
+            if confirmed_at < now - 600:
+                continue
+            streak = state.streaks.setdefault(row["condition_id"], FillStreak())
+            direction = f'{row["token_id"]}:{row["side"]}'
+            if streak.direction != direction:
+                streak.direction = direction
+                streak.timestamps = []
+            streak.timestamps.append(confirmed_at)
+            if len(streak.timestamps) >= 3:
+                streak.cooldown_until = confirmed_at + 900
+        if any(streak.cooldown_until > now for streak in state.streaks.values()):
+            state.action = "KILL_FILL_STREAK_COOLDOWN"
+        state.shares_by_token = {
+            row["token_id"]: _float(row["shares"]) for row in position_rows}
+        state.cost_by_token = {
+            row["token_id"]: _float(row["initial_value"]) for row in position_rows}
+        state.net_cost_usd = sum(state.cost_by_token.values())
+
+    def record_event(self, event: Any, state: Any) -> None:
+        now = time.time()
+        with self.engine.begin() as conn:
+            if event.kind == "order":
+                order_id = str(event.payload.get("id") or "")
+                record = state.orders.get(order_id)
+                if record is None:
+                    raise RuntimeError("fail-closed: order event missing normalized record")
+                _upsert(conn, orders, orders.c.order_id == order_id, {
+                    "order_id": order_id, "condition_id": record.condition_id,
+                    "token_id": record.token_id, "outcome": record.outcome,
+                    "side": record.side, "price": record.price,
+                    "original_size": record.original_size,
+                    "size_matched": record.size_matched,
+                    "event_type": record.event_type, "status": record.status,
+                    "known": True, "updated_at": now,
+                })
+            elif event.kind == "trade":
+                trade_id = str(event.payload.get("id") or "")
+                if not trade_id:
+                    raise RuntimeError("fail-closed: trade event missing ID")
+                status = _trade_status(event.payload.get("status"))
+                applied = trade_id in state.applied_trades
+                _upsert(conn, trades, trades.c.trade_id == trade_id, {
+                    "trade_id": trade_id, "condition_id": event.condition_id,
+                    "status": status, "applied": applied, "updated_at": now,
+                })
+                for fill in state.fills_by_trade.get(trade_id, ()):
+                    predicate = and_(fills.c.trade_id == trade_id,
+                                     fills.c.order_id == fill.order_id)
+                    existing_confirmed_at = conn.execute(select(
+                        fills.c.confirmed_at).where(predicate)).scalar_one_or_none()
+                    confirmed_at = existing_confirmed_at
+                    if applied and confirmed_at is None:
+                        confirmed_at = _event_timestamp(event.payload, now)
+                    _upsert(conn, fills, and_(
+                        fills.c.trade_id == trade_id,
+                        fills.c.order_id == fill.order_id,
+                    ), {
+                        "trade_id": trade_id, "order_id": fill.order_id,
+                        "condition_id": fill.condition_id,
+                        "token_id": fill.token_id, "outcome": fill.outcome,
+                        "side": fill.side, "size": fill.size, "price": fill.price,
+                        "applied": applied, "confirmed_at": confirmed_at,
+                        "updated_at": now,
+                    })
+                    self._upsert_position_from_state(conn, fill.condition_id,
+                                                     fill.token_id, fill.outcome,
+                                                     state, "user_ws", now)
+
+    def record_reconciliation(self, snapshot: Any, state: Any, action: str,
+                              snapshot_hash: str) -> bool:
+        scope_key = _scope_key(snapshot.condition_ids)
+        now = time.time()
+        with self.engine.begin() as conn:
+            previous = conn.execute(select(checkpoints).where(
+                checkpoints.c.scope_key == scope_key)).mappings().first()
+            stable_count = (int(previous["stable_count"]) + 1
+                            if previous and previous["snapshot_hash"] == snapshot_hash
+                            else 1)
+            clean = (action == "HOLD" and not snapshot.orders
+                     and all(_trade_status(row.get("status")) in {"CONFIRMED", "FAILED"}
+                             for row in snapshot.trades))
+            safe_resume = clean and stable_count >= 2
+
+            condition_scope = set(snapshot.condition_ids)
+            conn.execute(delete(positions).where(
+                positions.c.condition_id.in_(condition_scope)))
+            for row in snapshot.positions:
+                conn.execute(insert(positions).values(
+                    condition_id=str(row["conditionId"]),
+                    token_id=str(row["asset"]), outcome=str(row.get("outcome") or ""),
+                    shares=_float(row.get("size")),
+                    initial_value=_float(row.get("initialValue")),
+                    source="rest_reconciliation", updated_at=now,
+                ))
+            for row in snapshot.trades:
+                trade_id = str(row["id"])
+                status = _trade_status(row.get("status"))
+                _upsert(conn, trades, trades.c.trade_id == trade_id, {
+                    "trade_id": trade_id,
+                    "condition_id": str(row["market"]),
+                    "status": status, "applied": status == "CONFIRMED",
+                    "updated_at": now,
+                })
+            conn.execute(insert(reconciliation_runs).values(
+                scope_key=scope_key, snapshot_hash=snapshot_hash,
+                orders_count=len(snapshot.orders), trades_count=len(snapshot.trades),
+                positions_count=len(snapshot.positions), action=action,
+                fetched_at=snapshot.fetched_at, created_at=now,
+            ))
+            state_json = {
+                "action": action, "net_cost_usd": state.net_cost_usd,
+                "shares_by_token": state.shares_by_token,
+                "applied_trades_count": len(state.applied_trades),
+            }
+            _upsert(conn, checkpoints, checkpoints.c.scope_key == scope_key, {
+                "scope_key": scope_key, "snapshot_hash": snapshot_hash,
+                "stable_count": stable_count, "safe_resume": safe_resume,
+                "state_json": state_json, "updated_at": now,
+            })
+        return safe_resume
+
+    def known_order_ids(self, condition_ids: tuple[str, ...]) -> set[str]:
+        with self.engine.begin() as conn:
+            return set(conn.execute(select(orders.c.order_id).where(and_(
+                orders.c.condition_id.in_(set(condition_ids)),
+                orders.c.known.is_(True),
+            ))).scalars())
+
+    @staticmethod
+    def _upsert_position_from_state(conn: Any, condition_id: str, token_id: str,
+                                    outcome: str, state: Any, source: str,
+                                    now: float) -> None:
+        _upsert(conn, positions, and_(
+            positions.c.condition_id == condition_id,
+            positions.c.token_id == token_id,
+        ), {
+            "condition_id": condition_id, "token_id": token_id,
+            "outcome": outcome,
+            "shares": _float(state.shares_by_token.get(token_id, 0)),
+            "initial_value": _float(state.cost_by_token.get(token_id, 0)),
+            "source": source, "updated_at": now,
+        })
+
+
+def _upsert(conn: Any, table: Table, where: Any, values: dict[str, Any]) -> None:
+    if conn.execute(select(table).where(where).limit(1)).first() is None:
+        conn.execute(insert(table).values(**values))
+    else:
+        conn.execute(update(table).where(where).values(**values))
+
+
+def _trade_status(value: Any) -> str:
+    return str(value or "").upper().removeprefix("TRADE_STATUS_")
+
+
+def _scope_key(condition_ids: tuple[str, ...]) -> str:
+    return json.dumps(sorted(set(condition_ids)), separators=(",", ":"))
+
+
+def _float(value: Any) -> float:
+    if isinstance(value, Decimal):
+        return float(value)
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("fail-closed: invalid persisted numeric value") from exc
+
+
+def _event_timestamp(payload: dict[str, Any], fallback: float) -> float:
+    value = _float(payload.get("last_update") or payload.get("match_time") or fallback)
+    return value / 1000 if value > 10_000_000_000 else value

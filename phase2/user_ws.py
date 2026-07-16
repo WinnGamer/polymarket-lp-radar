@@ -88,7 +88,9 @@ class UserRiskState:
     orders: dict[str, OrderRecord] = field(default_factory=dict)
     pending_fills: dict[str, tuple[FillRecord, ...]] = field(default_factory=dict)
     applied_trades: set[str] = field(default_factory=set)
+    fills_by_trade: dict[str, tuple[FillRecord, ...]] = field(default_factory=dict)
     shares_by_token: dict[str, float] = field(default_factory=dict)
+    cost_by_token: dict[str, float] = field(default_factory=dict)
     net_cost_usd: float = 0.0
     streaks: dict[str, FillStreak] = field(default_factory=dict)
     action: str = "HOLD"
@@ -233,6 +235,8 @@ def _apply_confirmed_fill(state: UserRiskState, fill: FillRecord,
     state.shares_by_token[fill.token_id] = (
         state.shares_by_token.get(fill.token_id, 0.0) + signed_size)
     signed_cost = fill.size * fill.price if fill.side == "BUY" else -fill.size * fill.price
+    state.cost_by_token[fill.token_id] = (
+        state.cost_by_token.get(fill.token_id, 0.0) + signed_cost)
     state.net_cost_usd += signed_cost
     state.confirmed_fills += 1
     cooldown = _update_streak(state, fill, limits, now)
@@ -283,6 +287,7 @@ def apply_user_event(state: UserRiskState, event: UserEvent,
     if fills is None:
         fills = _fill_records(event, state)
         state.pending_fills[trade_id] = fills
+        state.fills_by_trade[trade_id] = fills
     if status != "CONFIRMED":
         return _set_action(state, "PULL_FILL_PENDING")
 
@@ -313,6 +318,7 @@ def apply_reconciliation(state: UserRiskState, snapshot: ReconciliationSnapshot,
     state.last_reconciled_at = snapshot.fetched_at
 
     shares: dict[str, float] = {}
+    costs: dict[str, float] = {}
     net_cost = 0.0
     for position in snapshot.positions:
         token = str(position.get("asset") or "")
@@ -323,8 +329,10 @@ def apply_reconciliation(state: UserRiskState, snapshot: ReconciliationSnapshot,
         if size < -1e-9 or initial_value < -1e-9:
             raise RuntimeError("fail-closed: malformed position values")
         shares[token] = shares.get(token, 0.0) + size
+        costs[token] = costs.get(token, 0.0) + initial_value
         net_cost += initial_value
     state.shares_by_token = shares
+    state.cost_by_token = costs
     state.net_cost_usd = net_cost
 
     for trade in snapshot.trades:
@@ -421,13 +429,26 @@ class UserWSClient:
 
 async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, ...],
                        seconds: float, client: UserWSClient | None = None,
-                       reconciler: Any | None = None) -> UserRiskState:
+                       reconciler: Any | None = None,
+                       store: Any | None = None,
+                       stable_snapshot_delay: float = 1.0) -> UserRiskState:
     credentials.validate()
     if seconds <= 0:
         raise ValueError("seconds must be positive")
     state = UserRiskState()
     stop = asyncio.Event()
     client = client or UserWSClient()
+
+    if store is not None:
+        try:
+            await asyncio.to_thread(store.hydrate_state, state, condition_ids)
+        except Exception as exc:
+            state.action = "KILL_PERSISTENCE_FAILED"
+            print(json.dumps({"mode": "user_ws", "event": "hydrate",
+                              "action": state.action,
+                              "error": type(exc).__name__},
+                             separators=(",", ":"), sort_keys=True))
+            return state
 
     async def handler(event: UserEvent) -> None:
         before = state.action
@@ -441,6 +462,21 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
                              separators=(",", ":"), sort_keys=True))
             stop.set()
             return
+        if store is not None and event.kind in {"order", "trade"}:
+            try:
+                await asyncio.to_thread(store.record_event, event, state)
+            except Exception as exc:
+                state.action = "KILL_PERSISTENCE_FAILED"
+                print(json.dumps({"mode": "user_ws", "event": "persistence",
+                                  "action": state.action,
+                                  "error": type(exc).__name__},
+                                 separators=(",", ":"), sort_keys=True))
+                stop.set()
+                return
+            if (event.kind == "trade"
+                    and _trade_status(event.payload.get("status"))
+                    in TERMINAL_TRADE_STATUSES):
+                state.fills_by_trade.pop(str(event.payload.get("id") or ""), None)
         if event.kind not in {"pong"} or action != before:
             print(json.dumps({"mode": "user_ws", "event": event.kind,
                               "action": action, "confirmed_fills": state.confirmed_fills},
@@ -455,9 +491,21 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
     async def reconcile() -> None:
         if reconciler is None:
             return
+        attempts = 2 if store is not None else 1
+        safe_resume = store is None
         try:
-            snapshot = await reconciler.fetch()
-            action = apply_reconciliation(state, snapshot)
+            for attempt in range(attempts):
+                snapshot = await reconciler.fetch()
+                action = apply_reconciliation(state, snapshot)
+                if store is not None:
+                    from .reconcile import snapshot_fingerprint
+                    safe_resume = await asyncio.to_thread(
+                        store.record_reconciliation, snapshot, state, action,
+                        snapshot_fingerprint(snapshot))
+                if action.startswith("KILL_"):
+                    break
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(stable_snapshot_delay)
         except Exception as exc:
             state.action = "KILL_RECONCILIATION_FAILED"
             print(json.dumps({"mode": "user_ws", "event": "reconciliation",
@@ -466,6 +514,9 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
                              separators=(",", ":"), sort_keys=True))
             stop.set()
             return
+        if store is not None and not action.startswith("KILL_") and not safe_resume:
+            state.action = "KILL_RECONCILIATION_UNSTABLE"
+            action = state.action
         print(json.dumps({"mode": "user_ws", "event": "reconciliation",
                           "action": action, "orders": len(snapshot.orders),
                           "trades": len(snapshot.trades),
@@ -488,6 +539,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--condition-id", action="append", required=True)
     parser.add_argument("--seconds", type=float, default=30)
+    parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
     return parser
 
 
@@ -497,8 +549,11 @@ def main() -> int:
     condition_ids = tuple(args.condition_id)
     from .reconcile import RestReconciler
     reconciler = RestReconciler.from_env(credentials, condition_ids)
+    from .store import Phase2Store
+    store = Phase2Store(args.database_url)
+    store.create_schema()
     state = asyncio.run(monitor_user(credentials, condition_ids, args.seconds,
-                                     reconciler=reconciler))
+                                     reconciler=reconciler, store=store))
     summary = {
         "mode": "user_ws_summary", "action": state.action,
         "events": state.events, "orders": state.orders_seen,
