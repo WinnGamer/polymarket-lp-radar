@@ -194,6 +194,10 @@ gates; максимум 20 shares на ордер, один рынок. При �
 явный `--neg-risk`, повторно прочитать metadata по token ID и fail-closed
 остановиться при несовпадении; `PartialCreateOrderOptions(neg_risk=True)`
 передаётся в order builder явно.
+Перед любым live-order spike также fail-closed проверяет официальный
+`GET https://polymarket.com/api/geoblock`: продолжение разрешено только при
+явном `blocked=false`. Phase 1 detector может работать в любом регионе, но
+signer/order executor должен исполняться из разрешённой юрисдикции владельца.
 
 - [ ] **D1. Order-клиент.** `create_and_post_order` c GTC + **`postOnly:true`**
   (гарантия maker; API_DETAILS §3) + `builder_code` (bytes32, нативное поле V2 —

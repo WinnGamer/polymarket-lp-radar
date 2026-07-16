@@ -4,7 +4,7 @@ import pytest
 
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
-                                assert_market_routing)
+                                assert_geoblock_allowed, assert_market_routing)
 
 
 def cfg(**changes):
@@ -82,3 +82,19 @@ def test_routing_mismatch_fails_closed(configured, live):
 @pytest.mark.parametrize("value", [False, True])
 def test_routing_match_is_accepted(value):
     assert_market_routing(value, value)
+
+
+def test_geoblock_must_explicitly_allow_trading():
+    assert assert_geoblock_allowed(
+        {"blocked": False, "country": "FI", "region": "15"}) == ("FI", "15")
+
+
+@pytest.mark.parametrize("payload", [
+    {"blocked": True, "country": "DE", "region": "HE"},
+    {},
+    {"country": "FI"},
+    None,
+])
+def test_geoblock_fails_closed(payload):
+    with pytest.raises(RuntimeError, match="geoblock"):
+        assert_geoblock_allowed(payload)

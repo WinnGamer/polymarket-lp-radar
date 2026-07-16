@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 
 LIVE_CONFIRMATION = "I_ACCEPT_REAL_MONEY_RISK"
+GEOBLOCK_URL = "https://polymarket.com/api/geoblock"
 DEFAULT_HARD_CAP_USD = 20.0
 DEFAULT_HARD_MAX_SHARES = 20.0
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -124,6 +125,15 @@ def assert_market_routing(configured_neg_risk: bool, live_neg_risk: bool) -> Non
             "fail-closed: configured neg_risk does not match live market metadata")
 
 
+def assert_geoblock_allowed(payload: object) -> tuple[str, str]:
+    """Refuse live trading unless Polymarket explicitly allows this IP."""
+    if not isinstance(payload, dict) or payload.get("blocked") is not False:
+        raise RuntimeError("fail-closed: Polymarket geoblock did not explicitly allow trading")
+    country = str(payload.get("country") or "unknown")
+    region = str(payload.get("region") or "unknown")
+    return country, region
+
+
 def _client(config: OwnerSpikeConfig):
     from py_clob_client_v2 import ApiCreds, BuilderConfig, ClobClient, SignatureTypeV2
 
@@ -143,12 +153,19 @@ def _client(config: OwnerSpikeConfig):
 
 def run(config: OwnerSpikeConfig) -> int:
     config.validate()
+    import httpx
+
     if config.mode == "inspect":
-        import httpx
         response = httpx.get(f"{config.host}/time", timeout=10)
         response.raise_for_status()
         print("inspect: CLOB reachable; no secrets loaded; no authenticated call made")
         return 0
+
+    if config.mode == "live":
+        response = httpx.get(GEOBLOCK_URL, timeout=10)
+        response.raise_for_status()
+        country, region = assert_geoblock_allowed(response.json())
+        print(f"geoblock: allowed country={country} region={region}")
 
     from py_clob_client_v2.clob_types import AssetType, BalanceAllowanceParams
     client = _client(config)
