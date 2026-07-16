@@ -265,6 +265,25 @@ class Phase2Store:
         if changed != 1:
             raise RuntimeError("fail-closed: post result has no signed intent")
 
+    def mark_orders_status(self, order_ids: set[str], status: str) -> None:
+        """Bulk-update known orders after cancellation/reconciliation."""
+        normalized = str(status or "").upper()
+        scoped = {str(order_id) for order_id in order_ids if order_id}
+        if not scoped or not normalized:
+            raise ValueError("known order IDs and status are required")
+        with self.engine.begin() as conn:
+            known = set(conn.execute(select(orders.c.order_id).where(and_(
+                orders.c.order_id.in_(scoped),
+                orders.c.known.is_(True),
+            ))).scalars())
+            if known != scoped:
+                raise RuntimeError(
+                    "fail-closed: bulk status escaped known order registry")
+            conn.execute(update(orders).where(
+                orders.c.order_id.in_(scoped)).values(
+                    event_type="REST_RECONCILIATION", status=normalized,
+                    updated_at=time.time()))
+
     def record_reconciliation(self, snapshot: Any, state: Any, action: str,
                               snapshot_hash: str) -> bool:
         scope_key = _scope_key(snapshot.condition_ids)

@@ -49,6 +49,10 @@ class Store:
         assert order_id in self.ids
         self.sequence.append("mark")
 
+    def mark_orders_status(self, order_ids, status):
+        assert set(order_ids) <= self.ids
+        self.sequence.append(f"status:{status}")
+
 
 class Recovery:
     def __init__(self):
@@ -71,6 +75,10 @@ class Gateway:
     def post(self, _prepared):
         self.sequence.append("post")
         return self.result
+
+    def scoring(self, order_ids):
+        self.sequence.append("scoring")
+        return {order_id: True for order_id in order_ids}
 
 
 class WS:
@@ -154,6 +162,8 @@ async def test_intents_are_persisted_before_batch_post_and_both_are_canceled():
     assert result.canceled_requested == 2
     assert result.safe_cleanup is True
     assert canceller.calls == [{"yes-hash", "no-hash"}]
+    assert "status:CANCEL_REQUESTED" in sequence
+    assert "status:CLOSED_RECONCILED" in sequence
     assert heartbeat.ids[0] == ""
     assert heartbeat.ids[1:] == [
         f"heartbeat-{index}" for index in range(1, len(heartbeat.ids))]
@@ -186,6 +196,18 @@ async def test_hash_mismatch_registers_and_cancels_returned_exchange_id():
     assert result.action == "KILL_QUOTE_CYCLE_FAILED"
     assert "returned-other" in store.ids
     assert canceller.calls == [{"yes-hash", "returned-other"}]
+
+
+@pytest.mark.asyncio
+async def test_scoring_is_checked_after_minimum_order_age():
+    sequence = []
+    scoring_plan = QuotePlan(PLAN.condition_id, PLAN.legs, 4.5, 20, 0)
+    result = await cycle(
+        gateway=Gateway(sequence), store=Store(sequence),
+    ).run(scoring_plan, {"YES": .01, "NO": .01}, .01)
+    assert result.action == "HOLD_SCORING"
+    assert result.scoring == 2
+    assert "scoring" in sequence
 
 
 @pytest.mark.asyncio

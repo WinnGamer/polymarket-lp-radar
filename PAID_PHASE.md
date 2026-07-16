@@ -250,6 +250,17 @@ The live process must run from an allowed jurisdiction. The current DigitalOcean
 Frankfurt droplet remains Free-detector-only because Germany is geoblocked; owner
 quote tests run from the owner's Finland machine.
 
+Owner-only unified live evidence (2026-07-16, Finland): on the then-highest-rated
+reward market with `min_size=20`, the cycle posted two neg-risk BUY legs (20 shares
+each, total maximum notional below $20), maintained the rotating REST heartbeat,
+held beyond `oas=30`, and received `true` for both IDs from batch
+`/orders-scoring`. It then canceled both IDs and reached `safe_cleanup=true` after
+two clean REST snapshots. A delayed check showed 0 open orders, 0 trades,
+0 positions, and the same 26 pUSD collateral balance. Durable order rows are marked
+`CANCEL_REQUESTED` after the cancel response and only `CLOSED_RECONCILED` after the
+clean recovery gate, so missing/delayed User WebSocket cancellation events cannot
+leave a stale `LIVE` ledger status.
+
 ---
 
 ## Placing orders

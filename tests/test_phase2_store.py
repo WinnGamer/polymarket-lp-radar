@@ -166,3 +166,16 @@ def test_signed_intent_batch_is_transactional(store):
              "price": .46, "size": 20},
         ))
     assert store.known_order_ids((CONDITION,)) == set()
+
+
+def test_bulk_reconciled_status_requires_every_order_to_be_known(store):
+    store.register_signed_intents(CONDITION, ({
+        "order_id": "one", "token_id": YES, "outcome": "YES",
+        "price": .53, "size": 20,
+    },))
+    store.mark_orders_status({"one"}, "CLOSED_RECONCILED")
+    with store.engine.begin() as conn:
+        row = conn.execute(select(orders)).mappings().one()
+    assert row["status"] == "CLOSED_RECONCILED"
+    with pytest.raises(RuntimeError, match="known order"):
+        store.mark_orders_status({"one", "unknown"}, "CLOSED_RECONCILED")

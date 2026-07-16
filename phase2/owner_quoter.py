@@ -32,6 +32,7 @@ class CycleResult:
     posted: int
     canceled_requested: int
     safe_cleanup: bool
+    scoring: int = 0
 
 
 def signed_order_hash(client: Any, signed_order: Any, neg_risk: bool) -> str:
@@ -83,6 +84,17 @@ class LiveOrderGateway:
         if not isinstance(response, list) or len(response) != len(prepared):
             raise RuntimeError("fail-closed: malformed batch-post response")
         return tuple(response)
+
+    def scoring(self, order_ids: set[str]) -> dict[str, bool]:
+        from py_clob_client_v2.clob_types import OrdersScoringParams
+
+        response = self.client.are_orders_scoring(
+            OrdersScoringParams(orderIds=sorted(order_ids)))
+        if (not isinstance(response, dict)
+                or set(response) != order_ids
+                or any(type(value) is not bool for value in response.values())):
+            raise RuntimeError("fail-closed: malformed batch scoring response")
+        return response
 
 
 def validate_post_results(prepared: tuple[dict[str, Any], ...],
@@ -139,6 +151,7 @@ class OwnerQuoteCycle:
         prepared: tuple[dict[str, Any], ...] = ()
         active: set[str] = set()
         canceled = 0
+        scoring = 0
         action = "HOLD_TIMEOUT"
 
         async def market_handler(event: MarketEvent) -> None:
@@ -240,7 +253,13 @@ class OwnerQuoteCycle:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=hold_sec)
             except asyncio.TimeoutError:
-                action = "HOLD_TIMEOUT"
+                if hold_sec >= plan.moas:
+                    scores = await asyncio.to_thread(self.gateway.scoring, active)
+                    scoring = sum(scores.values())
+                    action = ("HOLD_SCORING" if scoring == len(active)
+                              else "PULL_NOT_SCORING")
+                else:
+                    action = "HOLD_TIMEOUT"
         except asyncio.TimeoutError:
             action = "KILL_SAFETY_CHANNEL_TIMEOUT"
         except Exception:
@@ -251,6 +270,8 @@ class OwnerQuoteCycle:
             if active:
                 try:
                     canceled = await self.canceller.cancel(active)
+                    await asyncio.to_thread(
+                        self.store.mark_orders_status, active, "CANCEL_REQUESTED")
                 except Exception:
                     action = "KILL_CANCEL_FAILED"
             for task in tasks:
@@ -259,7 +280,10 @@ class OwnerQuoteCycle:
 
         cleanup_state = UserRiskState()
         cleanup = await self.recovery.run(cleanup_state, condition_ids)
-        return CycleResult(action, len(active), canceled, cleanup.safe_resume)
+        if cleanup.safe_resume and active:
+            await asyncio.to_thread(
+                self.store.mark_orders_status, active, "CLOSED_RECONCILED")
+        return CycleResult(action, len(active), canceled, cleanup.safe_resume, scoring)
 
 
 def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
