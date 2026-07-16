@@ -140,7 +140,8 @@ class MarketWSClient:
         self.pong_timeout = pong_timeout
 
     async def run(self, condition_id: str, token_ids: tuple[str, str],
-                  handler: EventHandler, stop: asyncio.Event) -> None:
+                  handler: EventHandler, stop: asyncio.Event,
+                  ready: asyncio.Event | None = None) -> None:
         from websockets.asyncio.client import connect
 
         delay = 1.0
@@ -149,6 +150,8 @@ class MarketWSClient:
                 async with connect(self.url, ping_interval=None,
                                    open_timeout=10, close_timeout=5) as socket:
                     await socket.send(subscription_message(token_ids))
+                    if ready is not None:
+                        ready.set()
                     delay = 1.0
                     await self._consume(socket, condition_id, set(token_ids), handler, stop)
             except asyncio.CancelledError:

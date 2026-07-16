@@ -225,6 +225,46 @@ class Phase2Store:
                                                      fill.token_id, fill.outcome,
                                                      state, "user_ws", now)
 
+    def register_signed_intents(self, condition_id: str,
+                                intents: tuple[dict[str, Any], ...]) -> None:
+        """Persist deterministic order hashes before any network POST."""
+        if not intents:
+            raise ValueError("at least one signed intent is required")
+        now = time.time()
+        seen: set[str] = set()
+        with self.engine.begin() as conn:
+            for intent in intents:
+                order_id = str(intent.get("order_id") or "")
+                token_id = str(intent.get("token_id") or "")
+                if not order_id or order_id in seen or not token_id:
+                    raise ValueError("signed intents require unique order and token IDs")
+                seen.add(order_id)
+                _upsert(conn, orders, orders.c.order_id == order_id, {
+                    "order_id": order_id, "condition_id": condition_id,
+                    "token_id": token_id,
+                    "outcome": str(intent.get("outcome") or "").upper(),
+                    "side": str(intent.get("side") or "BUY").upper(),
+                    "price": _float(intent.get("price")),
+                    "original_size": _float(intent.get("size")),
+                    "size_matched": 0, "event_type": "INTENT_SIGNED",
+                    "status": "INTENT_SIGNED", "known": True,
+                    "updated_at": now,
+                })
+
+    def mark_post_result(self, order_id: str, status: str) -> None:
+        """Record the exchange acknowledgement for a pre-registered intent."""
+        normalized = str(status or "").upper()
+        if not order_id or not normalized:
+            raise ValueError("order ID and post status are required")
+        with self.engine.begin() as conn:
+            changed = conn.execute(update(orders).where(and_(
+                orders.c.order_id == order_id,
+                orders.c.known.is_(True),
+            )).values(event_type="POST_RESULT", status=normalized,
+                      updated_at=time.time())).rowcount
+        if changed != 1:
+            raise RuntimeError("fail-closed: post result has no signed intent")
+
     def record_reconciliation(self, snapshot: Any, state: Any, action: str,
                               snapshot_hash: str) -> bool:
         scope_key = _scope_key(snapshot.condition_ids)

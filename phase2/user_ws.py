@@ -366,7 +366,8 @@ class UserWSClient:
 
     async def run(self, credentials: UserCredentials, condition_ids: tuple[str, ...],
                   handler: EventHandler, stop: asyncio.Event,
-                  reconcile: ReconcileHandler | None = None) -> None:
+                  reconcile: ReconcileHandler | None = None,
+                  ready: asyncio.Event | None = None) -> None:
         from websockets.asyncio.client import connect
 
         credentials.validate()
@@ -376,6 +377,8 @@ class UserWSClient:
                 async with connect(self.url, ping_interval=None,
                                    open_timeout=10, close_timeout=5) as socket:
                     await socket.send(subscription_message(credentials, condition_ids))
+                    if ready is not None:
+                        ready.set()
                     if reconcile is not None:
                         await reconcile()
                     if stop.is_set():

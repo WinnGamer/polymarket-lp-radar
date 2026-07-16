@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import func, select
 
 from phase2.reconcile import ReconciliationSnapshot, snapshot_fingerprint
-from phase2.store import (Phase2Store, checkpoints, fills, positions, trades)
+from phase2.store import (Phase2Store, checkpoints, fills, orders, positions, trades)
 from phase2.user_ws import (UserEvent, UserRiskState, apply_user_event,
                             apply_reconciliation)
 
@@ -142,3 +142,27 @@ def test_active_fill_streak_cooldown_survives_restart(store):
     store.hydrate_state(restored, (CONDITION,))
     assert restored.action == "KILL_FILL_STREAK_COOLDOWN"
     assert len(restored.streaks[CONDITION].timestamps) == 3
+
+
+def test_signed_intents_are_known_before_post_and_can_be_acknowledged(store):
+    store.register_signed_intents(CONDITION, ({
+        "order_id": "0xintent", "token_id": YES, "outcome": "YES",
+        "side": "BUY", "price": .53, "size": 20,
+    },))
+    assert store.known_order_ids((CONDITION,)) == {"0xintent"}
+    store.mark_post_result("0xintent", "LIVE")
+    with store.engine.begin() as conn:
+        row = conn.execute(select(orders)).mappings().one()
+    assert row["event_type"] == "POST_RESULT"
+    assert row["status"] == "LIVE"
+
+
+def test_signed_intent_batch_is_transactional(store):
+    with pytest.raises(ValueError, match="unique"):
+        store.register_signed_intents(CONDITION, (
+            {"order_id": "same", "token_id": YES, "outcome": "YES",
+             "price": .53, "size": 20},
+            {"order_id": "same", "token_id": "2", "outcome": "NO",
+             "price": .46, "size": 20},
+        ))
+    assert store.known_order_ids((CONDITION,)) == set()

@@ -149,6 +149,10 @@ b = in-game multiplier (increases as order ages)
    ```
    POST https://clob.polymarket.com/heartbeats    (L2 auth required)
    ```
+   The current V2 API returns `{"heartbeat_id":"..."}`. Preserve that ID and
+   pass it as `heartbeat_id` on the next call; an empty/malformed response is a
+   fail-closed signal. This was verified against the live API from Finland on
+   2026-07-16 with zero open orders.
    **If not sent regularly, ALL open orders are auto-cancelled** (dead-man's
    switch for an unresponsive bot). The quoter's main loop MUST maintain this.
    (Our existing note used ~5s cadence; treat that as the safe upper bound until
@@ -218,6 +222,33 @@ removed by one V2 batch cancel; two subsequent clean snapshots enabled resume. N
 fill occurred, no position appeared, and collateral was unchanged. A newly observed
 `CONFIRMED` trade still blocks resume even before Data API position indexing catches
 up (`PULL_RECOVERY_NEW_CONFIRMED_TRADE`).
+
+### Unified owner-only quote cycle
+
+`phase2/owner_quoter.py` is the finite integration gate before any continuous loop.
+Its default `paper` mode uses only public market data and never loads a signer. Armed
+mode additionally requires both exact phrases:
+
+```
+PHASE2_LIVE_CONFIRMATION=I_ACCEPT_REAL_MONEY_RISK
+PHASE2_AUTOMATION_CONFIRMATION=I_ACCEPT_AUTOMATED_QUOTING
+```
+
+Armed lifecycle: geoblock check → controlled recovery → Market/User WebSocket ready
+→ successful REST heartbeat → locally sign both V2 GTC legs → compute and persist
+both deterministic order hashes **before** `POST /orders` → batch post-only → hold
+for a finite interval → cancel every accepted known ID → controlled recovery.
+
+Batch posting is not treated as atomic. If only one leg is accepted, or an
+acknowledged `orderID` differs from the locally signed hash, every accepted ID is
+first added to the durable known-order registry and then canceled. A heartbeat
+failure, either WebSocket reconnect, `tick_size_change`, resolution, possible market
+fill, partial order fill, or authenticated trade event pulls the quote. Posting is
+never enabled by the cancellation confirmation alone.
+
+The live process must run from an allowed jurisdiction. The current DigitalOcean
+Frankfurt droplet remains Free-detector-only because Germany is geoblocked; owner
+quote tests run from the owner's Finland machine.
 
 ---
 

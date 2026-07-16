@@ -1,0 +1,339 @@
+"""Crash-safe, owner-only single-market quote cycle for Phase 2.
+
+Paper mode remains the default.  Armed mode is deliberately finite: recover,
+connect both streams, establish REST heartbeat, sign and pre-register two GTC
+orders, batch-post them post-only, hold briefly, cancel, and recover again.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from .market_ws import MarketEvent, MarketWSClient, PaperStreamState, apply_paper_event
+from .owner_spike import LIVE_CONFIRMATION, OwnerSpikeConfig, _client, assert_geoblock_allowed
+from .quoter import PublicQuoterAPI, QuotePlan, QuoterConfig, build_plan
+from .reconcile import RestReconciler
+from .recovery import ClobCancellationAdapter, RecoveryController, RecoveryPolicy
+from .store import Phase2Store
+from .user_ws import (TERMINAL_TRADE_STATUSES, UserCredentials, UserEvent,
+                      UserRiskState, UserWSClient, _trade_status, apply_user_event)
+
+
+AUTOMATION_CONFIRMATION = "I_ACCEPT_AUTOMATED_QUOTING"
+
+
+@dataclass(frozen=True)
+class CycleResult:
+    action: str
+    posted: int
+    canceled_requested: int
+    safe_cleanup: bool
+
+
+def signed_order_hash(client: Any, signed_order: Any, neg_risk: bool) -> str:
+    """Return the V2 EIP-712 order hash used by CLOB as ``orderID``."""
+    from py_clob_client_v2.config import get_contract_config
+    from py_clob_client_v2.order_utils import ExchangeOrderBuilderV2
+
+    config = get_contract_config(client.builder.signer.get_chain_id())
+    exchange = config.neg_risk_exchange_v2 if neg_risk else config.exchange_v2
+    builder = ExchangeOrderBuilderV2(
+        exchange, client.builder.signer.get_chain_id(), client.builder.signer)
+    return builder.build_order_hash(builder.build_order_typed_data(signed_order))
+
+
+class LiveOrderGateway:
+    """Narrow signing/posting surface; cancellation remains a separate adapter."""
+
+    def __init__(self, client: Any, *, neg_risk: bool):
+        self.client = client
+        self.neg_risk = neg_risk
+
+    def prepare(self, plan: QuotePlan, ticks: dict[str, float]) -> tuple[dict[str, Any], ...]:
+        from py_clob_client_v2.clob_types import OrderArgsV2, PartialCreateOrderOptions
+        from py_clob_client_v2.order_builder.constants import BUY
+
+        result: list[dict[str, Any]] = []
+        for leg in plan.legs:
+            tick = str(ticks[leg.outcome])
+            signed = self.client.create_order(
+                OrderArgsV2(token_id=leg.token_id, price=leg.price,
+                            size=leg.size, side=BUY),
+                PartialCreateOrderOptions(tick_size=tick, neg_risk=self.neg_risk),
+            )
+            result.append({
+                "order_id": signed_order_hash(self.client, signed, self.neg_risk),
+                "token_id": leg.token_id, "outcome": leg.outcome,
+                "side": "BUY", "price": leg.price, "size": leg.size,
+                "signed": signed,
+            })
+        return tuple(result)
+
+    def post(self, prepared: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+        from py_clob_client_v2.clob_types import OrderType, PostOrdersV2Args
+
+        response = self.client.post_orders([
+            PostOrdersV2Args(order=item["signed"], orderType=OrderType.GTC)
+            for item in prepared
+        ], post_only=True)
+        if not isinstance(response, list) or len(response) != len(prepared):
+            raise RuntimeError("fail-closed: malformed batch-post response")
+        return tuple(response)
+
+
+def validate_post_results(prepared: tuple[dict[str, Any], ...],
+                          responses: tuple[dict[str, Any], ...]) -> set[str]:
+    """Require both post-only legs to be live and hash-identical."""
+    live: set[str] = set()
+    for intent, response in zip(prepared, responses, strict=True):
+        if not isinstance(response, dict):
+            raise RuntimeError("fail-closed: malformed order acknowledgement")
+        order_id = str(response.get("orderID") or "")
+        status = str(response.get("status") or "").lower()
+        if order_id != intent["order_id"]:
+            raise RuntimeError("fail-closed: returned order ID differs from signed hash")
+        if response.get("success") is not True or status != "live":
+            raise RuntimeError("fail-closed: both post-only legs must become live")
+        live.add(order_id)
+    if len(live) != 2:
+        raise RuntimeError("fail-closed: two distinct live legs required")
+    return live
+
+
+class OwnerQuoteCycle:
+    def __init__(self, *, gateway: Any, store: Any, recovery: Any,
+                 canceller: Any, heartbeat_client: Any,
+                 market_ws: Any, user_ws: Any, credentials: UserCredentials,
+                 heartbeat_interval: float = 5.0, ready_timeout: float = 10.0):
+        self.gateway = gateway
+        self.store = store
+        self.recovery = recovery
+        self.canceller = canceller
+        self.heartbeat_client = heartbeat_client
+        self.market_ws = market_ws
+        self.user_ws = user_ws
+        self.credentials = credentials
+        self.heartbeat_interval = heartbeat_interval
+        self.ready_timeout = ready_timeout
+
+    async def run(self, plan: QuotePlan, ticks: dict[str, float],
+                  hold_sec: float) -> CycleResult:
+        if hold_sec <= 0:
+            raise ValueError("hold_sec must be positive")
+        condition_ids = (plan.condition_id,)
+        state = UserRiskState()
+        await asyncio.to_thread(self.store.hydrate_state, state, condition_ids)
+        initial = await self.recovery.run(state, condition_ids)
+        if not initial.safe_resume:
+            return CycleResult(initial.action, 0, 0, False)
+
+        stop = asyncio.Event()
+        market_ready = asyncio.Event()
+        user_ready = asyncio.Event()
+        heartbeat_ready = asyncio.Event()
+        market_state = PaperStreamState()
+        prepared: tuple[dict[str, Any], ...] = ()
+        active: set[str] = set()
+        canceled = 0
+        action = "HOLD_TIMEOUT"
+
+        async def market_handler(event: MarketEvent) -> None:
+            nonlocal action
+            if event.kind == "reconnect":
+                action = "KILL_MARKET_WS_RECONNECT"
+                stop.set()
+                return
+            next_action = apply_paper_event(market_state, plan, event)
+            if next_action.startswith("KILL_") or next_action == "PULL_POSSIBLE_FILL":
+                action = next_action
+                stop.set()
+
+        async def user_handler(event: UserEvent) -> None:
+            nonlocal action
+            if event.kind == "reconnect":
+                action = "KILL_USER_WS_RECONNECT"
+                stop.set()
+                return
+            try:
+                next_action = apply_user_event(state, event)
+                if event.kind in {"order", "trade"}:
+                    await asyncio.to_thread(self.store.record_event, event, state)
+                    if (event.kind == "trade" and
+                            _trade_status(event.payload.get("status"))
+                            in TERMINAL_TRADE_STATUSES):
+                        state.fills_by_trade.pop(str(event.payload.get("id") or ""), None)
+            except Exception:
+                action = "KILL_USER_EVENT"
+                stop.set()
+                return
+            if next_action.startswith("KILL_") or next_action.startswith("PULL_"):
+                action = next_action
+                stop.set()
+
+        async def heartbeat() -> None:
+            nonlocal action
+            heartbeat_id = ""
+            while not stop.is_set():
+                try:
+                    response = await asyncio.to_thread(
+                        self.heartbeat_client.post_heartbeat, heartbeat_id)
+                    next_id = (str(response.get("heartbeat_id") or "")
+                               if isinstance(response, dict) else "")
+                    if not next_id:
+                        raise RuntimeError("heartbeat rejected")
+                    heartbeat_id = next_id
+                    heartbeat_ready.set()
+                except Exception:
+                    action = "KILL_HEARTBEAT_FAILED"
+                    stop.set()
+                    return
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=self.heartbeat_interval)
+                except asyncio.TimeoutError:
+                    pass
+
+        tasks = [
+            asyncio.create_task(self.market_ws.run(
+                plan.condition_id, tuple(leg.token_id for leg in plan.legs),
+                market_handler, stop, market_ready), name="owner-market-ws"),
+            asyncio.create_task(self.user_ws.run(
+                self.credentials, condition_ids, user_handler, stop, None, user_ready),
+                name="owner-user-ws"),
+            asyncio.create_task(heartbeat(), name="owner-rest-heartbeat"),
+        ]
+        try:
+            await asyncio.wait_for(asyncio.gather(
+                market_ready.wait(), user_ready.wait(), heartbeat_ready.wait()),
+                timeout=self.ready_timeout)
+            if stop.is_set():
+                raise RuntimeError("fail-closed: safety channel stopped before post")
+
+            prepared = await asyncio.to_thread(self.gateway.prepare, plan, ticks)
+            intents = tuple({key: value for key, value in item.items() if key != "signed"}
+                            for item in prepared)
+            await asyncio.to_thread(
+                self.store.register_signed_intents, plan.condition_id, intents)
+            responses = await asyncio.to_thread(self.gateway.post, prepared)
+            acknowledged: list[dict[str, Any]] = []
+            for intent, response in zip(prepared, responses, strict=True):
+                if not isinstance(response, dict) or response.get("success") is not True:
+                    continue
+                returned_id = str(response.get("orderID") or "")
+                if not returned_id:
+                    continue
+                active.add(returned_id)
+                acknowledged.append({
+                    **{key: value for key, value in intent.items() if key != "signed"},
+                    "order_id": returned_id,
+                })
+            if acknowledged:
+                await asyncio.to_thread(
+                    self.store.register_signed_intents, plan.condition_id,
+                    tuple(acknowledged))
+            active = validate_post_results(prepared, responses)
+            for order_id in active:
+                await asyncio.to_thread(self.store.mark_post_result, order_id, "LIVE")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=hold_sec)
+            except asyncio.TimeoutError:
+                action = "HOLD_TIMEOUT"
+        except asyncio.TimeoutError:
+            action = "KILL_SAFETY_CHANNEL_TIMEOUT"
+        except Exception:
+            if not action.startswith("KILL_"):
+                action = "KILL_QUOTE_CYCLE_FAILED"
+        finally:
+            stop.set()
+            if active:
+                try:
+                    canceled = await self.canceller.cancel(active)
+                except Exception:
+                    action = "KILL_CANCEL_FAILED"
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        cleanup_state = UserRiskState()
+        cleanup = await self.recovery.run(cleanup_state, condition_ids)
+        return CycleResult(action, len(active), canceled, cleanup.safe_resume)
+
+
+def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
+    namespace = argparse.Namespace(mode="auth", token_id="", price=.01,
+                                  size=1.0, neg_risk=args.neg_risk)
+    return OwnerSpikeConfig.from_env(namespace)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("paper", "armed"), default="paper")
+    parser.add_argument("--condition-id", default=os.getenv("PHASE2_CONDITION_ID", ""))
+    parser.add_argument("--yes-token-id", default=os.getenv("PHASE2_YES_TOKEN_ID", ""))
+    parser.add_argument("--no-token-id", default=os.getenv("PHASE2_NO_TOKEN_ID", ""))
+    parser.add_argument("--size", type=float, default=20)
+    parser.add_argument("--max-capital", type=float, default=20)
+    parser.add_argument("--hold-seconds", type=float, default=30)
+    parser.add_argument("--neg-risk", action="store_true")
+    parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    config = QuoterConfig(args.condition_id, args.yes_token_id, args.no_token_id,
+                          args.size, args.max_capital, args.neg_risk)
+    config.validate()
+    api = PublicQuoterAPI()
+    try:
+        market, compact, books = api.snapshot(config)
+        plan, tops = build_plan(config, market, compact, books)
+    finally:
+        api.close()
+    if args.mode == "paper":
+        print(json.dumps({
+            "mode": "paper", "action": "READY_NO_SIGNING",
+            "condition_id": plan.condition_id,
+            "capital_usd": round(plan.total_notional, 4),
+            "quotes": {leg.outcome: {"price": leg.price, "size": leg.size}
+                       for leg in plan.legs},
+        }, separators=(",", ":"), sort_keys=True))
+        return 0
+
+    if os.getenv("PHASE2_LIVE_CONFIRMATION", "") != LIVE_CONFIRMATION:
+        raise ValueError("armed mode requires the real-money confirmation")
+    if os.getenv("PHASE2_AUTOMATION_CONFIRMATION", "") != AUTOMATION_CONFIRMATION:
+        raise ValueError("armed mode requires the automation confirmation")
+    if not args.database_url:
+        raise ValueError("armed mode requires PHASE2_DATABASE_URL")
+    import httpx
+    geoblock = httpx.get("https://polymarket.com/api/geoblock", timeout=10)
+    geoblock.raise_for_status()
+    assert_geoblock_allowed(geoblock.json())
+
+    spike = _spike_config(args)
+    spike.validate()
+    client = _client(spike)
+    credentials = UserCredentials.from_env()
+    credentials.validate()
+    store = Phase2Store(args.database_url)
+    store.create_schema()
+    reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
+    canceller = ClobCancellationAdapter(client)
+    recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())
+    cycle = OwnerQuoteCycle(
+        gateway=LiveOrderGateway(client, neg_risk=args.neg_risk), store=store,
+        recovery=recovery, canceller=canceller, heartbeat_client=client,
+        market_ws=MarketWSClient(), user_ws=UserWSClient(), credentials=credentials,
+    )
+    result = asyncio.run(cycle.run(
+        plan, {name: top.tick for name, top in tops.items()}, args.hold_seconds))
+    print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
+    return 0 if result.safe_cleanup and not result.action.startswith("KILL_") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
