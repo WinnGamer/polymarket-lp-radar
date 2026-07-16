@@ -198,6 +198,11 @@ gates; максимум 20 shares на ордер, один рынок. При �
 `GET https://polymarket.com/api/geoblock`: продолжение разрешено только при
 явном `blocked=false`. Phase 1 detector может работать в любом регионе, но
 signer/order executor должен исполняться из разрешённой юрисдикции владельца.
+Owner-only mechanical spike (2026-07-16, Finland): CLOB принял post-only BUY
+`20 @ 0.53`; fill не было, баланс остался 26 pUSD. Первый cancel выявил SDK V2
+контракт `cancel_order(OrderPayload(orderID=...))` вместо строки; аварийный
+`cancel_all()` оставил 0 открытых ордеров, после чего wrapper и regression-test
+были исправлены. Любой live-run сохраняет `cancel_all()` как последний fallback.
 
 - [ ] **D1. Order-клиент.** `create_and_post_order` c GTC + **`postOnly:true`**
   (гарантия maker; API_DETAILS §3) + `builder_code` (bytes32, нативное поле V2 —

@@ -134,6 +134,14 @@ def assert_geoblock_allowed(payload: object) -> tuple[str, str]:
     return country, region
 
 
+def cancel_order_by_id(client, order_id: str, payload_type=None):
+    """Cancel one V2 order using the SDK's typed payload contract."""
+    if payload_type is None:
+        from py_clob_client_v2.clob_types import OrderPayload
+        payload_type = OrderPayload
+    return client.cancel_order(payload_type(orderID=order_id))
+
+
 def _client(config: OwnerSpikeConfig):
     from py_clob_client_v2 import ApiCreds, BuilderConfig, ClobClient, SignatureTypeV2
 
@@ -197,16 +205,19 @@ def run(config: OwnerSpikeConfig) -> int:
         if not order_id:
             raise RuntimeError("CLOB did not return an order id")
         print("live: post-only order accepted; cancelling immediately")
-        client.cancel_order(order_id)
+        cancel_order_by_id(client, order_id)
         order_id = ""
         print("live: cancellation accepted")
         return 0
     finally:
         if order_id:
             try:
-                client.cancel_order(order_id)
+                cancel_order_by_id(client, order_id)
             except Exception:
-                print("CRITICAL: automatic cancellation failed; cancel manually")
+                try:
+                    client.cancel_all()
+                except Exception:
+                    print("CRITICAL: automatic cancellation failed; cancel manually")
 
 
 def main() -> int:

@@ -4,7 +4,8 @@ import pytest
 
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
-                                assert_geoblock_allowed, assert_market_routing)
+                                assert_geoblock_allowed, assert_market_routing,
+                                cancel_order_by_id)
 
 
 def cfg(**changes):
@@ -98,3 +99,21 @@ def test_geoblock_must_explicitly_allow_trading():
 def test_geoblock_fails_closed(payload):
     with pytest.raises(RuntimeError, match="geoblock"):
         assert_geoblock_allowed(payload)
+
+
+def test_cancel_order_uses_v2_typed_payload():
+    class Payload:
+        def __init__(self, orderID):
+            self.orderID = orderID
+
+    class Client:
+        received = None
+
+        def cancel_order(self, payload):
+            self.received = payload
+            return {"canceled": True}
+
+    client = Client()
+    assert cancel_order_by_id(client, "0xabc", Payload) == {"canceled": True}
+    assert isinstance(client.received, Payload)
+    assert client.received.orderID == "0xabc"
