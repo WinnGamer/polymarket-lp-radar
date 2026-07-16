@@ -31,6 +31,7 @@ class OwnerSpikeConfig:
     size: float
     max_notional_usd: float
     confirmation: str
+    neg_risk: bool = False
 
     @property
     def notional_usd(self) -> float:
@@ -54,6 +55,8 @@ class OwnerSpikeConfig:
             max_notional_usd=float(os.getenv(
                 "PHASE2_HARD_MAX_NOTIONAL_USD", str(DEFAULT_HARD_CAP_USD))),
             confirmation=os.getenv("PHASE2_LIVE_CONFIRMATION", ""),
+            neg_risk=args.neg_risk or os.getenv("PHASE2_NEG_RISK", "").lower()
+            in {"1", "true", "yes"},
         )
 
     def validate(self) -> None:
@@ -107,7 +110,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--token-id", default="")
     parser.add_argument("--price", type=float, default=0.01)
     parser.add_argument("--size", type=float, default=5.0)
+    parser.add_argument(
+        "--neg-risk", action="store_true",
+        help="explicitly authorize Neg Risk routing; live metadata must match",
+    )
     return parser
+
+
+def assert_market_routing(configured_neg_risk: bool, live_neg_risk: bool) -> None:
+    """Refuse to sign against a different exchange than live metadata requires."""
+    if bool(live_neg_risk) != bool(configured_neg_risk):
+        raise RuntimeError(
+            "fail-closed: configured neg_risk does not match live market metadata")
 
 
 def _client(config: OwnerSpikeConfig):
@@ -144,18 +158,21 @@ def run(config: OwnerSpikeConfig) -> int:
     if config.mode == "auth":
         return 0
 
-    from py_clob_client_v2 import OrderArgsV2
+    from py_clob_client_v2 import OrderArgsV2, PartialCreateOrderOptions
     from py_clob_client_v2.clob_types import OrderType
     from py_clob_client_v2.order_builder.constants import BUY
 
     order_id = ""
     try:
+        live_neg_risk = bool(client.get_neg_risk(config.token_id))
+        assert_market_routing(config.neg_risk, live_neg_risk)
         order_args = dict(token_id=config.token_id, price=config.price,
                           size=config.size, side=BUY)
         if config.builder_code:
             order_args["builder_code"] = config.builder_code
         response = client.create_and_post_order(
             OrderArgsV2(**order_args),
+            options=PartialCreateOrderOptions(neg_risk=config.neg_risk),
             order_type=OrderType.GTC,
             post_only=True,
         )

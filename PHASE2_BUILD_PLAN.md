@@ -190,6 +190,10 @@ Owner-only параметры первого LP-теста (2026-07-16): неп�
 gates; максимум 20 shares на ордер, один рынок. При цене около 0.50 один ордер
 стоит ~$10, двухсторонняя пара — ~$20, поэтому старый spike-cap $5 был
 неквалифицирующим и заменён на жёсткий cap $20 рабочего капитала.
+Выбранный Apple market входит в `negRisk=true` event: live-spike обязан получить
+явный `--neg-risk`, повторно прочитать metadata по token ID и fail-closed
+остановиться при несовпадении; `PartialCreateOrderOptions(neg_risk=True)`
+передаётся в order builder явно.
 
 - [ ] **D1. Order-клиент.** `create_and_post_order` c GTC + **`postOnly:true`**
   (гарантия maker; API_DETAILS §3) + `builder_code` (bytes32, нативное поле V2 —

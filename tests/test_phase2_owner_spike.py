@@ -3,7 +3,8 @@ from argparse import Namespace
 import pytest
 
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
-                                LIVE_CONFIRMATION, OwnerSpikeConfig)
+                                LIVE_CONFIRMATION, OwnerSpikeConfig,
+                                assert_market_routing)
 
 
 def cfg(**changes):
@@ -12,6 +13,7 @@ def cfg(**changes):
         private_key="", api_key="", api_secret="", api_passphrase="",
         deposit_wallet="", builder_code="", token_id="", price=0.01,
         size=5, max_notional_usd=DEFAULT_HARD_CAP_USD, confirmation="",
+        neg_risk=False,
     )
     values.update(changes)
     return OwnerSpikeConfig(**values)
@@ -62,3 +64,21 @@ def test_live_rejects_more_than_twenty_shares():
 def test_hard_cap_cannot_be_raised_from_environment():
     with pytest.raises(ValueError, match="hard cap"):
         cfg(max_notional_usd=DEFAULT_HARD_CAP_USD + 1).validate()
+
+
+def test_neg_risk_is_explicit_and_defaults_off():
+    assert auth_cfg(mode="live", token_id="123",
+                    confirmation=LIVE_CONFIRMATION).neg_risk is False
+    assert auth_cfg(mode="live", token_id="123", neg_risk=True,
+                    confirmation=LIVE_CONFIRMATION).neg_risk is True
+
+
+@pytest.mark.parametrize("configured,live", [(False, True), (True, False)])
+def test_routing_mismatch_fails_closed(configured, live):
+    with pytest.raises(RuntimeError, match="fail-closed"):
+        assert_market_routing(configured, live)
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_routing_match_is_accepted(value):
+    assert_market_routing(value, value)
