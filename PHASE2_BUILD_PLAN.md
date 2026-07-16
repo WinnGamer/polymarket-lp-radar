@@ -397,11 +397,25 @@ passphrase не выводятся. Read-only auth smoke из Финляндии
 python -m phase2.user_ws --condition-id <condition> --seconds 30
 ```
 
-Это ещё не закрывает D6 целиком. Перед persistent live-quoter нужны: (1) общий реестр
-order ID между постановщиком и User WS; (2) REST reconciliation открытых ордеров и
-последних trades при старте и после каждого reconnect; (3) сохранение orders/fills/
-positions в Postgres. Без reconciliation процесс после разрыва связи не имеет права
-возобновлять постановку ордеров.
+`phase2/reconcile.py` добавляет fail-closed REST gate при старте и после каждого
+reconnect. Пока WS уже подписан и буферизует новые события, gate читает все страницы
+`GET /data/orders` и `GET /data/trades` по condition ID, а также текущие позиции
+Deposit Wallet через Data API `GET /positions`. Позиции становятся авторитетным
+inventory baseline; подтверждённые trade ID помечаются обработанными, поэтому
+последующий WS-дубликат не удваивает inventory. Любой resting order, незавершённый
+trade, выход ответа за market scope, конфликтующий duplicate ID или malformed ответ
+останавливает процесс. Это намеренно строже будущего рабочего режима: неизвестный
+resting order нельзя автоматически считать нашим.
+
+Живой read-only reconciliation smoke из Финляндии: `0 orders / 0 trades / 0 positions`,
+затем 2 PONG User WS, 0 reconnect, итог `HOLD`; POST/DELETE не выполнялись.
+
+Это ещё не закрывает D6 целиком. Перед persistent live-quoter нужны: (1) общий
+Postgres-реестр order ID между постановщиком и User WS; (2) durable checkpoints
+orders/fills/positions, позволяющие безопасно принять известные resting orders после
+reconnect; (3) согласованный цикл cancel → settlement → два стабильных REST snapshot
+перед автоматическим resume. До этого любой неоднозначный reconnect остаётся kill,
+а не resume.
 
 ## Definition of Done по фазе
 

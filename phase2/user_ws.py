@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .market_ws import PING_INTERVAL_SEC, PONG_TIMEOUT_SEC
+from .reconcile import ReconciliationSnapshot
 
 
 USER_WS_URL = "wss://ws-subscriptions-clob.polymarket.com/ws/user"
@@ -97,6 +98,8 @@ class UserRiskState:
     confirmed_fills: int = 0
     pongs: int = 0
     reconnects: int = 0
+    reconciliations: int = 0
+    last_reconciled_at: float = 0.0
 
 
 def _set_action(state: UserRiskState, action: str) -> str:
@@ -147,6 +150,11 @@ def _number(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _trade_status(value: Any) -> str:
+    status = str(value or "").upper()
+    return status.removeprefix("TRADE_STATUS_")
 
 
 def _order_record(event: UserEvent) -> OrderRecord:
@@ -262,7 +270,7 @@ def apply_user_event(state: UserRiskState, event: UserEvent,
 
     state.trades_seen += 1
     trade_id = str(event.payload.get("id") or "")
-    status = str(event.payload.get("status") or "").upper()
+    status = _trade_status(event.payload.get("status"))
     if not trade_id or status not in {"MATCHED", "MINED", "RETRYING",
                                       "CONFIRMED", "FAILED"}:
         raise RuntimeError("fail-closed: malformed trade lifecycle event")
@@ -285,7 +293,59 @@ def apply_user_event(state: UserRiskState, event: UserEvent,
     return state.action
 
 
+def apply_reconciliation(state: UserRiskState, snapshot: ReconciliationSnapshot,
+                         limits: UserRiskLimits | None = None) -> str:
+    """Replace inventory from REST and refuse ambiguous in-flight CLOB state."""
+    limits = limits or UserRiskLimits()
+    allowed = set(snapshot.condition_ids)
+    if not allowed:
+        raise RuntimeError("fail-closed: empty reconciliation scope")
+
+    for collection, field in ((snapshot.orders, "market"),
+                              (snapshot.trades, "market"),
+                              (snapshot.positions, "conditionId")):
+        if any(str(row.get(field) or "") not in allowed for row in collection):
+            raise RuntimeError("fail-closed: reconciliation escaped market scope")
+
+    pending = [row for row in snapshot.trades
+               if _trade_status(row.get("status")) not in TERMINAL_TRADE_STATUSES]
+    state.reconciliations += 1
+    state.last_reconciled_at = snapshot.fetched_at
+
+    shares: dict[str, float] = {}
+    net_cost = 0.0
+    for position in snapshot.positions:
+        token = str(position.get("asset") or "")
+        if not token:
+            raise RuntimeError("fail-closed: position has no asset ID")
+        size = _number(position.get("size"))
+        initial_value = _number(position.get("initialValue"))
+        if size < -1e-9 or initial_value < -1e-9:
+            raise RuntimeError("fail-closed: malformed position values")
+        shares[token] = shares.get(token, 0.0) + size
+        net_cost += initial_value
+    state.shares_by_token = shares
+    state.net_cost_usd = net_cost
+
+    for trade in snapshot.trades:
+        if _trade_status(trade.get("status")) == "CONFIRMED":
+            state.applied_trades.add(str(trade.get("id")))
+
+    if snapshot.orders:
+        return _set_action(state, "KILL_RECONCILED_OPEN_ORDERS")
+    if pending:
+        return _set_action(state, "KILL_RECONCILED_PENDING_TRADES")
+    if (any(abs(value) > limits.max_abs_shares_per_token + 1e-9
+            for value in shares.values())
+            or net_cost > limits.max_net_cost_usd + 1e-9):
+        return _set_action(state, "KILL_INVENTORY_LIMIT")
+    if any(abs(value) > 1e-9 for value in shares.values()):
+        return _set_action(state, "PULL_RECONCILED_POSITION")
+    return _set_action(state, "HOLD")
+
+
 EventHandler = Callable[[UserEvent], Awaitable[None]]
+ReconcileHandler = Callable[[], Awaitable[None]]
 
 
 class UserWSClient:
@@ -297,7 +357,8 @@ class UserWSClient:
         self.pong_timeout = pong_timeout
 
     async def run(self, credentials: UserCredentials, condition_ids: tuple[str, ...],
-                  handler: EventHandler, stop: asyncio.Event) -> None:
+                  handler: EventHandler, stop: asyncio.Event,
+                  reconcile: ReconcileHandler | None = None) -> None:
         from websockets.asyncio.client import connect
 
         credentials.validate()
@@ -307,6 +368,10 @@ class UserWSClient:
                 async with connect(self.url, ping_interval=None,
                                    open_timeout=10, close_timeout=5) as socket:
                     await socket.send(subscription_message(credentials, condition_ids))
+                    if reconcile is not None:
+                        await reconcile()
+                    if stop.is_set():
+                        break
                     delay = 1.0
                     await self._consume(socket, set(condition_ids), handler, stop)
             except asyncio.CancelledError:
@@ -355,7 +420,8 @@ class UserWSClient:
 
 
 async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, ...],
-                       seconds: float, client: UserWSClient | None = None) -> UserRiskState:
+                       seconds: float, client: UserWSClient | None = None,
+                       reconciler: Any | None = None) -> UserRiskState:
     credentials.validate()
     if seconds <= 0:
         raise ValueError("seconds must be positive")
@@ -386,9 +452,31 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
         await asyncio.sleep(seconds)
         stop.set()
 
+    async def reconcile() -> None:
+        if reconciler is None:
+            return
+        try:
+            snapshot = await reconciler.fetch()
+            action = apply_reconciliation(state, snapshot)
+        except Exception as exc:
+            state.action = "KILL_RECONCILIATION_FAILED"
+            print(json.dumps({"mode": "user_ws", "event": "reconciliation",
+                              "action": state.action,
+                              "error": type(exc).__name__},
+                             separators=(",", ":"), sort_keys=True))
+            stop.set()
+            return
+        print(json.dumps({"mode": "user_ws", "event": "reconciliation",
+                          "action": action, "orders": len(snapshot.orders),
+                          "trades": len(snapshot.trades),
+                          "positions": len(snapshot.positions)},
+                         separators=(",", ":"), sort_keys=True))
+        if action.startswith("KILL_"):
+            stop.set()
+
     timer_task = asyncio.create_task(timer(), name="user-ws-timer")
     try:
-        await client.run(credentials, condition_ids, handler, stop)
+        await client.run(credentials, condition_ids, handler, stop, reconcile)
     finally:
         stop.set()
         timer_task.cancel()
@@ -406,12 +494,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     credentials = UserCredentials.from_env()
-    state = asyncio.run(monitor_user(credentials, tuple(args.condition_id), args.seconds))
+    condition_ids = tuple(args.condition_id)
+    from .reconcile import RestReconciler
+    reconciler = RestReconciler.from_env(credentials, condition_ids)
+    state = asyncio.run(monitor_user(credentials, condition_ids, args.seconds,
+                                     reconciler=reconciler))
     summary = {
         "mode": "user_ws_summary", "action": state.action,
         "events": state.events, "orders": state.orders_seen,
         "trades": state.trades_seen, "confirmed_fills": state.confirmed_fills,
         "pongs": state.pongs, "reconnects": state.reconnects,
+        "reconciliations": state.reconciliations,
         "inventory_tokens": len([value for value in state.shares_by_token.values()
                                  if abs(value) > 1e-9]),
     }

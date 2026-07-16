@@ -5,7 +5,9 @@ import pytest
 
 from phase2.user_ws import (UserCredentials, UserEvent, UserRiskLimits,
                             UserRiskState, UserWSClient, apply_user_event,
+                            apply_reconciliation, monitor_user,
                             parse_user_message, subscription_message)
+from phase2.reconcile import ReconciliationSnapshot
 
 
 CONDITION = "0x" + "a" * 64
@@ -30,6 +32,11 @@ def trade_event(status, *, trade_id="trade-1", amount="5", order_id="order-1",
         "maker_orders": [{"order_id": order_id, "asset_id": token,
                           "matched_amount": amount, "price": ".53",
                           "outcome": outcome, "side": "BUY"}]})
+
+
+def snapshot(*, orders=(), trades=(), positions=()):
+    return ReconciliationSnapshot(
+        (CONDITION,), tuple(orders), tuple(trades), tuple(positions), 123.0)
 
 
 def test_subscription_contains_auth_but_no_extra_fields():
@@ -124,6 +131,67 @@ def test_unknown_maker_trade_fails_closed():
     state = UserRiskState()
     with pytest.raises(RuntimeError, match="cannot be attributed"):
         apply_user_event(state, trade_event("MATCHED"))
+
+
+def test_clean_reconciliation_establishes_empty_baseline():
+    state = UserRiskState(shares_by_token={YES: 5}, net_cost_usd=2.65)
+    assert apply_reconciliation(state, snapshot()) == "HOLD"
+    assert state.shares_by_token == {}
+    assert state.net_cost_usd == 0
+    assert state.reconciliations == 1
+    assert state.last_reconciled_at == 123
+
+
+def test_reconciliation_uses_positions_and_deduplicates_confirmed_ws_trade():
+    state = UserRiskState()
+    trade = trade_event("TRADE_STATUS_CONFIRMED").payload
+    position = {"conditionId": CONDITION, "asset": YES, "size": 5,
+                "initialValue": 2.65}
+    assert apply_reconciliation(
+        state, snapshot(trades=(trade,), positions=(position,))) == (
+            "PULL_RECONCILED_POSITION")
+    assert state.shares_by_token == {YES: 5}
+    assert state.net_cost_usd == pytest.approx(2.65)
+    apply_user_event(state, trade_event("CONFIRMED"), now=124)
+    assert state.shares_by_token == {YES: 5}
+
+
+def test_reconciliation_refuses_open_orders_and_pending_trades():
+    order = {**order_event().payload, "market": CONDITION}
+    state = UserRiskState()
+    assert apply_reconciliation(state, snapshot(orders=(order,))) == (
+        "KILL_RECONCILED_OPEN_ORDERS")
+    assert apply_reconciliation(state, snapshot()) == "KILL_RECONCILED_OPEN_ORDERS"
+
+    state = UserRiskState()
+    assert apply_reconciliation(
+        state, snapshot(trades=(trade_event("MATCHED").payload,))) == (
+            "KILL_RECONCILED_PENDING_TRADES")
+
+
+def test_reconciliation_rejects_out_of_scope_rows():
+    position = {"conditionId": "0x" + "b" * 64, "asset": YES,
+                "size": 1, "initialValue": .5}
+    with pytest.raises(RuntimeError, match="escaped market scope"):
+        apply_reconciliation(UserRiskState(), snapshot(positions=(position,)))
+
+
+@pytest.mark.asyncio
+async def test_monitor_reconciles_before_consuming_user_stream():
+    class Reconciler:
+        async def fetch(self):
+            return snapshot()
+
+    class Client:
+        async def run(self, _credentials, _conditions, _handler, stop, reconcile):
+            await reconcile()
+            stop.set()
+
+    state = await monitor_user(UserCredentials("key", "secret", "pass"),
+                               (CONDITION,), 1, client=Client(),
+                               reconciler=Reconciler())
+    assert state.reconciliations == 1
+    assert state.action == "HOLD"
 
 
 @pytest.mark.asyncio
