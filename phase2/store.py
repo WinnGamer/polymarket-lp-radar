@@ -13,7 +13,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -140,6 +140,19 @@ relayer_payloads = Table(
     Column("created_at", Float, nullable=False),
 )
 
+relayer_submissions = Table(
+    "phase2_relayer_submissions", metadata,
+    Column("fingerprint", String(64), primary_key=True),
+    Column("proposal_digest", String(64), nullable=False),
+    Column("nonce", String(78), nullable=False),
+    Column("deadline", String(78), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("transaction_id", String(100)),
+    Column("transaction_hash", String(100)),
+    Column("created_at", Float, nullable=False),
+    Column("updated_at", Float, nullable=False),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -154,7 +167,7 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
-            elif version in {1, 2, 3}:
+            elif version in {1, 2, 3, 4}:
                 conn.execute(update(schema_meta).where(
                     schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
@@ -468,6 +481,62 @@ class Phase2Store:
                 if existing[key] != values[key]:
                     raise RuntimeError(
                         "fail-closed: relayer payload fingerprint collision")
+
+    def register_relayer_submission_intent(self, batch: Any) -> None:
+        """Claim a fingerprint once, before the only allowed network POST."""
+        if batch.verified is not True:
+            raise RuntimeError("fail-closed: unverified submission rejected")
+        now = time.time()
+        with self.engine.begin() as conn:
+            payload = conn.execute(select(relayer_payloads.c.fingerprint).where(
+                relayer_payloads.c.fingerprint == batch.fingerprint
+            )).scalar_one_or_none()
+            if payload is None:
+                raise RuntimeError("fail-closed: signed payload is not persisted")
+            existing = conn.execute(select(relayer_submissions.c.fingerprint).where(
+                relayer_submissions.c.fingerprint == batch.fingerprint
+            )).scalar_one_or_none()
+            if existing is not None:
+                raise RuntimeError(
+                    "fail-closed: relayer fingerprint was already claimed")
+            conn.execute(insert(relayer_submissions).values(
+                fingerprint=batch.fingerprint,
+                proposal_digest=batch.proposal_digest,
+                nonce=batch.nonce, deadline=batch.deadline,
+                status="SUBMIT_INTENT", transaction_id=None,
+                transaction_hash=None, created_at=now, updated_at=now,
+            ))
+
+    def mark_relayer_submission(self, fingerprint: str, status: str, *,
+                                transaction_id: str = "",
+                                transaction_hash: str = "") -> None:
+        normalized = str(status or "").upper()
+        if normalized not in {
+                "ACCEPTED", "CONFIRMED", "FAILED", "REJECTED", "UNKNOWN"}:
+            raise ValueError("invalid relayer submission status")
+        allowed = {
+            "SUBMIT_INTENT": {"ACCEPTED", "REJECTED", "UNKNOWN"},
+            "ACCEPTED": {"CONFIRMED", "FAILED", "UNKNOWN"},
+            "UNKNOWN": {"REJECTED"},
+        }
+        with self.engine.begin() as conn:
+            existing = conn.execute(select(relayer_submissions).where(
+                relayer_submissions.c.fingerprint == fingerprint
+            )).mappings().first()
+            if existing is None:
+                raise RuntimeError(
+                    "fail-closed: relayer submission intent is missing")
+            if normalized not in allowed.get(existing["status"], set()):
+                raise RuntimeError(
+                    "fail-closed: invalid relayer submission transition")
+            conn.execute(update(relayer_submissions).where(
+                relayer_submissions.c.fingerprint == fingerprint
+            ).values(status=normalized,
+                     transaction_id=transaction_id
+                     or existing["transaction_id"],
+                     transaction_hash=transaction_hash
+                     or existing["transaction_hash"],
+                     updated_at=time.time()))
 
     @staticmethod
     def _upsert_position_from_state(conn: Any, condition_id: str, token_id: str,

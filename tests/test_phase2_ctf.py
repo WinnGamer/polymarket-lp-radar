@@ -87,6 +87,22 @@ def test_approval_proposal_contains_erc20_and_erc1155_calls_for_each_spender():
         assert enabled is True
 
 
+def test_single_collateral_approval_is_allowlisted_and_idempotent():
+    proposal = ctf.build_collateral_approval_proposal(CONDITION)
+    assert proposal.kind == "APPROVE_PUSD"
+    assert proposal.auto_execute is False
+    assert len(proposal.calls) == 1
+    call = proposal.calls[0]
+    assert call.target == ctf.PUSD
+    approved, amount = decode(["address", "uint256"],
+                              bytes.fromhex(call.data[10:]))
+    assert approved.lower() == ctf.NEG_RISK_EXCHANGE.lower()
+    assert amount == ctf.MAX_UINT256
+    with pytest.raises(RuntimeError, match="allowlisted"):
+        ctf.build_collateral_approval_proposal(
+            CONDITION, spender="0x" + "1" * 40)
+
+
 def test_allowance_check_is_case_insensitive_and_fail_closed():
     response = {"allowances": {
         spender.lower(): str(ctf.MAX_UINT256)

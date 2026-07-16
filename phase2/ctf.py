@@ -118,6 +118,20 @@ def build_approval_proposal(condition_id: str) -> CtfProposal:
     return _proposal("APPROVALS", condition_id, None, None, tuple(calls))
 
 
+def build_collateral_approval_proposal(
+        condition_id: str, *, spender: str = NEG_RISK_EXCHANGE) -> CtfProposal:
+    """Build one idempotent pUSD approval call for an official spender."""
+    _condition_bytes(condition_id)
+    checksum = to_checksum_address(spender)
+    if checksum not in tuple(to_checksum_address(value)
+                             for value in REQUIRED_SPENDERS):
+        raise RuntimeError("fail-closed: approval spender is not allowlisted")
+    data = _calldata("approve(address,uint256)", ["address", "uint256"],
+                     [checksum, MAX_UINT256])
+    call = DepositWalletCall(to_checksum_address(PUSD), "0", data)
+    return _proposal("APPROVE_PUSD", condition_id, None, None, (call,))
+
+
 def check_allowances(response: Any, *, required_raw: int,
                      spenders: tuple[str, ...] = REQUIRED_SPENDERS) -> ApprovalCheck:
     if not isinstance(response, dict) or not isinstance(response.get("allowances"), dict):
