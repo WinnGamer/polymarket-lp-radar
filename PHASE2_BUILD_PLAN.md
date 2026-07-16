@@ -443,6 +443,29 @@ SQL schema отдельно проверена на настоящем врем�
 работал без опубликованного порта и был удалён вместе с временной Docker network после
 smoke. Production Free-бот к этой БД не подключался.
 
+### Controlled recovery checkpoint (2026-07-16)
+
+`phase2/recovery.py` реализует pause → classify → cancel → settlement → stable resume.
+Автоматически отменяются только order ID, уже известные durable registry; любой
+неизвестный resting order даёт `KILL_RECOVERY_UNKNOWN_ORDERS` и не затрагивается.
+Известные ID отменяются `DELETE /orders` батчами ≤1000, но ответ `canceled` не считается
+истиной сам по себе: controller повторно читает REST до исчезновения orders. Pending
+trade удерживает `RECOVERY_WAIT_SETTLEMENT`; partial/неуспешная отмена повторяется из
+следующего snapshot; общий timeout даёт `KILL_RECOVERY_TIMEOUT`.
+
+Даже persisted `safe_resume=true` не сокращает гейт: нужны два одинаковых чистых
+snapshot именно в текущем запуске. Любая существующая позиция пока даёт
+`PULL_RECONCILED_POSITION`, а не автоматический resume — inventory rebalance Stage E
+ещё не реализован. Реальный cancel дополнительно закрыт точной env-фразой
+`PHASE2_RECOVERY_CANCEL_CONFIRMATION=I_ACCEPT_ORDER_CANCELLATION`; без неё найденный
+известный order даёт `KILL_RECOVERY_CANCEL_REQUIRED`.
+
+Живой clean-account smoke из Финляндии: 2 snapshot, `safe_resume=true`, User WS
+`HOLD`, `cancel_attempts=0`. Реальная batch-отмена в этом checkpoint не вызывалась;
+контракт отмены покрыт unit-тестами, а одиночный owner-order ранее был успешно отменён
+живым V2 typed cancel. До настоящего restart-теста с resting order и последующего
+inventory manager controlled recovery остаётся pre-live gate, не разрешением фарма.
+
 ## Definition of Done по фазе
 
 Фаза 2 «стабильна» (гейт для биллинга и Фазы 3), когда: ≥2 недели живого фарма

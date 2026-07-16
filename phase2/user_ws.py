@@ -431,6 +431,7 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
                        seconds: float, client: UserWSClient | None = None,
                        reconciler: Any | None = None,
                        store: Any | None = None,
+                       recovery: Any | None = None,
                        stable_snapshot_delay: float = 1.0) -> UserRiskState:
     credentials.validate()
     if seconds <= 0:
@@ -491,6 +492,27 @@ async def monitor_user(credentials: UserCredentials, condition_ids: tuple[str, .
     async def reconcile() -> None:
         if reconciler is None:
             return
+        if recovery is not None:
+            try:
+                result = await recovery.run(state, condition_ids)
+            except Exception as exc:
+                state.action = "KILL_RECOVERY_FAILED"
+                print(json.dumps({"mode": "user_ws", "event": "recovery",
+                                  "action": state.action,
+                                  "error": type(exc).__name__},
+                                 separators=(",", ":"), sort_keys=True))
+                stop.set()
+                return
+            print(json.dumps({
+                "mode": "user_ws", "event": "recovery",
+                "action": result.action, "safe_resume": result.safe_resume,
+                "snapshots": result.snapshots,
+                "cancel_attempts": result.cancel_attempts,
+                "canceled_requested": result.canceled_requested,
+            }, separators=(",", ":"), sort_keys=True))
+            if not result.safe_resume:
+                stop.set()
+            return
         attempts = 2 if store is not None else 1
         safe_resume = store is None
         try:
@@ -540,6 +562,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--condition-id", action="append", required=True)
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
+    parser.add_argument(
+        "--recovery-timeout", type=float,
+        default=float(os.getenv("PHASE2_RECOVERY_TIMEOUT_SEC", "60")))
     return parser
 
 
@@ -552,8 +577,18 @@ def main() -> int:
     from .store import Phase2Store
     store = Phase2Store(args.database_url)
     store.create_schema()
+    from .recovery import (RECOVERY_CANCEL_CONFIRMATION, ClobCancellationAdapter,
+                           RecoveryController, RecoveryPolicy)
+    cancel_enabled = (os.getenv("PHASE2_RECOVERY_CANCEL_CONFIRMATION", "")
+                      == RECOVERY_CANCEL_CONFIRMATION)
+    canceller = ClobCancellationAdapter(reconciler.client) if cancel_enabled else None
+    recovery = RecoveryController(
+        reconciler, store, canceller,
+        RecoveryPolicy(timeout_sec=args.recovery_timeout),
+    )
     state = asyncio.run(monitor_user(credentials, condition_ids, args.seconds,
-                                     reconciler=reconciler, store=store))
+                                     reconciler=reconciler, store=store,
+                                     recovery=recovery))
     summary = {
         "mode": "user_ws_summary", "action": state.action,
         "events": state.events, "orders": state.orders_seen,

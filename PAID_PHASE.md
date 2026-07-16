@@ -175,10 +175,13 @@ Response: cancel all orders for that market, re-fetch tick size, re-post at vali
 ## Cancel endpoints (all require L2 auth)
 
 ```python
-clob.cancel(order_id="0x...")                                      # single
+from py_clob_client_v2.clob_types import OrderMarketCancelParams, OrderPayload
+
+clob.cancel_order(OrderPayload(orderID="0x..."))                   # single (V2 typed)
 clob.cancel_orders(["0x...", "0x..."])                             # multiple
 clob.cancel_all()                                                  # all markets
-clob.cancel_market_orders(market="0xcondition...", asset_id="...") # by market/token
+clob.cancel_market_orders(OrderMarketCancelParams(                 # by market/token
+    market="0xcondition...", asset_id="..."))
 ```
 
 REST:
@@ -190,6 +193,25 @@ DELETE /cancel-market-orders   body: {"market": "0x...", "asset_id": "..."}
 ```
 
 Response always: `{"canceled": [...], "not_canceled": {id: reason}}`
+
+### Controlled recovery after start/reconnect
+
+`phase2/recovery.py` is the only automatic recovery path:
+
+1. Pause quoting and fetch authenticated open orders/trades.
+2. Compare every resting order ID with the durable Phase 2 registry.
+3. Unknown order → fail closed; never auto-cancel a possible manual order.
+4. Known order → batch `DELETE /orders` (≤1000 IDs), then trust only the next REST
+   snapshot, not the cancellation response alone.
+5. Wait until no resting orders and every recent trade is terminal
+   (`CONFIRMED`/`FAILED`).
+6. Require two identical safety-critical snapshots in the current process run before
+   `safe_resume=true`; timeout remains stopped.
+
+Automatic cancellation is disabled unless
+`PHASE2_RECOVERY_CANCEL_CONFIRMATION=I_ACCEPT_ORDER_CANCELLATION` exactly. Cancellation
+is risk-reduction and remains available independently of quote placement; this flag
+must never enable posting orders.
 
 ---
 
