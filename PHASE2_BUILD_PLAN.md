@@ -378,6 +378,31 @@ python -m phase2.market_ws --condition-id <condition> `
   --yes-token-id <yes> --no-token-id <no> --seconds 30
 ```
 
+`phase2/user_ws.py` — read-only фундамент D6 для authenticated User channel. Модуль
+подписывается по `condition_id` с L2 credentials, принимает `order` и `trade`, ведёт
+локальное состояние ордеров и меняет inventory только после терминального статуса
+`CONFIRMED`. Повторный `CONFIRMED` идемпотентен, `FAILED` не меняет inventory,
+неатрибутированный maker fill закрывается fail-closed. Partial fill немедленно даёт
+сигнал снять остаток ордера. Risk state ограничивает абсолютную позицию 20 shares и
+net cost $20; три fill подряд в одном направлении за 10 минут включают kill/cooldown
+на 15 минут. После kill последующие обычные события не могут вернуть состояние в
+`HOLD`.
+
+Клиент отправляет текстовый `PING` каждые 10 секунд, контролирует PONG, переподключается
+с backoff 1→30 секунд и повторно подписывается. Логи редактированы: API key, secret и
+passphrase не выводятся. Read-only auth smoke из Финляндии: 12 секунд, 2 PONG,
+0 reconnect, 0 fills, итог `HOLD`; ордера не создавались и средства не затрагивались.
+
+```powershell
+python -m phase2.user_ws --condition-id <condition> --seconds 30
+```
+
+Это ещё не закрывает D6 целиком. Перед persistent live-quoter нужны: (1) общий реестр
+order ID между постановщиком и User WS; (2) REST reconciliation открытых ордеров и
+последних trades при старте и после каждого reconnect; (3) сохранение orders/fills/
+positions в Postgres. Без reconciliation процесс после разрыва связи не имеет права
+возобновлять постановку ордеров.
+
 ## Definition of Done по фазе
 
 Фаза 2 «стабильна» (гейт для биллинга и Фазы 3), когда: ≥2 недели живого фарма
