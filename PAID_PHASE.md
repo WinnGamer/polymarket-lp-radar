@@ -363,6 +363,29 @@ UmaCtfAdapter v3.0:    0x157Ce2d672854c848c9b79C49a8Cc6cc89176a49  (oracle for r
 
 ## CTF token operations (inventory management)
 
+### Inventory state machine
+
+`phase2/inventory.py` classifies reconciled YES/NO balances before quoting:
+
+| State | Meaning | Current action |
+|---|---|---|
+| `FLAT` | no outcome tokens | `RESUME_ALLOWED` |
+| `ONE_SIDED_YES/NO` | directional inventory | owner review; never market-hedge automatically |
+| `PAIRED` | equal YES+NO | durable `PROPOSE_MERGE` |
+| `SKEWED_YES/NO` | mergeable pair plus directional excess | propose partial merge + owner review |
+| `OVER_LIMIT` | shares or cost exceed owner hard limit | owner intervention |
+| `RESOLVED_WAIT` | resolution seen, redemption not authoritative yet | wait |
+| `REDEEM_READY` | Data API reports the resolved position redeemable | durable `PROPOSE_REDEEM` |
+
+Only `FLAT` may resume quoting. Every decision is stored in
+`phase2_inventory_decisions` (schema v2), including balances, paired/excess shares,
+cost, reason, and `auto_execute=false`. The v1-to-v2 migration is additive. Unknown
+tokens, negative/malformed values, or decision-persistence failure stop fail-closed.
+The live owner database was migrated and a real REST reconciliation returned
+`FLAT` with 0 orders, 0 trades, and 0 positions on 2026-07-16. The same additive
+migration was smoke-tested against an ephemeral PostgreSQL 16 instance: schema v2,
+8 tables, and `phase2_inventory_decisions` present.
+
 All outcome tokens are ERC-1155. Every Yes+No pair is backed by exactly $1 pUSD.
 All ops are gasless via the relayer.
 

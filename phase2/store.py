@@ -12,7 +12,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -94,6 +94,22 @@ checkpoints = Table(
     Column("updated_at", Float, nullable=False),
 )
 
+inventory_decisions = Table(
+    "phase2_inventory_decisions", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("state", String(64), nullable=False),
+    Column("action", String(64), nullable=False),
+    Column("yes_shares", Numeric(38, 18), nullable=False),
+    Column("no_shares", Numeric(38, 18), nullable=False),
+    Column("paired_shares", Numeric(38, 18), nullable=False),
+    Column("excess_shares", Numeric(38, 18), nullable=False),
+    Column("net_cost_usd", Numeric(38, 18), nullable=False),
+    Column("auto_execute", Boolean, nullable=False),
+    Column("details", JSON, nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -108,6 +124,9 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
+            elif version == 1:
+                conn.execute(update(schema_meta).where(
+                    schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
                 raise RuntimeError("unsupported Phase 2 database schema version")
 
@@ -343,6 +362,22 @@ class Phase2Store:
                 orders.c.condition_id.in_(set(condition_ids)),
                 orders.c.known.is_(True),
             ))).scalars())
+
+    def record_inventory_decision(self, decision: Any) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(insert(inventory_decisions).values(
+                condition_id=decision.condition_id, state=decision.state,
+                action=decision.action, yes_shares=decision.yes_shares,
+                no_shares=decision.no_shares,
+                paired_shares=decision.paired_shares,
+                excess_shares=decision.excess_shares,
+                net_cost_usd=decision.net_cost_usd,
+                auto_execute=decision.auto_execute,
+                details={"reason": decision.reason,
+                         "excess_outcome": decision.excess_outcome,
+                         "can_resume": decision.can_resume},
+                created_at=time.time(),
+            ))
 
     @staticmethod
     def _upsert_position_from_state(conn: Any, condition_id: str, token_id: str,

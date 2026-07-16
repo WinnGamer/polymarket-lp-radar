@@ -35,6 +35,7 @@ class CycleResult:
     canceled_requested: int
     safe_cleanup: bool
     scoring: int = 0
+    inventory_state: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class SessionResult:
     canceled_requested: int
     scoring_checks_passed: int
     safe_cleanup: bool
+    inventory_state: str = ""
 
 
 class PublicPlanSource:
@@ -160,7 +162,8 @@ class OwnerQuoteCycle:
                  market_ws: Any, user_ws: Any, credentials: UserCredentials,
                  heartbeat_interval: float = 5.0, ready_timeout: float = 10.0,
                  quote_guard: Any | None = None, reprice_interval: float = 10.0,
-                 scoring_buffer: float = 2.0):
+                 scoring_buffer: float = 2.0,
+                 inventory_coordinator: Any | None = None):
         self.gateway = gateway
         self.store = store
         self.recovery = recovery
@@ -174,6 +177,7 @@ class OwnerQuoteCycle:
         self.quote_guard = quote_guard
         self.reprice_interval = reprice_interval
         self.scoring_buffer = scoring_buffer
+        self.inventory_coordinator = inventory_coordinator
         if reprice_interval <= 0 or scoring_buffer < 0:
             raise ValueError("invalid quote-monitor timing")
 
@@ -186,7 +190,20 @@ class OwnerQuoteCycle:
         await asyncio.to_thread(self.store.hydrate_state, state, condition_ids)
         initial = await self.recovery.run(state, condition_ids)
         if not initial.safe_resume:
-            return CycleResult(initial.action, 0, 0, False)
+            inventory_state = "PENDING_RECONCILIATION"
+            if (self.inventory_coordinator is not None
+                    and any(abs(value) > 1e-9
+                            for value in state.shares_by_token.values())):
+                try:
+                    decision = await asyncio.to_thread(
+                        self.inventory_coordinator.record_state,
+                        plan.condition_id, plan.legs[0].token_id,
+                        plan.legs[1].token_id, state)
+                    inventory_state = decision.state
+                except Exception:
+                    return CycleResult("KILL_INVENTORY_PERSISTENCE_FAILED",
+                                       0, 0, False, 0, "UNKNOWN")
+            return CycleResult(initial.action, 0, 0, False, 0, inventory_state)
 
         stop = asyncio.Event()
         market_ready = asyncio.Event()
@@ -374,10 +391,34 @@ class OwnerQuoteCycle:
 
         cleanup_state = UserRiskState()
         cleanup = await self.recovery.run(cleanup_state, condition_ids)
+        safe_cleanup = cleanup.safe_resume
         if cleanup.safe_resume and active:
             await asyncio.to_thread(
                 self.store.mark_orders_status, active, "CLOSED_RECONCILED")
-        return CycleResult(action, len(active), canceled, cleanup.safe_resume, scoring)
+        inventory_state = ""
+        if self.inventory_coordinator is not None:
+            source_state = (state if any(abs(value) > 1e-9
+                                        for value in state.shares_by_token.values())
+                            else cleanup_state)
+            if (cleanup.safe_resume or any(abs(value) > 1e-9
+                                           for value in source_state.shares_by_token.values())):
+                try:
+                    decision = await asyncio.to_thread(
+                        self.inventory_coordinator.record_state,
+                        plan.condition_id, plan.legs[0].token_id,
+                        plan.legs[1].token_id, source_state,
+                        resolved=market_state.resolved)
+                    inventory_state = decision.state
+                    if safe_cleanup and not decision.can_resume:
+                        action = "KILL_INVENTORY_RESUME_MISMATCH"
+                        safe_cleanup = False
+                except Exception:
+                    action = "KILL_INVENTORY_PERSISTENCE_FAILED"
+                    safe_cleanup = False
+            elif not safe_cleanup:
+                inventory_state = "PENDING_RECONCILIATION"
+        return CycleResult(action, len(active), canceled, safe_cleanup,
+                           scoring, inventory_state)
 
 
 class OwnerQuoteSession:
@@ -397,6 +438,7 @@ class OwnerQuoteSession:
         deadline = time.monotonic() + session_sec
         cycles = posted = canceled = scoring = 0
         safe = False
+        inventory_state = ""
         action = "HOLD_SESSION_TIMEOUT"
         while cycles < max_cycles:
             remaining = deadline - time.monotonic()
@@ -413,6 +455,7 @@ class OwnerQuoteSession:
             canceled += result.canceled_requested
             scoring += 1 if result.scoring == 2 else 0
             safe = result.safe_cleanup
+            inventory_state = result.inventory_state
             action = result.action
             if action != "PULL_REPRICE" or not safe:
                 break
@@ -424,7 +467,8 @@ class OwnerQuoteSession:
                 action = "HOLD_SESSION_TIMEOUT"
                 break
             await asyncio.sleep(self.reprice_cooldown)
-        return SessionResult(action, cycles, posted, canceled, scoring, safe)
+        return SessionResult(action, cycles, posted, canceled, scoring, safe,
+                             inventory_state)
 
 
 def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
@@ -490,6 +534,8 @@ def main() -> int:
     credentials.validate()
     store = Phase2Store(args.database_url)
     store.create_schema()
+    from .inventory import InventoryCoordinator
+    inventory_coordinator = InventoryCoordinator(store)
     reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
     canceller = ClobCancellationAdapter(client)
     recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())
@@ -499,6 +545,7 @@ def main() -> int:
         recovery=recovery, canceller=canceller, heartbeat_client=client,
         market_ws=MarketWSClient(), user_ws=UserWSClient(), credentials=credentials,
         quote_guard=plan_source, reprice_interval=args.reprice_interval,
+        inventory_coordinator=inventory_coordinator,
     )
     try:
         if args.mode == "session":

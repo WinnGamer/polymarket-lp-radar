@@ -365,3 +365,31 @@ async def test_session_stops_at_hard_reprice_cycle_limit():
     assert result.action == "KILL_SESSION_REPRICE_LIMIT"
     assert result.cycles == 2
     assert result.safe_cleanup is True
+
+
+@pytest.mark.asyncio
+async def test_existing_inventory_is_classified_before_any_new_post():
+    class InventoryRecovery:
+        async def run(self, state, _conditions):
+            state.shares_by_token = {"1": 5}
+            state.net_cost_usd = 2.5
+            return RecoveryResult("PULL_RECONCILED_POSITION", False, 1, 0, 0)
+
+    class Coordinator:
+        def record_state(self, _condition, _yes, _no, state, **_kwargs):
+            assert state.shares_by_token == {"1": 5}
+            return type("Decision", (), {"state": "ONE_SIDED_YES"})()
+
+    sequence = []
+    runner = OwnerQuoteCycle(
+        gateway=Gateway(sequence), store=Store(sequence),
+        recovery=InventoryRecovery(), canceller=Canceller(),
+        heartbeat_client=Heartbeat(), market_ws=WS(), user_ws=WS(),
+        credentials=UserCredentials("key", "secret", "pass"),
+        inventory_coordinator=Coordinator(),
+    )
+    result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
+    assert result.action == "PULL_RECONCILED_POSITION"
+    assert result.inventory_state == "ONE_SIDED_YES"
+    assert result.posted == 0
+    assert "post" not in sequence
