@@ -576,7 +576,8 @@ def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("paper", "armed", "session", "inventory"),
+    parser.add_argument("--mode", choices=("paper", "armed", "session", "inventory",
+                                           "unwind"),
                         default="paper")
     parser.add_argument("--condition-id", default=os.getenv("PHASE2_CONDITION_ID", ""))
     parser.add_argument("--yes-token-id", default=os.getenv("PHASE2_YES_TOKEN_ID", ""))
@@ -590,6 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--neg-risk", action="store_true")
     parser.add_argument("--auto-merge", action="store_true",
                         help="owner-arm exact paired inventory merges")
+    parser.add_argument("--max-unwind-loss", type=float, default=1.0)
     parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
     return parser
 
@@ -600,7 +602,7 @@ def main() -> int:
                           args.size, args.max_capital, args.neg_risk)
     config.validate()
     plan = tops = None
-    if args.mode != "inventory":
+    if args.mode not in {"inventory", "unwind"}:
         api = PublicQuoterAPI()
         try:
             market, compact, books = api.snapshot(config)
@@ -625,6 +627,12 @@ def main() -> int:
 
     if args.mode == "inventory" and not args.auto_merge:
         raise ValueError("inventory mode requires --auto-merge")
+    if args.mode == "unwind":
+        from .unwind import UNWIND_CONFIRMATION
+        if args.auto_merge:
+            raise ValueError("unwind mode cannot be combined with --auto-merge")
+        if os.getenv("PHASE2_UNWIND_CONFIRMATION", "") != UNWIND_CONFIRMATION:
+            raise ValueError("unwind mode requires the maker-only confirmation")
 
     if os.getenv("PHASE2_LIVE_CONFIRMATION", "") != LIVE_CONFIRMATION:
         raise ValueError("armed mode requires the real-money confirmation")
@@ -709,6 +717,35 @@ def main() -> int:
         print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
         return (0 if result.safe_cleanup
                 or result.action == "PULL_MERGE_CONFIRMED_RECONCILE" else 1)
+    if args.mode == "unwind":
+        from .inventory_relayer import PolygonInventorySource
+        from .unwind import (OwnerUnwindCycle, PublicUnwindPlanSource,
+                             UnwindPolicy, LiveUnwindGateway)
+        unwind_policy = UnwindPolicy(
+            max_shares=args.size, max_loss_usd=args.max_unwind_loss)
+        unwind_source = PublicUnwindPlanSource(
+            config, stable_confirmation=os.getenv(
+                "PHASE2_UNWIND_CONFIRMATION", ""), policy=unwind_policy)
+        try:
+            result = asyncio.run(OwnerUnwindCycle(
+                store=store, recovery=recovery, reconciler=reconciler,
+                canceller=canceller, heartbeat_client=client,
+                gateway=LiveUnwindGateway(client),
+                inventory_coordinator=inventory_coordinator,
+                inventory_source=PolygonInventorySource(
+                    spike.deposit_wallet, args.yes_token_id, args.no_token_id,
+                    neg_risk=args.neg_risk,
+                    rpc_url=os.getenv("PHASE2_RPC_URL",
+                                      "https://polygon.drpc.org")),
+                plan_source=unwind_source, policy=unwind_policy,
+            ).run(condition_id=args.condition_id,
+                  yes_token_id=args.yes_token_id,
+                  no_token_id=args.no_token_id,
+                  hold_sec=args.hold_seconds))
+        finally:
+            unwind_source.close()
+        print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
+        return 0 if result.safe_cleanup else 1
     plan_source = PublicPlanSource(config) if args.mode == "session" else None
     cycle = OwnerQuoteCycle(
         gateway=LiveOrderGateway(client, neg_risk=args.neg_risk), store=store,

@@ -297,6 +297,34 @@ two-order scoring check, canceled both orders, and reconciled flat. No external 
 arrived; none was manufactured through self-trading. Final state remained exactly
 26 pUSD and zero orders, trades, positions, YES, or NO tokens.
 
+### Owner-armed one-sided unwind
+
+`phase2/unwind.py` is a separate SELL-only recovery surface. It is not part of the
+normal two-sided quoter and cannot buy the missing outcome. `--mode unwind` requires
+all normal live/automation confirmations plus the exact additional phrase:
+
+```
+PHASE2_UNWIND_CONFIRMATION=I_ACCEPT_MAKER_ONLY_INVENTORY_UNWIND
+```
+
+Before signing one order it requires two identical REST position snapshots, an
+exact `ONE_SIDED_YES` or `ONE_SIDED_NO` decision, matching live condition/token and
+neg-risk metadata, a size at least equal to the market minimum and no larger than
+the owner cap, a post-only/tick-aligned best-ask SELL price, and a worst-case
+realized loss no larger than `--max-unwind-loss`. Polygon must independently show
+the exact same one-sided token balance and zero opposite tokens.
+
+The signed order hash is persisted before POST. The finite cycle maintains the
+five-second REST heartbeat and polls authoritative orders/trades. A partial fill,
+missing order, pending trade, unknown order, heartbeat failure, or ambiguous POST
+immediately enters deterministic cancellation plus recovery. Remaining inventory
+stays owner-review-only; inventory below the market minimum is never enlarged just
+to make it tradable. A live public-book dry run against the validated Apple market
+produced a non-signing plan to SELL 20 YES at 0.51 with a 0.50 average cost and
+zero modeled realized loss. The fully wired live CLI was also run while the wallet
+was flat; it returned `HOLD`, posted/canceled zero orders, and reported
+`safe_cleanup=true`.
+
 ---
 
 ## Placing orders
