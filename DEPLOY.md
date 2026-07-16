@@ -91,6 +91,37 @@ The workflow has `script_stop: true`, so if any step fails (e.g. the droplet's
 `git pull` loses auth), the run goes **red** instead of silently "succeeding"
 while shipping nothing.
 
+## 5c. SQLite backups
+
+`scripts/backup_sqlite.sh` discovers the live `/data` Docker mount and uses
+Python's SQLite backup API to take a consistent snapshot while the bot keeps
+running. Every backup is integrity-checked, gzip-compressed, written with mode
+`0600`, and accompanied by a SHA-256 checksum. Local retention defaults to 14
+days.
+
+Install the daily 03:15 UTC cron and log rotation once on the droplet:
+
+```bash
+chmod +x /opt/lp-radar/scripts/backup_sqlite.sh
+install -m 0644 /opt/lp-radar/ops/lp-radar-backup.cron /etc/cron.d/lp-radar-backup
+install -m 0644 /opt/lp-radar/ops/lp-radar-backup.logrotate /etc/logrotate.d/lp-radar-backup
+```
+
+Run and verify a backup manually:
+
+```bash
+/opt/lp-radar/scripts/backup_sqlite.sh
+cd /var/backups/lp-radar
+sha256sum -c "$(ls -1t lpradar-*.sha256 | head -n1)"
+```
+
+The local backup directory is deliberately outside the Compose volume, so it
+protects against volume corruption or accidental volume removal. It is still on
+the same droplet and therefore is **not an off-site disaster-recovery copy**.
+Because the DB contains Telegram IDs and invite state, copy these archives only
+to encrypted private storage (for example an `rclone crypt` remote backed by a
+DigitalOcean Space). Keep those credentials outside the repository.
+
 **There are two separate auth legs — both must be set up, or deploys silently no-op.**
 
 **Leg 1 — GitHub Actions → droplet (run the deploy over SSH).** Add these repo
