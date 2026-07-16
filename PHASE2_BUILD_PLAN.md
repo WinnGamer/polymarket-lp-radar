@@ -438,6 +438,10 @@ CLI теперь требует `PHASE2_DATABASE_URL`; для production ожи�
 БД: два одинаковых чистых snapshot, `stable_count=2`, `safe_resume=true`, затем User
 WS `HOLD`; торговых запросов не было. Это закрывает durable foundation B3/D6, но не
 сам Postgres service/deploy B3 и не автоматический cancel/settlement/resume D7.
+SQL schema отдельно проверена на настоящем временном PostgreSQL 16 на droplet: 7
+таблиц, первый checkpoint `safe_resume=false`, второй идентичный — `true`; контейнер
+работал без опубликованного порта и был удалён вместе с временной Docker network после
+smoke. Production Free-бот к этой БД не подключался.
 
 ## Definition of Done по фазе
 
