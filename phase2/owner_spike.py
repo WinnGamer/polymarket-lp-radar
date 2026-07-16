@@ -1,0 +1,178 @@
+"""Owner-only CLOB signer/auth spike with fail-closed live-trading guards."""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+from dataclasses import dataclass
+
+
+LIVE_CONFIRMATION = "I_ACCEPT_REAL_MONEY_RISK"
+DEFAULT_HARD_CAP_USD = 5.0
+_ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_PRIVATE_KEY = re.compile(r"^(0x)?[0-9a-fA-F]{64}$")
+_BYTES32 = re.compile(r"^0x[0-9a-fA-F]{64}$")
+
+
+@dataclass(frozen=True)
+class OwnerSpikeConfig:
+    mode: str
+    host: str
+    chain_id: int
+    private_key: str
+    api_key: str
+    api_secret: str
+    api_passphrase: str
+    deposit_wallet: str
+    builder_code: str
+    token_id: str
+    price: float
+    size: float
+    max_notional_usd: float
+    confirmation: str
+
+    @property
+    def notional_usd(self) -> float:
+        return self.price * self.size
+
+    @classmethod
+    def from_env(cls, args: argparse.Namespace) -> "OwnerSpikeConfig":
+        return cls(
+            mode=args.mode,
+            host=os.getenv("PHASE2_CLOB_HOST", "https://clob.polymarket.com"),
+            chain_id=int(os.getenv("PHASE2_CHAIN_ID", "137")),
+            private_key=os.getenv("PHASE2_OWNER_PRIVATE_KEY", ""),
+            api_key=os.getenv("PHASE2_CLOB_API_KEY", ""),
+            api_secret=os.getenv("PHASE2_CLOB_SECRET", ""),
+            api_passphrase=os.getenv("PHASE2_CLOB_PASSPHRASE", ""),
+            deposit_wallet=os.getenv("PHASE2_DEPOSIT_WALLET", ""),
+            builder_code=os.getenv("PHASE2_BUILDER_CODE", ""),
+            token_id=args.token_id or os.getenv("PHASE2_TOKEN_ID", ""),
+            price=args.price,
+            size=args.size,
+            max_notional_usd=float(os.getenv(
+                "PHASE2_HARD_MAX_NOTIONAL_USD", str(DEFAULT_HARD_CAP_USD))),
+            confirmation=os.getenv("PHASE2_LIVE_CONFIRMATION", ""),
+        )
+
+    def validate(self) -> None:
+        if self.chain_id != 137:
+            raise ValueError("owner spike is locked to Polygon mainnet (chain_id=137)")
+        if self.mode not in {"inspect", "auth", "live"}:
+            raise ValueError("mode must be inspect, auth, or live")
+        if self.max_notional_usd <= 0 or self.max_notional_usd > DEFAULT_HARD_CAP_USD:
+            raise ValueError(f"hard cap must be >0 and <= ${DEFAULT_HARD_CAP_USD:.2f}")
+        if self.mode == "inspect":
+            return
+
+        missing = [name for name, value in (
+            ("PHASE2_OWNER_PRIVATE_KEY", self.private_key),
+            ("PHASE2_CLOB_API_KEY", self.api_key),
+            ("PHASE2_CLOB_SECRET", self.api_secret),
+            ("PHASE2_CLOB_PASSPHRASE", self.api_passphrase),
+            ("PHASE2_DEPOSIT_WALLET", self.deposit_wallet),
+        ) if not value]
+        if missing:
+            raise ValueError("missing secrets/config: " + ", ".join(missing))
+        if not _PRIVATE_KEY.fullmatch(self.private_key):
+            raise ValueError("PHASE2_OWNER_PRIVATE_KEY has an invalid format")
+        if not _ADDRESS.fullmatch(self.deposit_wallet):
+            raise ValueError("PHASE2_DEPOSIT_WALLET must be a Polygon address")
+        if self.builder_code and not _BYTES32.fullmatch(self.builder_code):
+            raise ValueError("PHASE2_BUILDER_CODE must be bytes32")
+        if self.mode != "live":
+            return
+
+        if self.confirmation != LIVE_CONFIRMATION:
+            raise ValueError("live mode is locked: set the exact confirmation phrase")
+        if not self.token_id or not self.token_id.isdigit():
+            raise ValueError("live mode requires a numeric outcome token id")
+        if not 0 < self.price < 1 or self.size <= 0:
+            raise ValueError("price must be in (0,1) and size must be positive")
+        if self.notional_usd > self.max_notional_usd:
+            raise ValueError(
+                f"order notional ${self.notional_usd:.4f} exceeds "
+                f"hard cap ${self.max_notional_usd:.2f}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("inspect", "auth", "live"), nargs="?",
+                        default="inspect")
+    parser.add_argument("--token-id", default="")
+    parser.add_argument("--price", type=float, default=0.01)
+    parser.add_argument("--size", type=float, default=5.0)
+    return parser
+
+
+def _client(config: OwnerSpikeConfig):
+    from py_clob_client_v2 import ApiCreds, BuilderConfig, ClobClient, SignatureTypeV2
+
+    builder = BuilderConfig(builder_code=config.builder_code) if config.builder_code else None
+    return ClobClient(
+        host=config.host,
+        chain_id=config.chain_id,
+        key=config.private_key,
+        creds=ApiCreds(config.api_key, config.api_secret, config.api_passphrase),
+        signature_type=SignatureTypeV2.POLY_1271,
+        funder=config.deposit_wallet,
+        builder_config=builder,
+        use_server_time=True,
+        retry_on_error=False,
+    )
+
+
+def run(config: OwnerSpikeConfig) -> int:
+    config.validate()
+    if config.mode == "inspect":
+        import httpx
+        response = httpx.get(f"{config.host}/time", timeout=10)
+        response.raise_for_status()
+        print("inspect: CLOB reachable; no secrets loaded; no authenticated call made")
+        return 0
+
+    from py_clob_client_v2.clob_types import AssetType, BalanceAllowanceParams
+    client = _client(config)
+    client.get_balance_allowance(BalanceAllowanceParams(
+        asset_type=AssetType.COLLATERAL, signature_type=3))
+    print("auth: signer + CLOB credentials accepted; collateral response received")
+    if config.mode == "auth":
+        return 0
+
+    from py_clob_client_v2 import OrderArgsV2
+    from py_clob_client_v2.clob_types import OrderType
+    from py_clob_client_v2.order_builder.constants import BUY
+
+    order_id = ""
+    try:
+        order_args = dict(token_id=config.token_id, price=config.price,
+                          size=config.size, side=BUY)
+        if config.builder_code:
+            order_args["builder_code"] = config.builder_code
+        response = client.create_and_post_order(
+            OrderArgsV2(**order_args),
+            order_type=OrderType.GTC,
+            post_only=True,
+        )
+        order_id = response.get("orderID") or response.get("order_id") or ""
+        if not order_id:
+            raise RuntimeError("CLOB did not return an order id")
+        print("live: post-only order accepted; cancelling immediately")
+        client.cancel_order(order_id)
+        order_id = ""
+        print("live: cancellation accepted")
+        return 0
+    finally:
+        if order_id:
+            try:
+                client.cancel_order(order_id)
+            except Exception:
+                print("CRITICAL: automatic cancellation failed; cancel manually")
+
+
+def main() -> int:
+    return run(OwnerSpikeConfig.from_env(build_parser().parse_args()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

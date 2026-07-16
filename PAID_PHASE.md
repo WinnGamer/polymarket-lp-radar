@@ -1,5 +1,13 @@
 # PAID_PHASE.md
 
+> **SECURITY CORRECTION 2026-07-16:** L2 CLOB/Builder credentials НЕ заменяют
+> order signer. Утверждения ниже в разделе «Key model — DECIDED» и walkthrough,
+> что весь quoter работает только на `key/secret/passphrase`, устарели и не
+> должны использоваться для реализации. Новый ордер требует owner/private-key
+> signer либо поддерживаемый session signer. Текущий разрешённый этап — только
+> owner-only spike на отдельном малом кошельке; пользовательская модель ключей
+> снова открыта.
+
 Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
 Phase 1 (Free MVP detector) is already live — don't touch its read-only paths.
 

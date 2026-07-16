@@ -1,0 +1,57 @@
+from argparse import Namespace
+
+import pytest
+
+from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, LIVE_CONFIRMATION,
+                                OwnerSpikeConfig)
+
+
+def cfg(**changes):
+    values = dict(
+        mode="inspect", host="https://clob.polymarket.com", chain_id=137,
+        private_key="", api_key="", api_secret="", api_passphrase="",
+        deposit_wallet="", builder_code="", token_id="", price=0.01,
+        size=5, max_notional_usd=DEFAULT_HARD_CAP_USD, confirmation="",
+    )
+    values.update(changes)
+    return OwnerSpikeConfig(**values)
+
+
+def auth_cfg(**changes):
+    values = dict(
+        mode="auth", private_key="11" * 32, api_key="key",
+        api_secret="secret", api_passphrase="passphrase",
+        deposit_wallet="0x" + "22" * 20,
+        builder_code="0x" + "33" * 32,
+    )
+    values.update(changes)
+    return cfg(**values)
+
+
+def test_inspect_needs_no_secrets():
+    cfg().validate()
+
+
+def test_auth_requires_signer_and_l2_credentials():
+    with pytest.raises(ValueError, match="PHASE2_OWNER_PRIVATE_KEY"):
+        cfg(mode="auth").validate()
+
+
+def test_auth_accepts_well_formed_owner_config():
+    auth_cfg().validate()
+
+
+def test_live_requires_explicit_confirmation():
+    with pytest.raises(ValueError, match="confirmation"):
+        auth_cfg(mode="live", token_id="123").validate()
+
+
+def test_live_rejects_order_above_hard_cap():
+    with pytest.raises(ValueError, match="exceeds"):
+        auth_cfg(mode="live", token_id="123", price=0.5, size=11,
+                 confirmation=LIVE_CONFIRMATION).validate()
+
+
+def test_hard_cap_cannot_be_raised_from_environment():
+    with pytest.raises(ValueError, match="hard cap"):
+        cfg(max_notional_usd=DEFAULT_HARD_CAP_USD + 1).validate()
