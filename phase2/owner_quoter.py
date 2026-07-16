@@ -10,12 +10,14 @@ import argparse
 import asyncio
 import json
 import os
+import time
 from dataclasses import dataclass
 from typing import Any
 
 from .market_ws import MarketEvent, MarketWSClient, PaperStreamState, apply_paper_event
 from .owner_spike import LIVE_CONFIRMATION, OwnerSpikeConfig, _client, assert_geoblock_allowed
-from .quoter import PublicQuoterAPI, QuotePlan, QuoterConfig, build_plan
+from .quoter import (PaperState, PublicQuoterAPI, QuotePlan, QuoterConfig,
+                     build_plan, decide_action)
 from .reconcile import RestReconciler
 from .recovery import ClobCancellationAdapter, RecoveryController, RecoveryPolicy
 from .store import Phase2Store
@@ -33,6 +35,42 @@ class CycleResult:
     canceled_requested: int
     safe_cleanup: bool
     scoring: int = 0
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    action: str
+    cycles: int
+    posted: int
+    canceled_requested: int
+    scoring_checks_passed: int
+    safe_cleanup: bool
+
+
+class PublicPlanSource:
+    """Fresh public plan snapshots used by the live reprice guard."""
+
+    def __init__(self, config: QuoterConfig, api: PublicQuoterAPI | None = None):
+        self.config = config
+        self.api = api or PublicQuoterAPI()
+
+    def _snapshot(self) -> tuple[QuotePlan, dict[str, Any]]:
+        market, compact, books = self.api.snapshot(self.config)
+        return build_plan(self.config, market, compact, books)
+
+    def snapshot(self) -> tuple[QuotePlan, dict[str, float]]:
+        plan, tops = self._snapshot()
+        return plan, {name: top.tick for name, top in tops.items()}
+
+    def quote_still_valid(self, resting: QuotePlan) -> bool:
+        try:
+            desired, tops = self._snapshot()
+        except RuntimeError:
+            return False
+        return decide_action(PaperState(plan=resting), desired, tops) == "HOLD"
+
+    def close(self) -> None:
+        self.api.close()
 
 
 def signed_order_hash(client: Any, signed_order: Any, neg_risk: bool) -> str:
@@ -120,7 +158,9 @@ class OwnerQuoteCycle:
     def __init__(self, *, gateway: Any, store: Any, recovery: Any,
                  canceller: Any, heartbeat_client: Any,
                  market_ws: Any, user_ws: Any, credentials: UserCredentials,
-                 heartbeat_interval: float = 5.0, ready_timeout: float = 10.0):
+                 heartbeat_interval: float = 5.0, ready_timeout: float = 10.0,
+                 quote_guard: Any | None = None, reprice_interval: float = 10.0,
+                 scoring_buffer: float = 2.0):
         self.gateway = gateway
         self.store = store
         self.recovery = recovery
@@ -131,6 +171,11 @@ class OwnerQuoteCycle:
         self.credentials = credentials
         self.heartbeat_interval = heartbeat_interval
         self.ready_timeout = ready_timeout
+        self.quote_guard = quote_guard
+        self.reprice_interval = reprice_interval
+        self.scoring_buffer = scoring_buffer
+        if reprice_interval <= 0 or scoring_buffer < 0:
+            raise ValueError("invalid quote-monitor timing")
 
     async def run(self, plan: QuotePlan, ticks: dict[str, float],
                   hold_sec: float) -> CycleResult:
@@ -183,6 +228,14 @@ class OwnerQuoteCycle:
                 action = "KILL_USER_EVENT"
                 stop.set()
                 return
+            if next_action == "ORDER_CANCELLED":
+                action = "PULL_ORDER_CANCELLED"
+                stop.set()
+                return
+            if next_action == "TRADE_FAILED":
+                action = "PULL_TRADE_FAILED"
+                stop.set()
+                return
             if next_action.startswith("KILL_") or next_action.startswith("PULL_"):
                 action = next_action
                 stop.set()
@@ -208,6 +261,48 @@ class OwnerQuoteCycle:
                     await asyncio.wait_for(stop.wait(), timeout=self.heartbeat_interval)
                 except asyncio.TimeoutError:
                     pass
+
+        async def scoring_monitor() -> None:
+            nonlocal action, scoring
+            delay = max(float(plan.moas) + self.scoring_buffer, 0.0)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                scores = await asyncio.to_thread(self.gateway.scoring, active)
+                scoring = sum(scores.values())
+                if scoring != len(active):
+                    action = "PULL_NOT_SCORING"
+                    stop.set()
+                else:
+                    action = "HOLD_SCORING"
+            except Exception:
+                action = "KILL_SCORING_CHECK_FAILED"
+                stop.set()
+
+        async def reprice_monitor() -> None:
+            nonlocal action
+            if self.quote_guard is None:
+                return
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=self.reprice_interval)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+                try:
+                    valid = await asyncio.to_thread(
+                        self.quote_guard.quote_still_valid, plan)
+                except Exception:
+                    action = "KILL_REPRICE_CHECK_FAILED"
+                    stop.set()
+                    return
+                if not valid:
+                    action = "PULL_REPRICE"
+                    stop.set()
+                    return
 
         tasks = [
             asyncio.create_task(self.market_ws.run(
@@ -250,15 +345,14 @@ class OwnerQuoteCycle:
             active = validate_post_results(prepared, responses)
             for order_id in active:
                 await asyncio.to_thread(self.store.mark_post_result, order_id, "LIVE")
+            tasks.extend((
+                asyncio.create_task(scoring_monitor(), name="owner-scoring-check"),
+                asyncio.create_task(reprice_monitor(), name="owner-reprice-check"),
+            ))
             try:
                 await asyncio.wait_for(stop.wait(), timeout=hold_sec)
             except asyncio.TimeoutError:
-                if hold_sec >= plan.moas:
-                    scores = await asyncio.to_thread(self.gateway.scoring, active)
-                    scoring = sum(scores.values())
-                    action = ("HOLD_SCORING" if scoring == len(active)
-                              else "PULL_NOT_SCORING")
-                else:
+                if scoring != len(active):
                     action = "HOLD_TIMEOUT"
         except asyncio.TimeoutError:
             action = "KILL_SAFETY_CHANNEL_TIMEOUT"
@@ -286,6 +380,53 @@ class OwnerQuoteCycle:
         return CycleResult(action, len(active), canceled, cleanup.safe_resume, scoring)
 
 
+class OwnerQuoteSession:
+    """Finite reprice session; only a clean PULL_REPRICE may start a new cycle."""
+
+    def __init__(self, cycle: OwnerQuoteCycle, plan_source: PublicPlanSource,
+                 *, reprice_cooldown: float = 2.0):
+        if reprice_cooldown < 0:
+            raise ValueError("reprice_cooldown cannot be negative")
+        self.cycle = cycle
+        self.plan_source = plan_source
+        self.reprice_cooldown = reprice_cooldown
+
+    async def run(self, *, session_sec: float, max_cycles: int) -> SessionResult:
+        if session_sec <= 0 or not 1 <= max_cycles <= 10:
+            raise ValueError("invalid finite session limits")
+        deadline = time.monotonic() + session_sec
+        cycles = posted = canceled = scoring = 0
+        safe = False
+        action = "HOLD_SESSION_TIMEOUT"
+        while cycles < max_cycles:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                plan, ticks = await asyncio.to_thread(self.plan_source.snapshot)
+            except Exception:
+                action = "KILL_SESSION_PLAN_FAILED"
+                break
+            cycles += 1
+            result = await self.cycle.run(plan, ticks, remaining)
+            posted += result.posted
+            canceled += result.canceled_requested
+            scoring += 1 if result.scoring == 2 else 0
+            safe = result.safe_cleanup
+            action = result.action
+            if action != "PULL_REPRICE" or not safe:
+                break
+            if cycles >= max_cycles:
+                action = "KILL_SESSION_REPRICE_LIMIT"
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= self.reprice_cooldown:
+                action = "HOLD_SESSION_TIMEOUT"
+                break
+            await asyncio.sleep(self.reprice_cooldown)
+        return SessionResult(action, cycles, posted, canceled, scoring, safe)
+
+
 def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
     namespace = argparse.Namespace(mode="auth", token_id="", price=.01,
                                   size=1.0, neg_risk=args.neg_risk)
@@ -294,13 +435,17 @@ def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("paper", "armed"), default="paper")
+    parser.add_argument("--mode", choices=("paper", "armed", "session"),
+                        default="paper")
     parser.add_argument("--condition-id", default=os.getenv("PHASE2_CONDITION_ID", ""))
     parser.add_argument("--yes-token-id", default=os.getenv("PHASE2_YES_TOKEN_ID", ""))
     parser.add_argument("--no-token-id", default=os.getenv("PHASE2_NO_TOKEN_ID", ""))
     parser.add_argument("--size", type=float, default=20)
     parser.add_argument("--max-capital", type=float, default=20)
     parser.add_argument("--hold-seconds", type=float, default=30)
+    parser.add_argument("--max-cycles", type=int, default=3)
+    parser.add_argument("--reprice-interval", type=float, default=10)
+    parser.add_argument("--reprice-cooldown", type=float, default=2)
     parser.add_argument("--neg-risk", action="store_true")
     parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
     return parser
@@ -348,13 +493,25 @@ def main() -> int:
     reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
     canceller = ClobCancellationAdapter(client)
     recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())
+    plan_source = PublicPlanSource(config) if args.mode == "session" else None
     cycle = OwnerQuoteCycle(
         gateway=LiveOrderGateway(client, neg_risk=args.neg_risk), store=store,
         recovery=recovery, canceller=canceller, heartbeat_client=client,
         market_ws=MarketWSClient(), user_ws=UserWSClient(), credentials=credentials,
+        quote_guard=plan_source, reprice_interval=args.reprice_interval,
     )
-    result = asyncio.run(cycle.run(
-        plan, {name: top.tick for name, top in tops.items()}, args.hold_seconds))
+    try:
+        if args.mode == "session":
+            result = asyncio.run(OwnerQuoteSession(
+                cycle, plan_source, reprice_cooldown=args.reprice_cooldown,
+            ).run(session_sec=args.hold_seconds, max_cycles=args.max_cycles))
+        else:
+            result = asyncio.run(cycle.run(
+                plan, {name: top.tick for name, top in tops.items()},
+                args.hold_seconds))
+    finally:
+        if plan_source is not None:
+            plan_source.close()
     print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
     return 0 if result.safe_cleanup and not result.action.startswith("KILL_") else 1
 

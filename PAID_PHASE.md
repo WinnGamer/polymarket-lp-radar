@@ -261,6 +261,29 @@ two clean REST snapshots. A delayed check showed 0 open orders, 0 trades,
 clean recovery gate, so missing/delayed User WebSocket cancellation events cannot
 leave a stale `LIVE` ledger status.
 
+### Finite continuous owner session
+
+`--mode session` keeps one validated two-sided quote resting for a bounded session
+instead of canceling/reposting on a fixed cadence. A public snapshot guard runs at
+`--reprice-interval`: the existing quote is retained while it remains tick-aligned,
+post-only, and inside the current reward zone. Only `PULL_REPRICE` may start another
+cycle, and only after both IDs are canceled plus clean recovery. The session is
+bounded by `--hold-seconds` (total wall time) and `--max-cycles` (1..10); exhausting
+the reprice limit kills the session. Scoring is checked once shortly after `oas`
+while the orders remain live.
+
+No automatic re-quote follows a possible/confirmed fill, partial fill, position,
+non-scoring result, exchange-side order cancellation, failed trade, resolution,
+WebSocket reconnect, heartbeat failure, malformed API response, or failed cleanup.
+Those signals end the whole session fail-closed.
+
+Owner-only session evidence (2026-07-16, Finland): a 75-second session kept one
+20+20-share neg-risk pair live without churn, passed the post-`oas` scoring check,
+ran the public reward-zone guard every 10 seconds, then canceled both orders and
+finished `safe_cleanup=true`. The delayed snapshot again showed 26 pUSD, 0 open
+orders, 0 trades, and 0 positions; every durable test-order row was
+`CLOSED_RECONCILED`.
+
 ---
 
 ## Placing orders

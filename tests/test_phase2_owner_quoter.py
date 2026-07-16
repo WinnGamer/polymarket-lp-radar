@@ -2,11 +2,14 @@ import asyncio
 
 import pytest
 
-from phase2.owner_quoter import (OwnerQuoteCycle, signed_order_hash,
+from phase2.owner_quoter import (CycleResult, OwnerQuoteCycle,
+                                 OwnerQuoteSession, PublicPlanSource,
+                                 signed_order_hash,
                                  validate_post_results)
-from phase2.quoter import QuoteLeg, QuotePlan
+from phase2.quoter import BookTop, QuoteLeg, QuotePlan
 from phase2.recovery import RecoveryResult
 from phase2.user_ws import UserCredentials
+from phase2.user_ws import UserEvent
 
 
 CONDITION = "0x" + "a" * 64
@@ -52,6 +55,9 @@ class Store:
     def mark_orders_status(self, order_ids, status):
         assert set(order_ids) <= self.ids
         self.sequence.append(f"status:{status}")
+
+    def record_event(self, _event, _state):
+        self.sequence.append("event")
 
 
 class Recovery:
@@ -116,7 +122,7 @@ def cycle(*, gateway, store, heartbeat=None, canceller=None):
         canceller=canceller or Canceller(),
         heartbeat_client=heartbeat or Heartbeat(), market_ws=WS(), user_ws=WS(),
         credentials=UserCredentials("key", "secret", "pass"),
-        heartbeat_interval=.01, ready_timeout=.1,
+        heartbeat_interval=.01, ready_timeout=.1, scoring_buffer=0,
     )
 
 
@@ -146,6 +152,15 @@ def test_v2_signed_order_hash_is_deterministic_and_bytes32():
     second = signed_order_hash(client, signed, False)
     assert first == second
     assert first.startswith("0x") and len(first) == 66
+
+
+def test_public_reprice_guard_uses_full_book_tops_not_tick_map():
+    source = object.__new__(PublicPlanSource)
+    source._snapshot = lambda: (PLAN, {
+        "YES": BookTop(.53, .54, .535, .01),
+        "NO": BookTop(.46, .47, .465, .01),
+    })
+    assert source.quote_still_valid(PLAN) is True
 
 
 @pytest.mark.asyncio
@@ -201,10 +216,10 @@ async def test_hash_mismatch_registers_and_cancels_returned_exchange_id():
 @pytest.mark.asyncio
 async def test_scoring_is_checked_after_minimum_order_age():
     sequence = []
-    scoring_plan = QuotePlan(PLAN.condition_id, PLAN.legs, 4.5, 20, 0)
+    scoring_plan = QuotePlan(PLAN.condition_id, PLAN.legs, 4.5, 20, .001)
     result = await cycle(
         gateway=Gateway(sequence), store=Store(sequence),
-    ).run(scoring_plan, {"YES": .01, "NO": .01}, .01)
+    ).run(scoring_plan, {"YES": .01, "NO": .01}, .02)
     assert result.action == "HOLD_SCORING"
     assert result.scoring == 2
     assert "scoring" in sequence
@@ -221,3 +236,132 @@ async def test_heartbeat_failure_prevents_any_signing_or_posting():
     assert "prepare" not in sequence
     assert "post" not in sequence
     assert result.posted == 0
+
+
+@pytest.mark.asyncio
+async def test_live_reprice_guard_pulls_and_cleans_current_quote():
+    class Guard:
+        def quote_still_valid(self, _plan):
+            return False
+
+    sequence = []
+    store = Store(sequence)
+    canceller = Canceller()
+    runner = OwnerQuoteCycle(
+        gateway=Gateway(sequence), store=store, recovery=Recovery(),
+        canceller=canceller, heartbeat_client=Heartbeat(), market_ws=WS(),
+        user_ws=WS(), credentials=UserCredentials("key", "secret", "pass"),
+        heartbeat_interval=.01, ready_timeout=.1, quote_guard=Guard(),
+        reprice_interval=.001, scoring_buffer=0,
+    )
+    result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
+    assert result.action == "PULL_REPRICE"
+    assert result.safe_cleanup is True
+    assert canceller.calls == [{"yes-hash", "no-hash"}]
+
+
+@pytest.mark.asyncio
+async def test_exchange_cancellation_event_pulls_remaining_leg_without_requote():
+    sequence = []
+    store = Store(sequence)
+
+    class CancelUserWS:
+        async def run(self, _credentials, _conditions, handler, stop,
+                      _reconcile, ready):
+            ready.set()
+            while not store.ids and not stop.is_set():
+                await asyncio.sleep(.001)
+            if stop.is_set():
+                return
+            await handler(UserEvent("order", CONDITION, {
+                "id": "yes-hash", "market": CONDITION, "asset_id": "1",
+                "side": "BUY", "original_size": "20", "size_matched": "0",
+                "price": ".53", "outcome": "YES", "type": "CANCELLATION",
+                "status": "CANCELED",
+            }))
+            await stop.wait()
+
+    canceller = Canceller()
+    runner = OwnerQuoteCycle(
+        gateway=Gateway(sequence), store=store, recovery=Recovery(),
+        canceller=canceller, heartbeat_client=Heartbeat(), market_ws=WS(),
+        user_ws=CancelUserWS(),
+        credentials=UserCredentials("key", "secret", "pass"),
+        heartbeat_interval=.01, ready_timeout=.1, scoring_buffer=0,
+    )
+    result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
+    assert result.action == "PULL_ORDER_CANCELLED"
+    assert result.safe_cleanup is True
+    assert canceller.calls == [{"yes-hash", "no-hash"}]
+
+
+@pytest.mark.asyncio
+async def test_session_requotes_only_after_clean_reprice():
+    class Source:
+        def __init__(self):
+            self.calls = 0
+
+        def snapshot(self):
+            self.calls += 1
+            return PLAN, {"YES": .01, "NO": .01}
+
+    class Cycles:
+        def __init__(self):
+            self.results = [
+                CycleResult("PULL_REPRICE", 2, 2, True, 2),
+                CycleResult("HOLD_SCORING", 2, 2, True, 2),
+            ]
+
+        async def run(self, _plan, _ticks, _remaining):
+            return self.results.pop(0)
+
+    source = Source()
+    result = await OwnerQuoteSession(
+        Cycles(), source, reprice_cooldown=0,
+    ).run(session_sec=1, max_cycles=3)
+    assert result.action == "HOLD_SCORING"
+    assert result.cycles == 2
+    assert result.posted == 4
+    assert result.canceled_requested == 4
+    assert result.scoring_checks_passed == 2
+    assert source.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_session_never_requotes_after_fill_signal():
+    class Source:
+        calls = 0
+
+        def snapshot(self):
+            self.calls += 1
+            return PLAN, {"YES": .01, "NO": .01}
+
+    class FilledCycle:
+        async def run(self, _plan, _ticks, _remaining):
+            return CycleResult("PULL_CONFIRMED_FILL", 2, 2, False, 0)
+
+    source = Source()
+    result = await OwnerQuoteSession(
+        FilledCycle(), source, reprice_cooldown=0,
+    ).run(session_sec=1, max_cycles=3)
+    assert result.action == "PULL_CONFIRMED_FILL"
+    assert result.cycles == 1
+    assert source.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_session_stops_at_hard_reprice_cycle_limit():
+    class Source:
+        def snapshot(self):
+            return PLAN, {"YES": .01, "NO": .01}
+
+    class AlwaysReprice:
+        async def run(self, _plan, _ticks, _remaining):
+            return CycleResult("PULL_REPRICE", 2, 2, True, 0)
+
+    result = await OwnerQuoteSession(
+        AlwaysReprice(), Source(), reprice_cooldown=0,
+    ).run(session_sec=1, max_cycles=2)
+    assert result.action == "KILL_SESSION_REPRICE_LIMIT"
+    assert result.cycles == 2
+    assert result.safe_cleanup is True
