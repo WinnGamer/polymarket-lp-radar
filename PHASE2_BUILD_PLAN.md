@@ -142,7 +142,7 @@ go на Фазу 2. Составлен СТРОГО по нашим перене
 
 FEASIBILITY §Путь п.1: вся логика против живого стакана БЕЗ реальных ордеров.
 
-- [ ] **C1. WS Market-channel клиент.** URL/subscribe из API_DETAILS §1:
+- [x] **C1. WS Market-channel клиент.** URL/subscribe из API_DETAILS §1:
   `wss://ws-subscriptions-clob.polymarket.com/ws/market`, подписка по
   `assets_ids`, **`custom_feature_enabled: true`** (иначе не будет
   `market_resolved`!). PING каждые 10с. Reconnect с ресабскрайбом.
@@ -359,6 +359,24 @@ python -m phase2.quoter --condition-id <condition> `
 ```
 
 `--cycles 0` работает до SIGINT/SIGTERM; это всё ещё paper-only.
+
+`phase2/market_ws.py` закрывает C1: публичная подписка на оба asset ID с
+`custom_feature_enabled:true`, отдельный текстовый `PING` каждые 10 секунд,
+PONG-timeout, reconnect 1→30s с автоматическим resubscribe, фильтрация чужих
+market/assets и поддержка batch snapshot. `tick_size_change` переводит paper
+state в `KILL_REPRICE`, `market_resolved` — в `KILL_RESOLVED`. Public stream не
+знает нашу позицию в очереди, поэтому fill-модель намеренно сообщает только
+`PULL_POSSIBLE_FILL`, когда trade/best ask достигает виртуального BUY; это
+stress-сигнал, не утверждение о реальном fill. Подтверждение реальных fill позже
+идёт только из authenticated User channel (D6).
+
+Read-only smoke на выбранном рынке: 12 секунд, 64 события, 2 PONG, 0 reconnect,
+0 possible fill, итог `HOLD`. Запуск:
+
+```powershell
+python -m phase2.market_ws --condition-id <condition> `
+  --yes-token-id <yes> --no-token-id <no> --seconds 30
+```
 
 ## Definition of Done по фазе
 
