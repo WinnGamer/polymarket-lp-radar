@@ -507,6 +507,16 @@ class Phase2Store:
                 transaction_hash=None, created_at=now, updated_at=now,
             ))
 
+    def has_unresolved_relayer_submission(self, proposal_digest: str) -> bool:
+        unresolved = {"SUBMIT_INTENT", "ACCEPTED", "UNKNOWN"}
+        with self.engine.begin() as conn:
+            return conn.execute(select(relayer_submissions.c.fingerprint).where(
+                and_(
+                    relayer_submissions.c.proposal_digest == proposal_digest,
+                    relayer_submissions.c.status.in_(unresolved),
+                )
+            ).limit(1)).first() is not None
+
     def mark_relayer_submission(self, fingerprint: str, status: str, *,
                                 transaction_id: str = "",
                                 transaction_hash: str = "") -> None:

@@ -481,6 +481,35 @@ An owner-armed 1 pUSD round-trip then completed:
 Both reached `STATE_CONFIRMED`; nonce advanced `3 -> 5`. Final on-chain balances
 were exactly `26 pUSD`, `0 YES`, and `0 NO`.
 
+### Stable paired-inventory gate (live-verified 2026-07-16)
+
+`phase2/recovery.py` requires two identical authoritative REST snapshots before
+inventory may be acted on. `phase2/inventory_relayer.py` then permits automatic
+merge only when all of the following are true:
+
+- the reconciled state is an exact `PAIRED` YES+NO position with no excess;
+- at least two identical snapshots were observed in the current recovery run;
+- Polygon balances exactly match the proposed amount;
+- the routed current collateral adapter has sufficient pUSD allowance and CTF
+  operator approval;
+- there is no unresolved submission journal entry for the same proposal;
+- the exact owner confirmation and the configured merge cap are present.
+
+One-sided, skewed, over-limit, stale, ambiguous, or mismatched states fail
+closed. They are never automatically hedged or partially merged. The dedicated
+`--mode inventory --auto-merge` path has no order-posting gateway, so it can be
+used for recovery without risking a new CLOB order while Data API state settles.
+
+The complete path was verified live with a second 1 pUSD round-trip. An
+owner-armed split produced `25 pUSD + 1 YES + 1 NO`:
+`0x461d43afd5cd601dc39216f4c2e0962b97f23228b6fa4448dc9f2fc3f1460b16`.
+After two identical REST position snapshots, the new paired-only executor merged
+the pair:
+`0xe6d14e6c92bc10a6df916353bbd093c4f6ca0f7e29e85846aebd8b9a7bc5e87d`.
+Nonce advanced `5 -> 7`; a second inventory-only reconciliation returned
+`HOLD_INVENTORY_FLAT`, with exactly `26 pUSD`, `0 YES`, `0 NO`, and zero REST
+orders, trades, or positions.
+
 **Redeem** (after resolution, winning tokens → pUSD):
 ```python
 # Build redeemPositions(pUSD, 0x0, conditionId, [1,2]) against the routed adapter

@@ -16,7 +16,7 @@ from typing import Any
 
 from .market_ws import MarketEvent, MarketWSClient, PaperStreamState, apply_paper_event
 from .owner_spike import LIVE_CONFIRMATION, OwnerSpikeConfig, _client, assert_geoblock_allowed
-from .quoter import (PaperState, PublicQuoterAPI, QuotePlan, QuoterConfig,
+from .quoter import (PaperState, PublicQuoterAPI, QuoteLeg, QuotePlan, QuoterConfig,
                      build_plan, decide_action)
 from .reconcile import RestReconciler
 from .recovery import ClobCancellationAdapter, RecoveryController, RecoveryPolicy
@@ -47,6 +47,15 @@ class SessionResult:
     scoring_checks_passed: int
     safe_cleanup: bool
     inventory_state: str = ""
+
+
+@dataclass(frozen=True)
+class InventoryGateResult:
+    action: str
+    safe_cleanup: bool
+    snapshots: int
+    inventory_state: str
+    merged: bool = False
 
 
 class PublicPlanSource:
@@ -164,7 +173,8 @@ class OwnerQuoteCycle:
                  quote_guard: Any | None = None, reprice_interval: float = 10.0,
                  scoring_buffer: float = 2.0,
                  inventory_coordinator: Any | None = None,
-                 ctf_coordinator: Any | None = None):
+                 ctf_coordinator: Any | None = None,
+                 merge_executor: Any | None = None):
         self.gateway = gateway
         self.store = store
         self.recovery = recovery
@@ -180,6 +190,7 @@ class OwnerQuoteCycle:
         self.scoring_buffer = scoring_buffer
         self.inventory_coordinator = inventory_coordinator
         self.ctf_coordinator = ctf_coordinator
+        self.merge_executor = merge_executor
         if reprice_interval <= 0 or scoring_buffer < 0:
             raise ValueError("invalid quote-monitor timing")
 
@@ -208,6 +219,18 @@ class OwnerQuoteCycle:
                 except Exception:
                     return CycleResult("KILL_INVENTORY_PERSISTENCE_FAILED",
                                        0, 0, False, 0, "UNKNOWN")
+                if self.merge_executor is not None:
+                    try:
+                        merged = await asyncio.to_thread(
+                            self.merge_executor.execute, decision,
+                            stable_snapshots=initial.snapshots)
+                    except Exception:
+                        return CycleResult("KILL_INVENTORY_MERGE_FAILED",
+                                           0, 0, False, 0, inventory_state)
+                    if merged is not None:
+                        return CycleResult(
+                            "PULL_MERGE_CONFIRMED_RECONCILE", 0, 0, False,
+                            0, "FLAT_PENDING_RECONCILIATION")
             return CycleResult(initial.action, 0, 0, False, 0, inventory_state)
 
         stop = asyncio.Event()
@@ -423,10 +446,76 @@ class OwnerQuoteCycle:
                 except Exception:
                     action = "KILL_INVENTORY_PERSISTENCE_FAILED"
                     safe_cleanup = False
+                if (self.merge_executor is not None
+                        and inventory_state not in {"", "UNKNOWN"}):
+                    try:
+                        merged = await asyncio.to_thread(
+                            self.merge_executor.execute, decision,
+                            stable_snapshots=cleanup.snapshots)
+                    except Exception:
+                        action = "KILL_INVENTORY_MERGE_FAILED"
+                        safe_cleanup = False
+                    else:
+                        if merged is not None:
+                            action = "PULL_MERGE_CONFIRMED_RECONCILE"
+                            inventory_state = "FLAT_PENDING_RECONCILIATION"
+                            safe_cleanup = False
             elif not safe_cleanup:
                 inventory_state = "PENDING_RECONCILIATION"
         return CycleResult(action, len(active), canceled, safe_cleanup,
                            scoring, inventory_state)
+
+
+class OwnerInventoryGate:
+    """Reconcile and optionally merge inventory without an order-posting API."""
+
+    def __init__(self, *, store: Any, recovery: Any,
+                 inventory_coordinator: Any, ctf_coordinator: Any,
+                 merge_executor: Any):
+        self.store = store
+        self.recovery = recovery
+        self.inventory_coordinator = inventory_coordinator
+        self.ctf_coordinator = ctf_coordinator
+        self.merge_executor = merge_executor
+
+    async def run(self, plan: QuotePlan) -> InventoryGateResult:
+        condition_ids = (plan.condition_id,)
+        state = UserRiskState()
+        await asyncio.to_thread(self.store.hydrate_state, state, condition_ids)
+        recovery = await self.recovery.run(state, condition_ids)
+        if recovery.safe_resume:
+            return InventoryGateResult(
+                "HOLD_INVENTORY_FLAT", True, recovery.snapshots, "FLAT")
+        if recovery.action != "PULL_RECONCILED_POSITION":
+            return InventoryGateResult(
+                recovery.action, False, recovery.snapshots,
+                "PENDING_RECONCILIATION")
+        try:
+            decision = await asyncio.to_thread(
+                self.inventory_coordinator.record_state,
+                plan.condition_id, plan.legs[0].token_id,
+                plan.legs[1].token_id, state)
+            await asyncio.to_thread(
+                self.ctf_coordinator.record_for_decision, decision)
+        except Exception:
+            return InventoryGateResult(
+                "KILL_INVENTORY_PERSISTENCE_FAILED", False,
+                recovery.snapshots, "UNKNOWN")
+        try:
+            merged = await asyncio.to_thread(
+                self.merge_executor.execute, decision,
+                stable_snapshots=recovery.snapshots)
+        except Exception:
+            return InventoryGateResult(
+                "KILL_INVENTORY_MERGE_FAILED", False,
+                recovery.snapshots, decision.state)
+        if merged is not None:
+            return InventoryGateResult(
+                "PULL_MERGE_CONFIRMED_RECONCILE", False,
+                recovery.snapshots, "FLAT_PENDING_RECONCILIATION", True)
+        return InventoryGateResult(
+            f"PULL_{decision.action}", False, recovery.snapshots,
+            decision.state)
 
 
 class OwnerQuoteSession:
@@ -487,7 +576,7 @@ def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("paper", "armed", "session"),
+    parser.add_argument("--mode", choices=("paper", "armed", "session", "inventory"),
                         default="paper")
     parser.add_argument("--condition-id", default=os.getenv("PHASE2_CONDITION_ID", ""))
     parser.add_argument("--yes-token-id", default=os.getenv("PHASE2_YES_TOKEN_ID", ""))
@@ -499,6 +588,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reprice-interval", type=float, default=10)
     parser.add_argument("--reprice-cooldown", type=float, default=2)
     parser.add_argument("--neg-risk", action="store_true")
+    parser.add_argument("--auto-merge", action="store_true",
+                        help="owner-arm exact paired inventory merges")
     parser.add_argument("--database-url", default=os.getenv("PHASE2_DATABASE_URL", ""))
     return parser
 
@@ -508,12 +599,20 @@ def main() -> int:
     config = QuoterConfig(args.condition_id, args.yes_token_id, args.no_token_id,
                           args.size, args.max_capital, args.neg_risk)
     config.validate()
-    api = PublicQuoterAPI()
-    try:
-        market, compact, books = api.snapshot(config)
-        plan, tops = build_plan(config, market, compact, books)
-    finally:
-        api.close()
+    plan = tops = None
+    if args.mode != "inventory":
+        api = PublicQuoterAPI()
+        try:
+            market, compact, books = api.snapshot(config)
+            plan, tops = build_plan(config, market, compact, books)
+        finally:
+            api.close()
+    else:
+        plan = QuotePlan(args.condition_id, (
+            # Prices are deliberately inert: inventory mode never signs orders.
+            QuoteLeg("YES", args.yes_token_id, 0.0, 0.0),
+            QuoteLeg("NO", args.no_token_id, 0.0, 0.0),
+        ), 0.0, 0.0, 0)
     if args.mode == "paper":
         print(json.dumps({
             "mode": "paper", "action": "READY_NO_SIGNING",
@@ -523,6 +622,9 @@ def main() -> int:
                        for leg in plan.legs},
         }, separators=(",", ":"), sort_keys=True))
         return 0
+
+    if args.mode == "inventory" and not args.auto_merge:
+        raise ValueError("inventory mode requires --auto-merge")
 
     if os.getenv("PHASE2_LIVE_CONFIRMATION", "") != LIVE_CONFIRMATION:
         raise ValueError("armed mode requires the real-money confirmation")
@@ -546,9 +648,67 @@ def main() -> int:
     from .ctf import CtfProposalCoordinator
     inventory_coordinator = InventoryCoordinator(store)
     ctf_coordinator = CtfProposalCoordinator(store, neg_risk=args.neg_risk)
+    merge_executor = None
+    if args.auto_merge:
+        from py_builder_relayer_client.client import RelayClient
+        from py_builder_relayer_client.signer import Signer
+        from py_builder_signing_sdk.config import BuilderConfig
+        from py_builder_signing_sdk.sdk_types import BuilderApiKeyCreds
+        from .inventory_relayer import (
+            AUTO_MERGE_CONFIRMATION, PairedMergeExecutor,
+            PolygonInventorySource,
+        )
+        required = {
+            "PHASE2_BUILDER_API_KEY": os.getenv("PHASE2_BUILDER_API_KEY", ""),
+            "PHASE2_BUILDER_SECRET": os.getenv("PHASE2_BUILDER_SECRET", ""),
+            "PHASE2_BUILDER_PASSPHRASE": os.getenv(
+                "PHASE2_BUILDER_PASSPHRASE", ""),
+            "PHASE2_OWNER_EOA": os.getenv("PHASE2_OWNER_EOA", ""),
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            raise ValueError("auto-merge missing config: " + ", ".join(missing))
+        builder = BuilderConfig(local_builder_creds=BuilderApiKeyCreds(
+            key=required["PHASE2_BUILDER_API_KEY"],
+            secret=required["PHASE2_BUILDER_SECRET"],
+            passphrase=required["PHASE2_BUILDER_PASSPHRASE"],
+        ))
+        relayer = RelayClient(
+            os.getenv("PHASE2_RELAYER_URL",
+                      "https://relayer-v2.polymarket.com"),
+            137, private_key=spike.private_key, builder_config=builder,
+            rpc_url=os.getenv("PHASE2_RPC_URL", "https://polygon.drpc.org"),
+        )
+        if (relayer.get_expected_deposit_wallet().lower()
+                != spike.deposit_wallet.lower()):
+            raise RuntimeError("fail-closed: auto-merge wallet mismatch")
+        signer = Signer(spike.private_key, 137)
+        source = PolygonInventorySource(
+            spike.deposit_wallet, plan.legs[0].token_id,
+            plan.legs[1].token_id, neg_risk=args.neg_risk,
+            rpc_url=os.getenv("PHASE2_RPC_URL", "https://polygon.drpc.org"),
+        )
+        merge_executor = PairedMergeExecutor(
+            store=store, signer=signer, relayer=relayer,
+            inventory_source=source, owner=required["PHASE2_OWNER_EOA"],
+            wallet=spike.deposit_wallet, neg_risk=args.neg_risk,
+            confirmation=os.getenv("PHASE2_AUTO_MERGE_CONFIRMATION", ""),
+            max_merge_shares=float(os.getenv(
+                "PHASE2_AUTO_MERGE_MAX_SHARES", "5")),
+        )
     reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
     canceller = ClobCancellationAdapter(client)
     recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())
+    if args.mode == "inventory":
+        result = asyncio.run(OwnerInventoryGate(
+            store=store, recovery=recovery,
+            inventory_coordinator=inventory_coordinator,
+            ctf_coordinator=ctf_coordinator,
+            merge_executor=merge_executor,
+        ).run(plan))
+        print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
+        return (0 if result.safe_cleanup
+                or result.action == "PULL_MERGE_CONFIRMED_RECONCILE" else 1)
     plan_source = PublicPlanSource(config) if args.mode == "session" else None
     cycle = OwnerQuoteCycle(
         gateway=LiveOrderGateway(client, neg_risk=args.neg_risk), store=store,
@@ -557,6 +717,7 @@ def main() -> int:
         quote_guard=plan_source, reprice_interval=args.reprice_interval,
         inventory_coordinator=inventory_coordinator,
         ctf_coordinator=ctf_coordinator,
+        merge_executor=merge_executor,
     )
     try:
         if args.mode == "session":

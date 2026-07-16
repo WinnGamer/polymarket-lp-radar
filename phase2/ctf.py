@@ -95,7 +95,7 @@ def build_split_proposal(condition_id: str, amount_shares: Any, *,
         [to_checksum_address(PUSD), ZERO_BYTES32, condition,
          INDEX_SETS, amount_raw],
     )
-    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
+    call = DepositWalletCall(ctf_adapter(neg_risk), "0", data)
     return _proposal("SPLIT", condition_id, float(amount_shares),
                      amount_raw, (call,))
 
@@ -113,7 +113,7 @@ def build_merge_proposal(decision: Any, *, neg_risk: bool,
         [to_checksum_address(PUSD), ZERO_BYTES32, condition,
          INDEX_SETS, amount_raw],
     )
-    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
+    call = DepositWalletCall(ctf_adapter(neg_risk), "0", data)
     return _proposal("MERGE", decision.condition_id, decision.paired_shares,
                      amount_raw, (call,))
 
@@ -127,7 +127,7 @@ def build_redeem_proposal(decision: Any, *, neg_risk: bool) -> CtfProposal:
         ["address", "bytes32", "bytes32", "uint256[]"],
         [to_checksum_address(PUSD), ZERO_BYTES32, condition, INDEX_SETS],
     )
-    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
+    call = DepositWalletCall(ctf_adapter(neg_risk), "0", data)
     return _proposal("REDEEM", decision.condition_id, None, None, (call,))
 
 
@@ -150,7 +150,7 @@ def build_adapter_approval_proposal(condition_id: str, *,
                                     neg_risk: bool) -> CtfProposal:
     """Approve only the current pUSD adapter selected by market routing."""
     _condition_bytes(condition_id)
-    adapter = _ctf_adapter(neg_risk)
+    adapter = ctf_adapter(neg_risk)
     erc20 = _calldata("approve(address,uint256)", ["address", "uint256"],
                       [adapter, MAX_UINT256])
     erc1155 = _calldata("setApprovalForAll(address,bool)",
@@ -220,7 +220,7 @@ def shares_to_raw(shares: Any, *, max_shares: float = 20.0) -> int:
     return int(raw)
 
 
-def _ctf_adapter(neg_risk: bool) -> str:
+def ctf_adapter(neg_risk: bool) -> str:
     if not isinstance(neg_risk, bool):
         raise TypeError("neg_risk routing must be explicit")
     return to_checksum_address(

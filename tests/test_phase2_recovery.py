@@ -142,6 +142,27 @@ async def test_position_blocks_automatic_resume(store):
     ).run(UserRiskState(), (CONDITION,))
     assert result.action == "PULL_RECONCILED_POSITION"
     assert result.safe_resume is False
+    assert result.snapshots == 2
+
+
+@pytest.mark.asyncio
+async def test_position_must_be_identical_twice_in_current_run(store):
+    one = {"conditionId": CONDITION, "asset": YES, "size": 1,
+           "initialValue": .53, "outcome": "YES"}
+    two = {**one, "size": 2, "initialValue": 1.06}
+    reconciler = Reconciler((
+        snapshot(positions=(one,), fetched_at=100),
+        snapshot(positions=(two,), fetched_at=101),
+        snapshot(positions=(two,), fetched_at=102),
+    ))
+    state = UserRiskState()
+    result = await RecoveryController(
+        reconciler, store,
+        policy=RecoveryPolicy(timeout_sec=1, poll_interval_sec=0),
+    ).run(state, (CONDITION,))
+    assert result.action == "PULL_RECONCILED_POSITION"
+    assert result.snapshots == 3
+    assert state.shares_by_token == {YES: 2}
 
 
 @pytest.mark.asyncio

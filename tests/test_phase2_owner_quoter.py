@@ -1,8 +1,9 @@
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
-from phase2.owner_quoter import (CycleResult, OwnerQuoteCycle,
+from phase2.owner_quoter import (CycleResult, OwnerInventoryGate, OwnerQuoteCycle,
                                  OwnerQuoteSession, PublicPlanSource,
                                  signed_order_hash,
                                  validate_post_results)
@@ -404,3 +405,175 @@ async def test_existing_inventory_is_classified_before_any_new_post():
     assert result.posted == 0
     assert "post" not in sequence
     assert ctf.called is True
+
+
+@pytest.mark.asyncio
+async def test_stable_paired_inventory_merges_before_any_new_post():
+    class PairedRecovery:
+        async def run(self, state, _conditions):
+            state.shares_by_token = {"1": 1, "2": 1}
+            state.net_cost_usd = 1
+            return RecoveryResult(
+                "PULL_RECONCILED_POSITION", False, 2, 0, 0)
+
+    class Coordinator:
+        def record_state(self, *_args, **_kwargs):
+            return SimpleNamespace(state="PAIRED")
+
+    class CtfCoordinator:
+        def record_for_decision(self, decision):
+            assert decision.state == "PAIRED"
+
+    class MergeExecutor:
+        def execute(self, decision, *, stable_snapshots):
+            assert decision.state == "PAIRED"
+            assert stable_snapshots == 2
+            return SimpleNamespace(status="CONFIRMED")
+
+    sequence = []
+    runner = OwnerQuoteCycle(
+        gateway=Gateway(sequence), store=Store(sequence),
+        recovery=PairedRecovery(), canceller=Canceller(),
+        heartbeat_client=Heartbeat(), market_ws=WS(), user_ws=WS(),
+        credentials=UserCredentials("key", "secret", "pass"),
+        inventory_coordinator=Coordinator(),
+        ctf_coordinator=CtfCoordinator(), merge_executor=MergeExecutor(),
+    )
+    result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
+    assert result.action == "PULL_MERGE_CONFIRMED_RECONCILE"
+    assert result.inventory_state == "FLAT_PENDING_RECONCILIATION"
+    assert result.safe_cleanup is False
+    assert result.posted == 0
+    assert "post" not in sequence
+
+
+@pytest.mark.asyncio
+async def test_paired_merge_failure_stays_fail_closed():
+    class PairedRecovery:
+        async def run(self, state, _conditions):
+            state.shares_by_token = {"1": 1, "2": 1}
+            return RecoveryResult(
+                "PULL_RECONCILED_POSITION", False, 2, 0, 0)
+
+    class Coordinator:
+        def record_state(self, *_args, **_kwargs):
+            return SimpleNamespace(state="PAIRED")
+
+    class MergeExecutor:
+        def execute(self, _decision, **_kwargs):
+            raise RuntimeError("relayer unavailable")
+
+    sequence = []
+    runner = OwnerQuoteCycle(
+        gateway=Gateway(sequence), store=Store(sequence),
+        recovery=PairedRecovery(), canceller=Canceller(),
+        heartbeat_client=Heartbeat(), market_ws=WS(), user_ws=WS(),
+        credentials=UserCredentials("key", "secret", "pass"),
+        inventory_coordinator=Coordinator(), merge_executor=MergeExecutor(),
+    )
+    result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
+    assert result.action == "KILL_INVENTORY_MERGE_FAILED"
+    assert result.safe_cleanup is False
+    assert "post" not in sequence
+
+
+@pytest.mark.asyncio
+async def test_inventory_gate_merges_stable_pair_without_order_gateway():
+    class Store:
+        def hydrate_state(self, state, _conditions):
+            state.shares_by_token = {}
+
+    class Recovery:
+        async def run(self, state, _conditions):
+            state.shares_by_token = {"1": 1, "2": 1}
+            state.net_cost_usd = 1
+            return RecoveryResult(
+                "PULL_RECONCILED_POSITION", False, 2, 0, 0)
+
+    class Coordinator:
+        def record_state(self, *_args):
+            return SimpleNamespace(state="PAIRED", action="PROPOSE_MERGE")
+
+    class Ctf:
+        def record_for_decision(self, decision):
+            assert decision.state == "PAIRED"
+
+    class Merge:
+        def execute(self, decision, *, stable_snapshots):
+            assert decision.state == "PAIRED"
+            assert stable_snapshots == 2
+            return SimpleNamespace(status="CONFIRMED")
+
+    result = await OwnerInventoryGate(
+        store=Store(), recovery=Recovery(),
+        inventory_coordinator=Coordinator(), ctf_coordinator=Ctf(),
+        merge_executor=Merge(),
+    ).run(PLAN)
+    assert result.action == "PULL_MERGE_CONFIRMED_RECONCILE"
+    assert result.inventory_state == "FLAT_PENDING_RECONCILIATION"
+    assert result.merged is True
+    assert result.safe_cleanup is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "action"),
+    (("ONE_SIDED_YES", "OWNER_REVIEW"),
+     ("SKEWED_NO", "PROPOSE_PARTIAL_MERGE_AND_REVIEW")),
+)
+async def test_inventory_gate_never_merges_unbalanced_inventory(state, action):
+    class Store:
+        def hydrate_state(self, risk, _conditions):
+            risk.shares_by_token = {}
+
+    class Recovery:
+        async def run(self, risk, _conditions):
+            risk.shares_by_token = {"1": 1}
+            return RecoveryResult(
+                "PULL_RECONCILED_POSITION", False, 2, 0, 0)
+
+    class Coordinator:
+        def record_state(self, *_args):
+            return SimpleNamespace(state=state, action=action)
+
+    class Ctf:
+        def record_for_decision(self, _decision):
+            pass
+
+    class Merge:
+        called = False
+
+        def execute(self, _decision, **_kwargs):
+            self.called = True
+            return None
+
+    merge = Merge()
+    result = await OwnerInventoryGate(
+        store=Store(), recovery=Recovery(),
+        inventory_coordinator=Coordinator(), ctf_coordinator=Ctf(),
+        merge_executor=merge,
+    ).run(PLAN)
+    assert result.action == f"PULL_{action}"
+    assert result.inventory_state == state
+    assert result.merged is False
+    assert merge.called is True
+
+
+@pytest.mark.asyncio
+async def test_inventory_gate_flat_is_read_only_success():
+    class Store:
+        def hydrate_state(self, state, _conditions):
+            state.shares_by_token = {}
+
+    class Recovery:
+        async def run(self, _state, _conditions):
+            return RecoveryResult("HOLD", True, 2, 0, 0)
+
+    result = await OwnerInventoryGate(
+        store=Store(), recovery=Recovery(),
+        inventory_coordinator=None, ctf_coordinator=None,
+        merge_executor=None,
+    ).run(PLAN)
+    assert result.action == "HOLD_INVENTORY_FLAT"
+    assert result.safe_cleanup is True
+    assert result.inventory_state == "FLAT"

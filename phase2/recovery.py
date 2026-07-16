@@ -130,6 +130,13 @@ class RecoveryController:
             safe_resume = await asyncio.to_thread(
                 self.store.record_reconciliation, snapshot, candidate, action,
                 digest)
+            if action == "PULL_RECONCILED_POSITION":
+                if clean_streak >= 2:
+                    _copy_state(candidate, state)
+                    return RecoveryResult(action, False, snapshots,
+                                          cancel_attempts, canceled_requested)
+                await self._pause(deadline)
+                continue
             if action != "HOLD":
                 _copy_state(candidate, state)
                 return RecoveryResult(action, False, snapshots, cancel_attempts,
