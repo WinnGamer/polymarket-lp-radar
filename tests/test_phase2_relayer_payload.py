@@ -18,7 +18,8 @@ NOW = 1_000
 
 def proposal():
     return build_merge_proposal(SimpleNamespace(
-        condition_id=CONDITION, action="PROPOSE_MERGE", paired_shares=5))
+        condition_id=CONDITION, action="PROPOSE_MERGE", paired_shares=5),
+        neg_risk=False)
 
 
 def signed_batch():

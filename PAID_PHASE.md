@@ -354,9 +354,11 @@ USDC.e (underlying):   0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174
 CTF:                   0x4D97DCd97eC945f40cF65F87097ACe5EA0476045  (ERC-1155 outcome tokens)
 CTF_EXCHANGE:          0xE111180000d2663C0091e4f400237545B87B996B  (standard markets)
 NEG_RISK_EXCHANGE:     0xe2222d279d744050d28e00520010520000310F59  (neg-risk markets)
-NEG_RISK_ADAPTER:      0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296
+CTF_COLLATERAL_ADAPTER:          0xAdA100Db00Ca00073811820692005400218FcE1f
+NEG_RISK_CTF_COLLATERAL_ADAPTER: 0xadA2005600Dec949baf300f4C6120000bDB6eAab
+LEGACY_NEG_RISK_ADAPTER:         0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296  (deprecated CLOB v1)
 CollateralOnramp:      0x93070a847efEf7F70739046A929D47a521F5B8ee  (USDC.e → pUSD)
-UmaCtfAdapter v3.0:    0x157Ce2d672854c848c9b79C49a8Cc6cc89176a49  (oracle for resolution)
+UMA Adapter:           0x6A9D222616C90FcA5754cd1333cFD9b7fb6a4F74  (oracle for resolution)
 ```
 
 ---
@@ -390,28 +392,37 @@ has 11 tables, including `phase2_inventory_decisions`, `phase2_ctf_proposals`,
 All outcome tokens are ERC-1155. Every Yes+No pair is backed by exactly $1 pUSD.
 All ops are gasless via the relayer.
 
+The direct CTF calls documented before July 2026 are no longer valid for pUSD.
+All split/merge/redeem calldata keeps the CTF-compatible ABI but must target the
+current thin collateral adapter: `CTF_COLLATERAL_ADAPTER` for standard markets or
+`NEG_RISK_CTF_COLLATERAL_ADAPTER` for neg-risk markets. The old
+`0xd91E...` CLOB v1 adapter is deprecated and must never be selected for CLOB v2.
+Routing requires an explicit boolean; there is no default.
+
 **Split** ($100 pUSD → 100 Yes + 100 No):
 ```python
-# Build calldata for CTF.splitPosition(collateral, parentCollectionId=0x0, conditionId, partition=[1,2], amount)
-# Submit via relayer.execute_deposit_wallet_batch([call], wallet, nonce, deadline)
+# Build splitPosition(pUSD, 0x0, conditionId, [1,2], amount)
+# Target CtfCollateralAdapter or NegRiskCtfCollateralAdapter, never CTF directly.
 ```
 
 **Merge** (100 Yes + 100 No → $100 pUSD): inverse of split, requires equal amounts of both tokens.
 
 `phase2/ctf.py` builds deterministic Deposit Wallet calldata proposals only:
 
-- merge selector `0x9e7212ad`, amount converted to pUSD's 6-decimal raw units;
+- split selector `0x72ce4275` and merge selector `0x9e7212ad`, with amounts
+  converted to pUSD's 6-decimal raw units;
 - redeem selector `0x01b7037c`, both index sets `[1,2]`, no amount (entire balance);
 - approval dry-run: ERC-20 `approve` plus ERC-1155 `setApprovalForAll` for the
-  standard exchange, neg-risk adapter, and neg-risk exchange (6 calls total).
+  two exchanges and two current collateral adapters (8 calls total), or a scoped
+  two-call proposal for the adapter selected by live `neg_risk` routing.
 
 Every proposal has `auto_execute=false`, is idempotently stored by SHA-256 digest as
 `DRY_RUN`, and the module deliberately exposes no `RelayClient` or submit method.
 Only authoritative inventory decisions can create merge/redeem proposals. Live
 read-only verification confirmed that the derived Deposit Wallet matches the
-configured wallet and that collateral, YES, and NO allowances are sufficient for
-all three spenders. Automatic inventory operations remain a later, separately armed
-gate.
+configured wallet and that exchange allowances are sufficient. Adapter allowances
+are verified directly through Polygon RPC. Automatic inventory operations remain a
+later, separately armed gate.
 
 ### Offline Deposit Wallet batch signing gate
 
@@ -453,12 +464,26 @@ confirmed on Polygon in block `90342861`:
 `0xd24f2aa74c0f5085b91546ab0a4bc5bd04ed52b3845045b50ccb7c9c59275dff`.
 Nonce advanced `1 -> 2`; collateral remained exactly `26 pUSD`, allowance remained
 `MAX`, and orders/trades/positions remained `0/0/0`. No funds or outcome tokens were
-transferred. This validates the relayer mechanics only; merge/redeem still require
-authoritative non-flat inventory and a separate owner arm.
+transferred. This validates the relayer mechanics only; automatic merge/redeem still
+require authoritative non-flat inventory and a separate owner arm.
+
+The current pUSD adapter routing was then verified live on 2026-07-16 against the
+selected neg-risk market. A scoped two-call approval enabled pUSD allowance and CTF
+operator access for `NegRiskCtfCollateralAdapter`:
+`0x09dba0464e0b2a4340e792dda42b79074aaa5ce3e94bc711841c6ecf16d54007`.
+An owner-armed 1 pUSD round-trip then completed:
+
+- split `26 pUSD -> 25 pUSD + 1 YES + 1 NO`:
+  `0x799a015b21e0e920a638f3fb025aa6ce24c237793fa45c68a47d35313b2af339`;
+- merge `25 pUSD + 1 YES + 1 NO -> 26 pUSD`:
+  `0x70a3a30c05b84cf64483f4d79d2c41a01350b1cdbc2b0b87c38a9c1e2a7d6a86`.
+
+Both reached `STATE_CONFIRMED`; nonce advanced `3 -> 5`. Final on-chain balances
+were exactly `26 pUSD`, `0 YES`, and `0 NO`.
 
 **Redeem** (after resolution, winning tokens → pUSD):
 ```python
-# Build calldata for CTF.redeemPositions(collateral, parentCollectionId=0x0, conditionId, indexSets=[1,2])
+# Build redeemPositions(pUSD, 0x0, conditionId, [1,2]) against the routed adapter
 # indexSets=[1,2] redeems both outcomes; only the winner produces payout
 # No amount param — redeems your ENTIRE token balance
 ```

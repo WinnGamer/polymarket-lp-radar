@@ -545,7 +545,7 @@ def main() -> int:
     from .inventory import InventoryCoordinator
     from .ctf import CtfProposalCoordinator
     inventory_coordinator = InventoryCoordinator(store)
-    ctf_coordinator = CtfProposalCoordinator(store)
+    ctf_coordinator = CtfProposalCoordinator(store, neg_risk=args.neg_risk)
     reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
     canceller = ClobCancellationAdapter(client)
     recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())

@@ -215,7 +215,14 @@ Our detector receives this field from `/sampling-markets` but doesn't use it. Mu
 | CTF | `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045` |
 | CTF_EXCHANGE | `0xE111180000d2663C0091e4f400237545B87B996B` |
 | NEG_RISK_EXCHANGE | `0xe2222d279d744050d28e00520010520000310F59` |
-| NEG_RISK_ADAPTER | `0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296` |
+| CTF_COLLATERAL_ADAPTER | `0xAdA100Db00Ca00073811820692005400218FcE1f` |
+| NEG_RISK_CTF_COLLATERAL_ADAPTER | `0xadA2005600Dec949baf300f4C6120000bDB6eAab` |
+| LEGACY_NEG_RISK_ADAPTER (deprecated CLOB v1) | `0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296` |
+
+As of 2026-07-16, pUSD-native split/merge/redeem calls must target the standard
+or neg-risk CTF collateral adapter selected by the market's `neg_risk` flag. The
+legacy adapter is retired for CLOB v2 and scheduled to stop accepting relayer calls
+after 2026-07-17 00:00 UTC.
 
 ---
 

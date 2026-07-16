@@ -16,12 +16,17 @@ PUSD = "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"
 CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 CTF_EXCHANGE = "0xE111180000d2663C0091e4f400237545B87B996B"
 NEG_RISK_EXCHANGE = "0xe2222d279d744050d28e00520010520000310F59"
-NEG_RISK_ADAPTER = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"
+LEGACY_NEG_RISK_ADAPTER = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"
+CTF_COLLATERAL_ADAPTER = "0xAdA100Db00Ca00073811820692005400218FcE1f"
+NEG_RISK_CTF_COLLATERAL_ADAPTER = "0xadA2005600Dec949baf300f4C6120000bDB6eAab"
 ZERO_BYTES32 = bytes(32)
 INDEX_SETS = [1, 2]
 PUSD_DECIMALS = 6
 MAX_UINT256 = 2**256 - 1
-REQUIRED_SPENDERS = (CTF_EXCHANGE, NEG_RISK_ADAPTER, NEG_RISK_EXCHANGE)
+REQUIRED_SPENDERS = (
+    CTF_EXCHANGE, NEG_RISK_EXCHANGE,
+    CTF_COLLATERAL_ADAPTER, NEG_RISK_CTF_COLLATERAL_ADAPTER,
+)
 
 
 @dataclass(frozen=True)
@@ -54,10 +59,14 @@ class ApprovalCheck:
 class CtfProposalCoordinator:
     """Persist dry-run proposals derived from authoritative inventory decisions."""
 
-    def __init__(self, store: Any, *, max_merge_shares: float = 20.0):
+    def __init__(self, store: Any, *, neg_risk: bool,
+                 max_merge_shares: float = 20.0):
         if max_merge_shares <= 0:
             raise ValueError("max_merge_shares must be positive")
+        if not isinstance(neg_risk, bool):
+            raise TypeError("neg_risk routing must be explicit")
         self.store = store
+        self.neg_risk = neg_risk
         self.max_merge_shares = max_merge_shares
 
     def record_for_decision(self, decision: Any) -> CtfProposal | None:
@@ -65,15 +74,34 @@ class CtfProposalCoordinator:
         if decision.action in {"PROPOSE_MERGE",
                                "PROPOSE_PARTIAL_MERGE_AND_REVIEW"}:
             proposal = build_merge_proposal(
-                decision, max_shares=self.max_merge_shares)
+                decision, neg_risk=self.neg_risk,
+                max_shares=self.max_merge_shares)
         elif decision.state == "REDEEM_READY" and decision.action == "PROPOSE_REDEEM":
-            proposal = build_redeem_proposal(decision)
+            proposal = build_redeem_proposal(
+                decision, neg_risk=self.neg_risk)
         if proposal is not None:
             self.store.record_ctf_proposal(proposal)
         return proposal
 
 
-def build_merge_proposal(decision: Any, *, max_shares: float = 20.0) -> CtfProposal:
+def build_split_proposal(condition_id: str, amount_shares: Any, *,
+                         neg_risk: bool,
+                         max_shares: float = 5.0) -> CtfProposal:
+    amount_raw = shares_to_raw(amount_shares, max_shares=max_shares)
+    condition = _condition_bytes(condition_id)
+    data = _calldata(
+        "splitPosition(address,bytes32,bytes32,uint256[],uint256)",
+        ["address", "bytes32", "bytes32", "uint256[]", "uint256"],
+        [to_checksum_address(PUSD), ZERO_BYTES32, condition,
+         INDEX_SETS, amount_raw],
+    )
+    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
+    return _proposal("SPLIT", condition_id, float(amount_shares),
+                     amount_raw, (call,))
+
+
+def build_merge_proposal(decision: Any, *, neg_risk: bool,
+                         max_shares: float = 20.0) -> CtfProposal:
     if decision.action not in {"PROPOSE_MERGE",
                                "PROPOSE_PARTIAL_MERGE_AND_REVIEW"}:
         raise RuntimeError("fail-closed: inventory is not merge-proposable")
@@ -85,12 +113,12 @@ def build_merge_proposal(decision: Any, *, max_shares: float = 20.0) -> CtfPropo
         [to_checksum_address(PUSD), ZERO_BYTES32, condition,
          INDEX_SETS, amount_raw],
     )
-    call = DepositWalletCall(to_checksum_address(CTF), "0", data)
+    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
     return _proposal("MERGE", decision.condition_id, decision.paired_shares,
                      amount_raw, (call,))
 
 
-def build_redeem_proposal(decision: Any) -> CtfProposal:
+def build_redeem_proposal(decision: Any, *, neg_risk: bool) -> CtfProposal:
     if decision.state != "REDEEM_READY" or decision.action != "PROPOSE_REDEEM":
         raise RuntimeError("fail-closed: redemption is not authoritative")
     condition = _condition_bytes(decision.condition_id)
@@ -99,7 +127,7 @@ def build_redeem_proposal(decision: Any) -> CtfProposal:
         ["address", "bytes32", "bytes32", "uint256[]"],
         [to_checksum_address(PUSD), ZERO_BYTES32, condition, INDEX_SETS],
     )
-    call = DepositWalletCall(to_checksum_address(CTF), "0", data)
+    call = DepositWalletCall(_ctf_adapter(neg_risk), "0", data)
     return _proposal("REDEEM", decision.condition_id, None, None, (call,))
 
 
@@ -116,6 +144,23 @@ def build_approval_proposal(condition_id: str) -> CtfProposal:
         calls.append(DepositWalletCall(to_checksum_address(PUSD), "0", erc20))
         calls.append(DepositWalletCall(to_checksum_address(CTF), "0", erc1155))
     return _proposal("APPROVALS", condition_id, None, None, tuple(calls))
+
+
+def build_adapter_approval_proposal(condition_id: str, *,
+                                    neg_risk: bool) -> CtfProposal:
+    """Approve only the current pUSD adapter selected by market routing."""
+    _condition_bytes(condition_id)
+    adapter = _ctf_adapter(neg_risk)
+    erc20 = _calldata("approve(address,uint256)", ["address", "uint256"],
+                      [adapter, MAX_UINT256])
+    erc1155 = _calldata("setApprovalForAll(address,bool)",
+                        ["address", "bool"], [adapter, True])
+    calls = (
+        DepositWalletCall(to_checksum_address(PUSD), "0", erc20),
+        DepositWalletCall(to_checksum_address(CTF), "0", erc1155),
+    )
+    kind = "APPROVE_NEG_RISK_ADAPTER" if neg_risk else "APPROVE_CTF_ADAPTER"
+    return _proposal(kind, condition_id, None, None, calls)
 
 
 def build_collateral_approval_proposal(
@@ -173,6 +218,14 @@ def shares_to_raw(shares: Any, *, max_shares: float = 20.0) -> int:
     if raw != raw.to_integral_value():
         raise ValueError("merge amount exceeds pUSD decimal precision")
     return int(raw)
+
+
+def _ctf_adapter(neg_risk: bool) -> str:
+    if not isinstance(neg_risk, bool):
+        raise TypeError("neg_risk routing must be explicit")
+    return to_checksum_address(
+        NEG_RISK_CTF_COLLATERAL_ADAPTER if neg_risk
+        else CTF_COLLATERAL_ADAPTER)
 
 
 def _condition_bytes(condition_id: str) -> bytes:

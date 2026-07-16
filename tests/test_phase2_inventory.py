@@ -121,7 +121,7 @@ def test_ctf_proposal_is_idempotently_persisted_and_never_executable(store):
 
     proposal = build_merge_proposal(SimpleNamespace(
         condition_id=CONDITION, state="PAIRED", action="PROPOSE_MERGE",
-        paired_shares=5))
+        paired_shares=5), neg_risk=False)
     store.record_ctf_proposal(proposal)
     store.record_ctf_proposal(proposal)
     with store.engine.begin() as conn:
