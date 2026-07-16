@@ -1,0 +1,9 @@
+/var/log/lp-radar-backup.log {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 root adm
+}
