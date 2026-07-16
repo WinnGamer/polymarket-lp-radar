@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
 
@@ -12,7 +13,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -110,6 +111,18 @@ inventory_decisions = Table(
     Column("created_at", Float, nullable=False),
 )
 
+ctf_proposals = Table(
+    "phase2_ctf_proposals", metadata,
+    Column("digest", String(64), primary_key=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("kind", String(32), nullable=False),
+    Column("amount_raw", Numeric(78, 0)),
+    Column("calls", JSON, nullable=False),
+    Column("auto_execute", Boolean, nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -124,7 +137,7 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
-            elif version == 1:
+            elif version in {1, 2}:
                 conn.execute(update(schema_meta).where(
                     schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
@@ -378,6 +391,31 @@ class Phase2Store:
                          "can_resume": decision.can_resume},
                 created_at=time.time(),
             ))
+
+    def record_ctf_proposal(self, proposal: Any) -> None:
+        if proposal.auto_execute is not False:
+            raise RuntimeError("fail-closed: executable CTF proposal rejected")
+        values = {
+            "digest": proposal.digest, "condition_id": proposal.condition_id,
+            "kind": proposal.kind, "amount_raw": proposal.amount_raw,
+            "calls": [asdict(call) for call in proposal.calls],
+            "auto_execute": False, "status": "DRY_RUN",
+            "created_at": time.time(),
+        }
+        with self.engine.begin() as conn:
+            existing = conn.execute(select(ctf_proposals).where(
+                ctf_proposals.c.digest == proposal.digest)).mappings().first()
+            if existing is None:
+                conn.execute(insert(ctf_proposals).values(**values))
+                return
+            for key in ("condition_id", "kind", "amount_raw", "calls",
+                        "auto_execute", "status"):
+                left = existing[key]
+                right = values[key]
+                if key == "amount_raw":
+                    left = None if left is None else int(left)
+                if left != right:
+                    raise RuntimeError("fail-closed: CTF proposal digest collision")
 
     @staticmethod
     def _upsert_position_from_state(conn: Any, condition_id: str, token_id: str,

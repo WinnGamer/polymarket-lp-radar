@@ -378,13 +378,13 @@ UmaCtfAdapter v3.0:    0x157Ce2d672854c848c9b79C49a8Cc6cc89176a49  (oracle for r
 | `REDEEM_READY` | Data API reports the resolved position redeemable | durable `PROPOSE_REDEEM` |
 
 Only `FLAT` may resume quoting. Every decision is stored in
-`phase2_inventory_decisions` (schema v2), including balances, paired/excess shares,
+`phase2_inventory_decisions` (schema v3), including balances, paired/excess shares,
 cost, reason, and `auto_execute=false`. The v1-to-v2 migration is additive. Unknown
 tokens, negative/malformed values, or decision-persistence failure stop fail-closed.
 The live owner database was migrated and a real REST reconciliation returned
 `FLAT` with 0 orders, 0 trades, and 0 positions on 2026-07-16. The same additive
-migration was smoke-tested against an ephemeral PostgreSQL 16 instance: schema v2,
-8 tables, and `phase2_inventory_decisions` present.
+migration was smoke-tested against an ephemeral PostgreSQL 16 instance. Schema v3
+has 9 tables, including `phase2_inventory_decisions` and `phase2_ctf_proposals`.
 
 All outcome tokens are ERC-1155. Every Yes+No pair is backed by exactly $1 pUSD.
 All ops are gasless via the relayer.
@@ -396,6 +396,20 @@ All ops are gasless via the relayer.
 ```
 
 **Merge** (100 Yes + 100 No → $100 pUSD): inverse of split, requires equal amounts of both tokens.
+
+`phase2/ctf.py` builds deterministic Deposit Wallet calldata proposals only:
+
+- merge selector `0x9e7212ad`, amount converted to pUSD's 6-decimal raw units;
+- redeem selector `0x01b7037c`, both index sets `[1,2]`, no amount (entire balance);
+- approval dry-run: ERC-20 `approve` plus ERC-1155 `setApprovalForAll` for the
+  standard exchange, neg-risk adapter, and neg-risk exchange (6 calls total).
+
+Every proposal has `auto_execute=false`, is idempotently stored by SHA-256 digest as
+`DRY_RUN`, and the module deliberately exposes no `RelayClient` or submit method.
+Only authoritative inventory decisions can create merge/redeem proposals. Live
+read-only verification confirmed that the derived Deposit Wallet matches the
+configured wallet and that collateral, YES, and NO allowances are sufficient for
+all three spenders. Actual relayer submission remains a later, separately armed gate.
 
 **Redeem** (after resolution, winning tokens → pUSD):
 ```python

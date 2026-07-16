@@ -7,8 +7,8 @@ from phase2.inventory import (InventoryCoordinator, InventoryPolicy,
                               analyze_inventory_values,
                               analyze_reconciliation, analyze_risk_state)
 from phase2.reconcile import ReconciliationSnapshot
-from phase2.store import (SCHEMA_VERSION, Phase2Store, inventory_decisions,
-                          schema_meta)
+from phase2.store import (SCHEMA_VERSION, Phase2Store, ctf_proposals,
+                          inventory_decisions, schema_meta)
 
 
 CONDITION = "0x" + "a" * 64
@@ -98,14 +98,15 @@ def test_risk_state_and_coordinator_persist_durable_proposal(store):
     assert row["details"]["can_resume"] is False
 
 
-def test_additive_schema_upgrade_from_v1(store):
+@pytest.mark.parametrize("old_version", [1, 2])
+def test_additive_schema_upgrade_from_older_versions(store, old_version):
     with store.engine.begin() as conn:
         conn.execute(update(schema_meta).where(
-            schema_meta.c.id == 1).values(version=1))
+            schema_meta.c.id == 1).values(version=old_version))
     store.create_schema()
     with store.engine.begin() as conn:
         version = conn.execute(select(schema_meta.c.version)).scalar_one()
-    assert version == SCHEMA_VERSION == 2
+    assert version == SCHEMA_VERSION == 3
 
 
 def test_unknown_token_in_risk_state_fails_closed():
@@ -113,3 +114,21 @@ def test_unknown_token_in_risk_state_fails_closed():
     with pytest.raises(RuntimeError, match="unknown token"):
         analyze_risk_state(CONDITION, YES, NO, state,
                            policy=InventoryPolicy())
+
+
+def test_ctf_proposal_is_idempotently_persisted_and_never_executable(store):
+    from phase2.ctf import build_merge_proposal
+
+    proposal = build_merge_proposal(SimpleNamespace(
+        condition_id=CONDITION, state="PAIRED", action="PROPOSE_MERGE",
+        paired_shares=5))
+    store.record_ctf_proposal(proposal)
+    store.record_ctf_proposal(proposal)
+    with store.engine.begin() as conn:
+        rows = conn.execute(select(ctf_proposals)).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "DRY_RUN"
+    assert rows[0]["auto_execute"] is False
+    executable = SimpleNamespace(**{**proposal.__dict__, "auto_execute": True})
+    with pytest.raises(RuntimeError, match="executable"):
+        store.record_ctf_proposal(executable)

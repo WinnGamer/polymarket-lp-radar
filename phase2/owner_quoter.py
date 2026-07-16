@@ -163,7 +163,8 @@ class OwnerQuoteCycle:
                  heartbeat_interval: float = 5.0, ready_timeout: float = 10.0,
                  quote_guard: Any | None = None, reprice_interval: float = 10.0,
                  scoring_buffer: float = 2.0,
-                 inventory_coordinator: Any | None = None):
+                 inventory_coordinator: Any | None = None,
+                 ctf_coordinator: Any | None = None):
         self.gateway = gateway
         self.store = store
         self.recovery = recovery
@@ -178,6 +179,7 @@ class OwnerQuoteCycle:
         self.reprice_interval = reprice_interval
         self.scoring_buffer = scoring_buffer
         self.inventory_coordinator = inventory_coordinator
+        self.ctf_coordinator = ctf_coordinator
         if reprice_interval <= 0 or scoring_buffer < 0:
             raise ValueError("invalid quote-monitor timing")
 
@@ -199,6 +201,9 @@ class OwnerQuoteCycle:
                         self.inventory_coordinator.record_state,
                         plan.condition_id, plan.legs[0].token_id,
                         plan.legs[1].token_id, state)
+                    if self.ctf_coordinator is not None:
+                        await asyncio.to_thread(
+                            self.ctf_coordinator.record_for_decision, decision)
                     inventory_state = decision.state
                 except Exception:
                     return CycleResult("KILL_INVENTORY_PERSISTENCE_FAILED",
@@ -408,6 +413,9 @@ class OwnerQuoteCycle:
                         plan.condition_id, plan.legs[0].token_id,
                         plan.legs[1].token_id, source_state,
                         resolved=market_state.resolved)
+                    if self.ctf_coordinator is not None:
+                        await asyncio.to_thread(
+                            self.ctf_coordinator.record_for_decision, decision)
                     inventory_state = decision.state
                     if safe_cleanup and not decision.can_resume:
                         action = "KILL_INVENTORY_RESUME_MISMATCH"
@@ -535,7 +543,9 @@ def main() -> int:
     store = Phase2Store(args.database_url)
     store.create_schema()
     from .inventory import InventoryCoordinator
+    from .ctf import CtfProposalCoordinator
     inventory_coordinator = InventoryCoordinator(store)
+    ctf_coordinator = CtfProposalCoordinator(store)
     reconciler = RestReconciler(client, spike.deposit_wallet, (plan.condition_id,))
     canceller = ClobCancellationAdapter(client)
     recovery = RecoveryController(reconciler, store, canceller, RecoveryPolicy())
@@ -546,6 +556,7 @@ def main() -> int:
         market_ws=MarketWSClient(), user_ws=UserWSClient(), credentials=credentials,
         quote_guard=plan_source, reprice_interval=args.reprice_interval,
         inventory_coordinator=inventory_coordinator,
+        ctf_coordinator=ctf_coordinator,
     )
     try:
         if args.mode == "session":

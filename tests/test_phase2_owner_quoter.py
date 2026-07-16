@@ -380,6 +380,15 @@ async def test_existing_inventory_is_classified_before_any_new_post():
             assert state.shares_by_token == {"1": 5}
             return type("Decision", (), {"state": "ONE_SIDED_YES"})()
 
+    class CtfCoordinator:
+        called = False
+
+        def record_for_decision(self, decision):
+            assert decision.state == "ONE_SIDED_YES"
+            self.called = True
+
+    ctf = CtfCoordinator()
+
     sequence = []
     runner = OwnerQuoteCycle(
         gateway=Gateway(sequence), store=Store(sequence),
@@ -387,9 +396,11 @@ async def test_existing_inventory_is_classified_before_any_new_post():
         heartbeat_client=Heartbeat(), market_ws=WS(), user_ws=WS(),
         credentials=UserCredentials("key", "secret", "pass"),
         inventory_coordinator=Coordinator(),
+        ctf_coordinator=ctf,
     )
     result = await runner.run(PLAN, {"YES": .01, "NO": .01}, .1)
     assert result.action == "PULL_RECONCILED_POSITION"
     assert result.inventory_state == "ONE_SIDED_YES"
     assert result.posted == 0
     assert "post" not in sequence
+    assert ctf.called is True
