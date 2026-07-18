@@ -1,10 +1,15 @@
-"""One-shot, exact-digest Turnkey withdrawal from a POLY_1271 wallet."""
+"""One-shot Turnkey withdrawal from a POLY_1271 deposit wallet."""
 from __future__ import annotations
 
 import argparse
 import os
+import time
 
-from eth_account.messages import _hash_eip191_message, encode_defunct
+from eth_account.messages import (
+    _hash_eip191_message,
+    encode_defunct,
+    encode_typed_data,
+)
 
 from .turnkey_signer import TurnkeyApiClient, TurnkeySignerConfig
 
@@ -53,6 +58,14 @@ class ExactTurnkeyRelayerSigner:
             raise RuntimeError("fail-closed: relayer digest changed after approval")
         return self.api.sign_digest(digest)
 
+    def sign_typed_data(self, typed_data: dict) -> str:
+        """Sign a DepositWallet Batch EIP-712 payload through Turnkey."""
+        digest = _hash_eip191_message(
+            encode_typed_data(full_message=typed_data)).hex()
+        if self.api is None:
+            raise _PreparedDigest(digest)
+        return self.api.sign_digest(digest)
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -64,7 +77,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     from py_builder_relayer_client.client import RelayClient, RelayerTxType
-    from py_builder_relayer_client.models import Transaction
+    from py_builder_relayer_client.models import (
+        DepositWalletCall,
+        TransactionType,
+    )
     from py_builder_signing_sdk.config import BuilderConfig
     from py_builder_signing_sdk.sdk_types import BuilderApiKeyCreds
 
@@ -103,12 +119,21 @@ def main() -> int:
         137, builder_config=builder, relay_tx_type=RelayerTxType.PROXY,
         rpc_url=os.getenv("PHASE2_RPC_URL", "https://polygon.drpc.org"))
     relayer.signer = signer
-    transaction = Transaction(
-        to=os.getenv("PHASE2_PUSD_ADDRESS",
-                     "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"),
+    wallet = _address(config.deposit_wallet, "deposit wallet")
+    derived = relayer.get_expected_deposit_wallet()
+    if derived.lower() != wallet.lower():
+        raise RuntimeError(
+            "fail-closed: configured deposit wallet does not match owner")
+    nonce = str(relayer.get_nonce(
+        signer.address(), TransactionType.WALLET.value)["nonce"])
+    call = DepositWalletCall(
+        target=os.getenv("PHASE2_PUSD_ADDRESS",
+                         "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"),
         data=transfer_calldata(args.bridge_address, args.amount_raw), value="0")
     try:
-        response = relayer.execute([transaction], metadata="pUSD bridge withdrawal")
+        response = relayer.execute_deposit_wallet_batch(
+            calls=[call], wallet_address=wallet, nonce=nonce,
+            deadline=str(int(time.time()) + 600))
     except _PreparedDigest as prepared:
         print(f"withdraw_digest={prepared.digest}")
         return 0
