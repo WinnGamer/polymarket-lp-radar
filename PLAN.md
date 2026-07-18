@@ -384,6 +384,28 @@ Free делает то же сканирование, но вместо пост
 > на отдельном малом кошельке; пользовательская Phase 2 остаётся закрытой до
 > проверки session signer, его scope и отзыва.
 
+> **ИТОГ ПРОВЕРКИ КОНТРАКТА (2026-07-18):** deployed Deposit Wallet действительно
+> поддерживает session signer со сроком действия и отзывом, но не ограничивает его
+> ордерами, рынками, token ID, ценой, размером или лимитом расходов. Активный session
+> signer может подписать произвольный внешний вызов Deposit Wallet, в том числе
+> `pUSD.transfer` и transfer методов CTF. Он не может вызвать сам Deposit Wallet и
+> поэтому не может назначить нового signer, сменить owner или обновить кошелёк, но
+> владение его приватным ключом всё равно является временным custodial-контролем над
+> всем балансом Deposit Wallet. Builder code, Builder/Relayer credentials и CLOB L2
+> credentials этого не исправляют и не заменяют EIP-712 signer нового ордера.
+>
+> Допустимые модели до отдельного решения владельца проекта:
+> 1. self-hosted remote policy signer у пользователя — предпочтительный non-custodial;
+> 2. конечные наборы точных pre-signed orders — безопаснее, но с ограниченным repricing;
+> 3. hosted time-limited session signer — только после явного принятия custodial-риска,
+>    с отдельным малым кошельком на пользователя, коротким TTL, лимитом баланса,
+>    отзывом, изоляцией ключей, incident response и legal review.
+>
+> До выбора и тестирования одной модели пользовательская Phase 2 закрыта. Разрешён
+> только owner-only контур на отдельном малом кошельке.
+
+### Исторический «Вариант Б» — опровергнут, не реализовывать
+
 Юзер создаёт на сайте Polymarket (Builders tab) отдельные CLOB API credentials (key/secret/passphrase) и вводит их в бота. Это НЕ приватный ключ кошелька.
 
 **Подтверждено живым UI (2026-07-08, тестовый аккаунт — детали в `PAID_PHASE.md` §"Onboarding — confirmed live"):** онбординг = Settings → Builders → Create Builder Profile (любое имя, мгновенно) → API keys → Create New → модалка «Enable Trading» с 3 разовыми подписями кошельком юзера (Deploy Wallet → «Sign a message to generate your API keys» → Approve Tokens) → появляются key/secret/passphrase. Апрув — один раз и сразу на все рынки (общий CTF-контракт), не по каждому новому рынку отдельно. Ничего из этого не касается нашего сервера.

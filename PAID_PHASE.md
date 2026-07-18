@@ -650,7 +650,54 @@ creds = temp.create_or_derive_api_key()  # idempotent for default nonce
 
 ---
 
-## Key model — DECIDED (Вариант Б, CLOB API keys)
+## Key model — REOPENED (session signer is not order-only)
+
+> **SECURITY CORRECTION 2026-07-18:** the earlier Variant B text below is
+> historical and MUST NOT be implemented. L2 CLOB credentials authenticate API
+> requests but cannot create a new order signature. The Deposit Wallet session
+> signer discovered in the deployed contract is time-limited and revocable, but
+> it is not scoped to orders, markets, token IDs, prices, sizes, or spend limits.
+
+The deployed Deposit Wallet ABI and verified implementation expose
+`authorizeSessionSigner(address,uint256)`, `revokeSessionSigner(address)`,
+`revokeSessionSignerEmergency(address)`, and
+`sessionSignerAuthorizedUntil(address)`. An owner-signed wallet self-call grants
+or normally revokes a signer; authorization expires at `validUntil`. A session
+signer cannot call the Deposit Wallet itself, so it cannot authorize another
+signer, transfer ownership, or upgrade the wallet. Emergency owner revocation is
+also available after the wallet pause/timelock path.
+
+That self-call restriction is **not a funds policy**. An authorized session signer
+may sign a Deposit Wallet `Batch` containing arbitrary external target calls. It
+can therefore call pUSD `transfer` or CTF transfer methods directly and move wallet
+assets while its grant is active. The same key can also sign wrapped POLY_1271 CLOB
+orders. Possession of the session private key must consequently be treated as
+temporary custodial control over the entire Deposit Wallet balance, not as an
+order-only permission.
+
+Builder code is only public order attribution. Builder/Relayer credentials only
+authenticate builder/relayer requests. CLOB key/secret/passphrase only provide L2
+HMAC authentication. None of those three replaces the EIP-712 order signer.
+
+Allowed next architectures, pending an explicit owner decision:
+
+1. **Self-hosted remote signer (preferred non-custodial):** each user runs their
+   own policy signer continuously; our server sends bounded unsigned intents and
+   never receives a private/session key.
+2. **Finite pre-signed order bundles:** the user signs exact token/price/size/
+   expiry orders client-side; our server may only post/cancel those payloads.
+   Repricing flexibility is limited and aggregate wallet exposure still needs a
+   dedicated low-balance wallet.
+3. **Hosted time-limited session signer:** fully autonomous, but custodial during
+   the grant. This requires explicit owner approval plus per-user isolated wallets,
+   strict balance caps, short expiry, independent key custody/policy enforcement,
+   revocation UX, incident response, and legal review. It is not authorized yet.
+
+Until one architecture is explicitly selected and tested, user Phase 2 remains
+disabled. Owner-only testing on the isolated 26 pUSD wallet remains the only live
+signing path.
+
+### Historical Variant B — invalidated
 
 The user's **private key never reaches our server**. The whole quoter cycle
 (place / cancel / reposition orders 24/7) runs on L2 API keys alone. The private
