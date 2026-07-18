@@ -16,6 +16,7 @@ from phase2.turnkey_signer import (
     TurnkeySignerConfig,
     TurnkeyOrderBuilder,
     assert_safe_binding,
+    build_clob_auth_typed_data,
     build_deposit_wallet_typed_data,
 )
 
@@ -181,6 +182,53 @@ def test_safe_remote_signature_matches_standard_eip712(tmp_path):
         config(tmp_path, owner=owner, wallet=SAFE, wallet_kind="safe"),
         LocalEip712Api()).sign_order(value)
     assert actual == "0x" + expected.signature.hex()
+
+
+def test_clob_auth_is_policy_visible_and_matches_sdk_signature(tmp_path):
+    import time
+
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+    from py_clob_client_v2.headers.headers import sign_clob_auth_message
+    from py_clob_client_v2.signer import Signer
+
+    owner_key = "0x" + "0" * 63 + "2"
+    owner = Account.from_key(owner_key).address
+    timestamp = int(time.time())
+    payload = build_clob_auth_typed_data(
+        address=owner, timestamp=timestamp, nonce=0)
+    assert payload["primaryType"] == "ClobAuth"
+    assert payload["domain"] == {
+        "name": "ClobAuthDomain", "version": "1", "chainId": 137}
+    assert payload["message"]["address"] == owner
+    assert payload["message"]["nonce"] == 0
+
+    expected = sign_clob_auth_message(Signer(owner_key, 137), timestamp, 0)
+    actual = Account.sign_message(
+        encode_typed_data(full_message=payload), private_key=owner_key)
+    assert "0x" + actual.signature.hex() == expected
+
+
+def test_safe_clob_auth_uses_turnkey_typed_payload(tmp_path):
+    import time
+
+    api = FakeApi()
+    cfg = config(tmp_path, wallet=SAFE, wallet_kind="safe")
+    signature = TurnkeySafeSigner(cfg, api).sign_clob_auth(
+        timestamp=int(time.time()), nonce=0)
+    assert signature == "0x" + "11" * 64 + "1b"
+    assert api.payload["primaryType"] == "ClobAuth"
+    assert api.payload["message"]["address"] == OWNER
+
+
+def test_clob_auth_rejects_nonzero_nonce_and_stale_time():
+    import time
+
+    with pytest.raises(ValueError, match="nonce 0"):
+        build_clob_auth_typed_data(
+            address=OWNER, timestamp=int(time.time()), nonce=1)
+    with pytest.raises(ValueError, match="five-minute"):
+        build_clob_auth_typed_data(address=OWNER, timestamp=1, nonce=0)
 
 
 @pytest.mark.parametrize("mutation", [

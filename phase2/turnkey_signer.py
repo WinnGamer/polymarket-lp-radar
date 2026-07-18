@@ -47,6 +47,18 @@ ORDER_FIELDS = (
     {"name": "metadata", "type": "bytes32"},
     {"name": "builder", "type": "bytes32"},
 )
+CLOB_AUTH_DOMAIN = (
+    {"name": "name", "type": "string"},
+    {"name": "version", "type": "string"},
+    {"name": "chainId", "type": "uint256"},
+)
+CLOB_AUTH_FIELDS = (
+    {"name": "address", "type": "address"},
+    {"name": "timestamp", "type": "string"},
+    {"name": "nonce", "type": "uint256"},
+    {"name": "message", "type": "string"},
+)
+CLOB_AUTH_MESSAGE = "This message attests that I control the given wallet"
 TYPED_DATA_SIGN_FIELDS = (
     {"name": "contents", "type": "Order"},
     {"name": "name", "type": "string"},
@@ -270,6 +282,38 @@ def _turnkey_order_payload(order_typed_data: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def build_clob_auth_typed_data(*, address: str, timestamp: int,
+                               nonce: int = 0) -> dict[str, Any]:
+    """Build the policy-visible EIP-712 payload used for L1 CLOB auth."""
+    from eth_utils import is_address
+
+    now = int(time.time())
+    if not is_address(address):
+        raise ValueError("invalid CLOB auth signer address")
+    if nonce != 0:
+        raise ValueError("CLOB credential bootstrap is locked to nonce 0")
+    if abs(int(timestamp) - now) > 300:
+        raise ValueError("CLOB server timestamp is outside the five-minute window")
+    return {
+        "primaryType": "ClobAuth",
+        "types": {
+            "EIP712Domain": list(CLOB_AUTH_DOMAIN),
+            "ClobAuth": list(CLOB_AUTH_FIELDS),
+        },
+        "domain": {
+            "name": "ClobAuthDomain",
+            "version": "1",
+            "chainId": CHAIN_ID,
+        },
+        "message": {
+            "address": address,
+            "timestamp": str(int(timestamp)),
+            "nonce": nonce,
+            "message": CLOB_AUTH_MESSAGE,
+        },
+    }
+
+
 def _valid_order(typed_data: dict[str, Any], *, maker: str, signer: str,
                  signature_type: int, max_order_raw: int) -> bool:
     domain = typed_data.get("domain") or {}
@@ -425,6 +469,12 @@ class TurnkeySafeSigner:
                 max_order_raw=self.config.max_order_raw):
             raise RuntimeError("fail-closed: order is outside the Turnkey LP policy")
         return self.api.sign_eip712(_turnkey_order_payload(typed_data))
+
+    def sign_clob_auth(self, *, timestamp: int, nonce: int = 0) -> str:
+        """Sign one narrowly validated L1 auth payload for L2 credentials."""
+        payload = build_clob_auth_typed_data(
+            address=self.config.owner_eoa, timestamp=timestamp, nonce=nonce)
+        return self.api.sign_eip712(payload)
 
 
 class TurnkeyOrderBuilder:
