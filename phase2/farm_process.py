@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -78,6 +79,26 @@ class Process(Protocol):
 
 MetricsSource = Callable[[str], Awaitable[FarmMetrics]]
 Spawner = Callable[..., Awaitable[Process]]
+
+
+def _reported_quoter_result(output: bytes) -> tuple[str, bool]:
+    """Read the final non-secret session result printed by owner_quoter.
+
+    The child emits a single JSON object after its cleanup/reconciliation path.
+    Keeping its action code in the owner status turns a generic fail-closed exit
+    into an actionable reason without exposing credentials or signed orders.
+    """
+    for line in reversed(output.decode("utf-8", "replace").splitlines()):
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and value.get("safe_cleanup") is True:
+            return (value["action"] if isinstance(value.get("action"), str)
+                    else ""), True
+        if isinstance(value, dict) and isinstance(value.get("action"), str):
+            return value["action"], False
+    return "", False
 
 
 class OwnerFarmController:
@@ -195,11 +216,15 @@ class OwnerFarmController:
                     self._signal(process)
                     break
             output, _ = await communicate
-            tail = output.decode("utf-8", "replace")[-2000:]
-            clean = (process.returncode == 0 and
-                     '"safe_cleanup":true' in tail.lower())
+            reported_action, reported_safe = _reported_quoter_result(output)
+            clean = process.returncode == 0 and reported_safe
             reason = self._stop_reason or (
-                "session ended cleanly" if clean else "quoter exited fail-closed")
+                "session ended cleanly" if clean else
+                (reported_action or "quoter exited fail-closed"))
+            if not clean:
+                # Never log the child output: SDKs may include request context.
+                # The action code is sufficient for diagnostics and Telegram.
+                print(f"owner quoter failed: {reason}")
             self._status = replace(
                 self._status, state="PAUSED" if clean else "ERROR",
                 reason=reason, pid=0)

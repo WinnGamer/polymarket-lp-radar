@@ -4,7 +4,7 @@ import signal
 import pytest
 
 from phase2.farm_process import (
-    FarmMetrics, FarmSpec, OwnerFarmController,
+    FarmMetrics, FarmSpec, OwnerFarmController, _reported_quoter_result,
 )
 
 
@@ -95,3 +95,11 @@ async def test_start_fails_closed_below_profit_floor():
     controller = OwnerFarmController(metrics)
     with pytest.raises(RuntimeError, match="rating too low"):
         await controller.start(SPEC)
+
+
+def test_reads_final_safe_cleanup_action_without_exposing_child_output():
+    action, safe = _reported_quoter_result(
+        b"traceback line\n{\"action\":\"KILL_MARKET_WS_RECONNECT\","
+        b"\"safe_cleanup\":false}\n")
+    assert action == "KILL_MARKET_WS_RECONNECT"
+    assert safe is False
