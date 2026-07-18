@@ -5,7 +5,7 @@ from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
                      _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
-                     _scan_actions_kb, _enrich_head, _paid_kb, _farmable,
+                     _scan_actions_kb, _board_actions_kb, _enrich_head, _paid_kb, _farmable,
                      DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
@@ -319,6 +319,10 @@ class TestKeyboards:
                               filters=Filters(max_min_shares=200, min_rating=52))
         assert any(button.callback_data == "paid:select:1"
                    for row in kb.inline_keyboard for button in row)
+        board = _board_actions_kb([opp], paid_owner=True,
+                                  filters=Filters(max_min_shares=200, min_rating=52))
+        assert any(button.callback_data == "paid:select:1"
+                   for row in board.inline_keyboard for button in row)
 
     def test_enrich_head_scales_with_top_n(self):
         assert _enrich_head(5) == DEDUPE_HEAD          # small N keeps the floor

@@ -642,13 +642,18 @@ def _scan_actions_kb(opps: list[Opportunity] | None = None, *,
     return InlineKeyboardMarkup(rows)
 
 
-def _board_actions_kb() -> InlineKeyboardMarkup:
-    """A single dismiss button under the alert board — lets the user clear a
-    notification they're done with without cluttering it with a control panel
-    (use /menu, /scan, /filters for controls)."""
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("🗑 Delete", callback_data="board:del"),
-    ]])
+def _board_actions_kb(opps: list[Opportunity] | None = None, *,
+                      paid_owner: bool = False, filters=None) -> InlineKeyboardMarkup:
+    """Keep alert boards minimal, with direct owner-only farm selection."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if paid_owner and opps and filters is not None:
+        buttons = [InlineKeyboardButton(
+            f"Farm #{idx}", callback_data=f"paid:select:{idx}")
+            for idx, opp in enumerate(opps, 1) if _farmable(opp, filters)]
+        for offset in range(0, len(buttons), 3):
+            rows.append(buttons[offset:offset + 3])
+    rows.append([InlineKeyboardButton("🗑 Delete", callback_data="board:del")])
+    return InlineKeyboardMarkup(rows)
 
 
 async def _safe_edit(message, text: str, kb: InlineKeyboardMarkup | None) -> None:
@@ -1538,7 +1543,8 @@ def _board_sig(opps: list[Opportunity]) -> str:
 
 
 async def _post_board(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
-                      msg_id: int | None, body: str, *, repost: bool) -> int | None:
+                      msg_id: int | None, body: str, *, repost: bool,
+                      board: list[Opportunity] | None = None, filters=None) -> int | None:
     """Render the board for a user and return its message id (None on Forbidden).
 
     repost=True  → a genuinely new opportunity: drop the old board and send a
@@ -1547,8 +1553,12 @@ async def _post_board(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
                    message, no ping, panel stays put). Falls back to sending a
                    new message if the old one can't be edited (deleted by user).
     """
-    kw = dict(parse_mode=ParseMode.HTML, disable_web_page_preview=True,
-              reply_markup=_board_actions_kb())
+    kw = dict(
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=_board_actions_kb(
+            board, paid_owner=_is_paid_owner(chat_id), filters=filters),
+    )
     try:
         if not repost and msg_id is not None:
             try:
@@ -1627,6 +1637,10 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             # reset the timer so we re-check after the user's interval.
             await db.set_alert_state(chat_id, msg_id, now, last_sig)
             continue
+        if _is_paid_owner(chat_id):
+            ctx.application.bot_data.setdefault("phase2_candidates", {})[chat_id] = {
+                str(idx): opp for idx, opp in enumerate(board, 1)
+            }
         # A genuinely new (or pool-moved / cooldown-elapsed) market warrants a
         # real ping; a plain refresh of the same set does not. One batched
         # lookup for the whole board instead of a query per market.
@@ -1637,10 +1651,12 @@ async def alert_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if news:
             await db.mark_alerted_many(chat_id, items)
             body = _opps_message(board, "🚨 <b>New LP opportunities</b>")
-            new_id = await _post_board(ctx, chat_id, msg_id, body, repost=True)
+            new_id = await _post_board(
+                ctx, chat_id, msg_id, body, repost=True, board=board, filters=f)
         elif sig != last_sig or msg_id is None:
             body = _opps_message(board, "📡 <b>LP board</b>")
-            new_id = await _post_board(ctx, chat_id, msg_id, body, repost=False)
+            new_id = await _post_board(
+                ctx, chat_id, msg_id, body, repost=False, board=board, filters=f)
         else:
             new_id = msg_id  # unchanged — no edit needed
         await db.set_alert_state(chat_id, new_id, now, sig)
