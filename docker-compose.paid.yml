@@ -33,8 +33,8 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - /home/lpradar/.config/turnkey/keys/helsinki-production.public:/run/secrets/turnkey-api.public:ro
-      - /home/lpradar/.config/turnkey/keys/helsinki-production.private:/run/secrets/turnkey-api.private:ro
+      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.public:/run/secrets/turnkey-api.public:ro
+      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.private:/run/secrets/turnkey-api.private:ro
     read_only: true
     tmpfs:
       - /tmp
