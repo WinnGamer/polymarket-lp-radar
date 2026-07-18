@@ -282,6 +282,17 @@ class Polymarket:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    async def clob_market(self, condition_id: str) -> dict[str, Any]:
+        """Return one live public CLOB market definition (read-only)."""
+        if (not condition_id.startswith("0x") or len(condition_id) != 66):
+            raise ValueError("invalid condition_id")
+        response = await self._get(f"{config.CLOB}/markets/{condition_id}")
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("malformed CLOB market response")
+        return payload
+
     async def _get(self, url: str, params: dict[str, Any] | None = None,
                    attempts: int = 3) -> httpx.Response:
         """GET with light exponential backoff on transient failures.

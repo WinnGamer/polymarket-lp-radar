@@ -1,0 +1,97 @@
+import asyncio
+import signal
+
+import pytest
+
+from phase2.farm_process import (
+    FarmMetrics, FarmSpec, OwnerFarmController,
+)
+
+
+SPEC = FarmSpec(
+    condition_id="0x" + "11" * 32,
+    yes_token_id="1", no_token_id="2", question="test market",
+    size=20, max_capital_usd=20,
+)
+
+
+class Process:
+    def __init__(self, output=b'{"safe_cleanup":true}'):
+        self.pid = 42
+        self.returncode = None
+        self.output = output
+        self.done = asyncio.Event()
+        self.signals = []
+
+    async def communicate(self):
+        await self.done.wait()
+        return self.output, b""
+
+    def send_signal(self, value):
+        self.signals.append(value)
+        self.returncode = 0
+        self.done.set()
+
+    def kill(self):
+        self.returncode = -9
+        self.done.set()
+
+
+@pytest.mark.asyncio
+async def test_operator_stop_signals_quoter_and_requires_clean_cleanup():
+    process = Process()
+    calls = []
+
+    async def spawn(*args, **kwargs):
+        calls.append((args, kwargs))
+        return process
+
+    async def metrics(_condition):
+        return FarmMetrics(True, 60, 3)
+
+    controller = OwnerFarmController(
+        metrics, check_interval_sec=.01, spawner=spawn)
+    status = await controller.start(SPEC)
+    assert status.state == "RUNNING"
+    assert "I_ACCEPT_REAL_MONEY_RISK" not in calls[0][0]
+    assert calls[0][1]["env"]["PHASE2_LIVE_CONFIRMATION"]
+    status = await controller.stop()
+    assert process.signals == [signal.SIGINT]
+    assert status.state == "PAUSED"
+
+
+@pytest.mark.asyncio
+async def test_two_bad_profitability_checks_stop_farm():
+    process = Process()
+    values = [
+        FarmMetrics(True, 60, 3),
+        FarmMetrics(False, 40, .5, "below average"),
+        FarmMetrics(False, 40, .5, "below average"),
+    ]
+
+    async def metrics(_condition):
+        return values.pop(0) if values else FarmMetrics(False, 0, 0)
+
+    async def spawn(*_args, **_kwargs):
+        return process
+
+    controller = OwnerFarmController(
+        metrics, check_interval_sec=.001, bad_checks_to_stop=2,
+        spawner=spawn)
+    await controller.start(SPEC)
+    for _ in range(100):
+        if controller.status().state == "PAUSED":
+            break
+        await asyncio.sleep(.002)
+    assert controller.status().state == "PAUSED"
+    assert controller.status().reason == "below average"
+
+
+@pytest.mark.asyncio
+async def test_start_fails_closed_below_profit_floor():
+    async def metrics(_condition):
+        return FarmMetrics(True, 51, 10, "rating too low")
+
+    controller = OwnerFarmController(metrics)
+    with pytest.raises(RuntimeError, match="rating too low"):
+        await controller.start(SPEC)

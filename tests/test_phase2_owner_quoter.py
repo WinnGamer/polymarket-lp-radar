@@ -313,7 +313,7 @@ async def test_session_requotes_only_after_clean_reprice():
                 CycleResult("HOLD_SCORING", 2, 2, True, 2),
             ]
 
-        async def run(self, _plan, _ticks, _remaining):
+        async def run(self, _plan, _ticks, _remaining, **_kwargs):
             return self.results.pop(0)
 
     source = Source()
@@ -338,7 +338,7 @@ async def test_session_never_requotes_after_fill_signal():
             return PLAN, {"YES": .01, "NO": .01}
 
     class FilledCycle:
-        async def run(self, _plan, _ticks, _remaining):
+        async def run(self, _plan, _ticks, _remaining, **_kwargs):
             return CycleResult("PULL_CONFIRMED_FILL", 2, 2, False, 0)
 
     source = Source()
@@ -357,7 +357,7 @@ async def test_session_stops_at_hard_reprice_cycle_limit():
             return PLAN, {"YES": .01, "NO": .01}
 
     class AlwaysReprice:
-        async def run(self, _plan, _ticks, _remaining):
+        async def run(self, _plan, _ticks, _remaining, **_kwargs):
             return CycleResult("PULL_REPRICE", 2, 2, True, 0)
 
     result = await OwnerQuoteSession(
@@ -366,6 +366,36 @@ async def test_session_stops_at_hard_reprice_cycle_limit():
     assert result.action == "KILL_SESSION_REPRICE_LIMIT"
     assert result.cycles == 2
     assert result.safe_cleanup is True
+
+
+@pytest.mark.asyncio
+async def test_operator_stop_cancels_and_reconciles_live_pair():
+    sequence = []
+    external = asyncio.Event()
+    runner = cycle(gateway=Gateway(sequence), store=Store(sequence))
+    task = asyncio.create_task(runner.run(
+        PLAN, {"YES": .01, "NO": .01}, 1, external_stop=external))
+    while "post" not in sequence:
+        await asyncio.sleep(.001)
+    external.set()
+    result = await task
+    assert result.action == "PULL_OPERATOR_STOP"
+    assert result.canceled_requested == 2
+    assert result.safe_cleanup is True
+
+
+@pytest.mark.asyncio
+async def test_operator_stop_before_ready_never_signs_or_posts():
+    sequence = []
+    external = asyncio.Event()
+    external.set()
+    result = await cycle(
+        gateway=Gateway(sequence), store=Store(sequence),
+    ).run(PLAN, {"YES": .01, "NO": .01}, .1, external_stop=external)
+    assert result.action == "PULL_OPERATOR_STOP"
+    assert result.safe_cleanup is True
+    assert "prepare" not in sequence
+    assert "post" not in sequence
 
 
 @pytest.mark.asyncio

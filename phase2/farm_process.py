@@ -1,0 +1,238 @@
+"""Owner-only Telegram process controller for the live Phase 2 quoter."""
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import sys
+from dataclasses import dataclass, replace
+from typing import Awaitable, Callable, Protocol
+
+
+@dataclass(frozen=True)
+class FarmSpec:
+    condition_id: str
+    yes_token_id: str
+    no_token_id: str
+    question: str
+    size: float
+    max_capital_usd: float
+    neg_risk: bool = False
+    min_rating: float = 52.0
+    min_expected_daily: float = 1.0
+    session_sec: float = 86_400.0
+    max_cycles: int = 10
+
+    def validate(self) -> None:
+        if not self.condition_id.startswith("0x") or len(self.condition_id) != 66:
+            raise ValueError("invalid farm condition_id")
+        if (not self.yes_token_id.isdigit() or
+                not self.no_token_id.isdigit() or
+                self.yes_token_id == self.no_token_id):
+            raise ValueError("invalid farm token IDs")
+        if not 0 < self.size <= 20:
+            raise ValueError("farm size must be in (0, 20]")
+        if not 0 < self.max_capital_usd <= 20:
+            raise ValueError("farm capital cap must be in (0, 20]")
+        if self.min_rating < 0 or self.min_expected_daily < 1:
+            raise ValueError("invalid profitability floor")
+        if self.session_sec <= 0 or not 1 <= self.max_cycles <= 10:
+            raise ValueError("invalid farm session limits")
+
+
+@dataclass(frozen=True)
+class FarmMetrics:
+    eligible: bool
+    rating: float
+    expected_daily: float
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class FarmStatus:
+    state: str = "PAUSED"
+    condition_id: str = ""
+    question: str = ""
+    rating: float = 0.0
+    expected_daily: float = 0.0
+    reason: str = ""
+    pid: int = 0
+
+    @property
+    def active(self) -> bool:
+        return self.state in {"STARTING", "RUNNING", "STOPPING"}
+
+
+class Process(Protocol):
+    pid: int
+    returncode: int | None
+
+    async def communicate(self) -> tuple[bytes, bytes]: ...
+    def send_signal(self, sig: signal.Signals) -> None: ...
+    def kill(self) -> None: ...
+
+
+MetricsSource = Callable[[str], Awaitable[FarmMetrics]]
+Spawner = Callable[..., Awaitable[Process]]
+
+
+class OwnerFarmController:
+    """Run one isolated quoter and stop it when economics cease to qualify."""
+
+    def __init__(self, metrics: MetricsSource, *,
+                 check_interval_sec: float = 60.0,
+                 bad_checks_to_stop: int = 2,
+                 cleanup_timeout_sec: float = 75.0,
+                 spawner: Spawner = asyncio.create_subprocess_exec):
+        if check_interval_sec <= 0 or bad_checks_to_stop < 1:
+            raise ValueError("invalid farm monitor policy")
+        self.metrics = metrics
+        self.check_interval_sec = check_interval_sec
+        self.bad_checks_to_stop = bad_checks_to_stop
+        self.cleanup_timeout_sec = cleanup_timeout_sec
+        self.spawner = spawner
+        self._status = FarmStatus()
+        self._process: Process | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._stop_reason = ""
+        self._lock = asyncio.Lock()
+
+    def status(self) -> FarmStatus:
+        return self._status
+
+    async def preflight(self, spec: FarmSpec) -> str:
+        spec.validate()
+        proc = await self.spawner(
+            *self._command(spec, live=False),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        output, _ = await proc.communicate()
+        text = output.decode("utf-8", "replace")[-2000:]
+        if proc.returncode != 0 or "READY_NO_SIGNING" not in text:
+            raise RuntimeError("farm paper preflight failed")
+        return text
+
+    async def start(self, spec: FarmSpec) -> FarmStatus:
+        spec.validate()
+        async with self._lock:
+            if self._task is not None and not self._task.done():
+                raise RuntimeError("a farm session is already active")
+            first = await self.metrics(spec.condition_id)
+            self._assert_profitable(spec, first)
+            env = os.environ.copy()
+            env["PHASE2_LIVE_CONFIRMATION"] = "I_ACCEPT_REAL_MONEY_RISK"
+            env["PHASE2_AUTOMATION_CONFIRMATION"] = "I_ACCEPT_AUTOMATED_QUOTING"
+            self._status = FarmStatus(
+                "STARTING", spec.condition_id, spec.question,
+                first.rating, first.expected_daily, "starting")
+            self._process = await self.spawner(
+                *self._command(spec, live=True), env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            self._status = replace(
+                self._status, state="RUNNING", reason="profitability OK",
+                pid=int(getattr(self._process, "pid", 0) or 0))
+            self._stop_reason = ""
+            self._task = asyncio.create_task(
+                self._watch(spec, self._process), name="owner-farm-process")
+            return self._status
+
+    async def stop(self, reason: str = "operator stop") -> FarmStatus:
+        async with self._lock:
+            process = self._process
+            task = self._task
+            if process is None or task is None or task.done():
+                return self._status
+            self._stop_reason = reason
+            self._status = replace(
+                self._status, state="STOPPING", reason=reason)
+            self._signal(process)
+        try:
+            await asyncio.wait_for(asyncio.shield(task), self.cleanup_timeout_sec)
+        except asyncio.TimeoutError:
+            process.kill()
+            await task
+        return self._status
+
+    async def wait(self) -> FarmStatus:
+        """Wait for the current session to finish without cancelling it."""
+        task = self._task
+        if task is not None:
+            await asyncio.shield(task)
+        return self._status
+
+    async def _watch(self, spec: FarmSpec, process: Process) -> None:
+        communicate = asyncio.create_task(process.communicate())
+        bad = 0
+        try:
+            while not communicate.done():
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(communicate), self.check_interval_sec)
+                    break
+                except asyncio.TimeoutError:
+                    pass
+                try:
+                    current = await self.metrics(spec.condition_id)
+                except Exception:
+                    current = FarmMetrics(False, 0, 0, "metrics unavailable")
+                self._status = replace(
+                    self._status, rating=current.rating,
+                    expected_daily=current.expected_daily)
+                profitable = self._is_profitable(spec, current)
+                bad = 0 if profitable else bad + 1
+                if bad >= self.bad_checks_to_stop:
+                    self._stop_reason = current.reason or "profitability below floor"
+                    self._status = replace(
+                        self._status, state="STOPPING",
+                        reason=self._stop_reason)
+                    self._signal(process)
+                    break
+            output, _ = await communicate
+            tail = output.decode("utf-8", "replace")[-2000:]
+            clean = (process.returncode == 0 and
+                     '"safe_cleanup":true' in tail.lower())
+            reason = self._stop_reason or (
+                "session ended cleanly" if clean else "quoter exited fail-closed")
+            self._status = replace(
+                self._status, state="PAUSED" if clean else "ERROR",
+                reason=reason, pid=0)
+        finally:
+            self._process = None
+
+    @staticmethod
+    def _signal(process: Process) -> None:
+        if process.returncode is None:
+            process.send_signal(signal.SIGINT)
+
+    @staticmethod
+    def _is_profitable(spec: FarmSpec, value: FarmMetrics) -> bool:
+        return (value.eligible and value.rating >= spec.min_rating and
+                value.expected_daily >= spec.min_expected_daily)
+
+    def _assert_profitable(self, spec: FarmSpec, value: FarmMetrics) -> None:
+        if not self._is_profitable(spec, value):
+            raise RuntimeError(value.reason or "market is below the farm floor")
+
+    @staticmethod
+    def _command(spec: FarmSpec, *, live: bool) -> list[str]:
+        mode = "session" if live else "paper"
+        command = [
+            sys.executable, "-m", "phase2.owner_quoter",
+            "--mode", mode,
+            "--condition-id", spec.condition_id,
+            "--yes-token-id", spec.yes_token_id,
+            "--no-token-id", spec.no_token_id,
+            "--size", str(spec.size),
+            "--max-capital", str(spec.max_capital_usd),
+        ]
+        if spec.neg_risk:
+            command.append("--neg-risk")
+        if live:
+            command.extend([
+                "--hold-seconds", str(spec.session_sec),
+                "--max-cycles", str(spec.max_cycles),
+            ])
+        return command

@@ -607,14 +607,29 @@ def _enrich_head(top_n: int) -> int:
     return max(DEDUPE_HEAD, top_n * 2)
 
 
-def _scan_actions_kb() -> InlineKeyboardMarkup:
+def _farmable(o: Opportunity) -> bool:
+    """Owner pilot gate: only B+ markets that fit the $20 hard cap."""
+    return (o.rating >= 52 and o.est_daily >= config.MIN_PAYOUT_PER_DAY
+            and 0 < o.min_size <= 20)
+
+
+def _scan_actions_kb(opps: list[Opportunity] | None = None, *,
+                     paid_owner: bool = False) -> InlineKeyboardMarkup:
     """Compact controls attached UNDER scan results so the panel is always
     reachable at the bottom — no scrolling back up after a scan."""
-    return InlineKeyboardMarkup([[
+    rows: list[list[InlineKeyboardButton]] = []
+    if paid_owner and opps:
+        buttons = [InlineKeyboardButton(
+            f"Farm #{idx}", callback_data=f"paid:select:{idx}")
+            for idx, opp in enumerate(opps, 1) if _farmable(opp)]
+        for offset in range(0, len(buttons), 3):
+            rows.append(buttons[offset:offset + 3])
+    rows.append([
         InlineKeyboardButton("🔄 Scan again", callback_data="act:rescan"),
         InlineKeyboardButton("🎛 Filters", callback_data="menu:filters"),
         InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
-    ]])
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 def _board_actions_kb() -> InlineKeyboardMarkup:
@@ -658,10 +673,16 @@ async def _scan_into(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, message) -> N
     head = opps[:_enrich_head(f.top_n)]
     await enrich_events(pm, head)
     shown = dedupe_by_event(head)[:f.top_n]
+    if _is_paid_owner(chat_id):
+        ctx.application.bot_data.setdefault("phase2_candidates", {})[chat_id] = {
+            str(idx): opp for idx, opp in enumerate(shown, 1)
+        }
     cat = (f"{categories.emoji_for(f.category)} {f.category}"
            if f.category else "All categories")
     header = f"🎯 <b>Top {len(shown)} LP opportunities</b> · {cat}"
-    await _safe_edit(message, _opps_message(shown, header), _scan_actions_kb())
+    await _safe_edit(
+        message, _opps_message(shown, header),
+        _scan_actions_kb(shown, paid_owner=_is_paid_owner(chat_id)))
 
 
 async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -855,6 +876,136 @@ async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             _paid_kb(None))
 
 
+def _farm_controller(ctx: ContextTypes.DEFAULT_TYPE):
+    """Lazily construct the owner-only Turnkey farm process controller."""
+    controller = ctx.application.bot_data.get("phase2_farm_controller")
+    if controller is not None:
+        return controller
+    from phase2.farm_process import FarmMetrics, OwnerFarmController
+
+    async def metrics(condition_id: str) -> FarmMetrics:
+        pm: Polymarket = ctx.application.bot_data["pm"]
+        opportunities = await scan_rated(pm)
+        current = next((item for item in opportunities
+                        if item.condition_id == condition_id), None)
+        if current is None:
+            return FarmMetrics(False, 0, 0, "reward market is no longer active")
+        return FarmMetrics(
+            True, current.rating, current.est_daily,
+            "profitability below configured floor")
+
+    controller = OwnerFarmController(metrics)
+    ctx.application.bot_data["phase2_farm_controller"] = controller
+    return controller
+
+
+async def _build_farm_spec(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
+                           opportunity: Opportunity):
+    """Resolve live token routing and run a no-signing quote preflight."""
+    from phase2.farm_process import FarmSpec
+
+    if not _farmable(opportunity):
+        raise RuntimeError("market does not meet the owner pilot floor")
+    pm: Polymarket = ctx.application.bot_data["pm"]
+    market = await pm.clob_market(opportunity.condition_id)
+    if market.get("active") is not True or market.get("closed") is not False:
+        raise RuntimeError("market is no longer active")
+    if market.get("accepting_orders") is not True:
+        raise RuntimeError("market is not accepting orders")
+    tokens = {str(item.get("outcome", "")).upper(): str(item.get("token_id") or "")
+              for item in (market.get("tokens") or [])}
+    if not tokens.get("YES") or not tokens.get("NO"):
+        raise RuntimeError("market does not expose a YES/NO token pair")
+    rewards = market.get("rewards") or {}
+    min_size = float(rewards.get("min_size") or opportunity.min_size)
+    if min_size <= 0 or min_size > 20:
+        raise RuntimeError("market minimum does not fit the $20 owner pilot")
+    filters = await db.get_filters(chat_id)
+    spec = FarmSpec(
+        opportunity.condition_id, tokens["YES"], tokens["NO"],
+        opportunity.question, min_size, 20.0,
+        bool(market.get("neg_risk")),
+        min_rating=max(52.0, float(filters.min_rating)),
+        min_expected_daily=max(
+            config.MIN_PAYOUT_PER_DAY,
+            float(filters.min_expected_payout)),
+    )
+    await _farm_controller(ctx).preflight(spec)
+    return spec
+
+
+async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
+                           condition_id: str) -> None:
+    """Notify the owner when a farm stops by guard, failure, or operator."""
+    try:
+        status = await controller.wait()
+        if status.condition_id != condition_id:
+            return
+        icon = "✅" if status.state == "PAUSED" else "❌"
+        await ctx.bot.send_message(
+            config.ADMIN_CHAT_ID,
+            f"{icon} <b>Phase 2 farm stopped</b>\n\n"
+            f"Market: <b>{html.escape(status.question)}</b>\n"
+            f"State: <b>{html.escape(status.state)}</b>\n"
+            f"Reason: <b>{html.escape(status.reason)}</b>\n"
+            f"Last estimate: <b>${status.expected_daily:g}/day</b>",
+            parse_mode=ParseMode.HTML)
+    except Exception:  # noqa: BLE001
+        log.exception("Phase 2 farm completion notification failed")
+
+
+def _paid_kb(status=None, *, confirm: str = "", nonce: str = "") -> InlineKeyboardMarkup:
+    """Current owner-farm controls (supersedes the blocked session UI)."""
+    if confirm == "farm":
+        return InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "✅ Start farming", callback_data=f"paid:farm:yes:{nonce}"),
+            InlineKeyboardButton("Cancel", callback_data="menu:paid"),
+        ]])
+    if confirm == "stop":
+        return InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🛑 Stop and cancel", callback_data="paid:stop:yes"),
+            InlineKeyboardButton("Continue farming", callback_data="menu:paid"),
+        ]])
+    active = bool(status is not None and getattr(status, "active", False))
+    rows = [[InlineKeyboardButton(
+        "🛑 Stop farming" if active else "🔎 Find a market to farm",
+        callback_data="paid:stop" if active else "act:scan")]]
+    rows.append([
+        InlineKeyboardButton("🔄 Refresh", callback_data="menu:paid"),
+        InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_paid_owner(update.effective_chat.id):
+        return
+    try:
+        status = _farm_controller(ctx).status()
+        market = html.escape(status.question) if status.question else "not selected"
+        text = (
+            "⚙️ <b>Phase 2 · owner farm</b>\n\n"
+            f"State: <b>{html.escape(status.state)}</b>\n"
+            f"Market: <b>{market}</b>\n"
+            f"Rating: <b>{status.rating:g}</b> · expected "
+            f"<b>${status.expected_daily:g}/day</b>\n"
+            f"Reason: <b>{html.escape(status.reason or 'ready')}</b>\n\n"
+            "The Turnkey signer is limited to bounded Polymarket LP orders. "
+            "A farm starts only after confirming a market from Scan. The bot "
+            "stops after two consecutive below-floor profitability checks and "
+            "requests cancellation plus reconciliation.")
+        await _send_or_edit(update, text, _paid_kb(status))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Phase 2 owner panel failed")
+        await _send_or_edit(
+            update,
+            "⚙️ <b>Phase 2 is not ready</b>\n\n"
+            f"{html.escape(str(exc))}\n\nTrading remains <b>PAUSED</b>.",
+            _paid_kb())
+
+
 async def cmd_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_paid_owner(update.effective_chat.id):
         return
@@ -1015,6 +1166,84 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await _show_paid(update, ctx)
         return
+
+    # Current Turnkey owner-farm callbacks. Consume every paid:* callback here
+    # so stale buttons from the retired hosted-session experiment fail closed.
+    if data.startswith("paid:"):
+        if not _is_paid_owner(chat_id):
+            await q.answer()
+            return
+        try:
+            controller = _farm_controller(ctx)
+            if data.startswith("paid:select:"):
+                index = data.rsplit(":", 1)[1]
+                candidates = ctx.application.bot_data.get(
+                    "phase2_candidates", {}).get(chat_id, {})
+                opportunity = candidates.get(index)
+                if opportunity is None:
+                    raise RuntimeError("scan result expired; scan again")
+                await q.answer("Running live paper preflight…")
+                spec = await _build_farm_spec(ctx, chat_id, opportunity)
+                nonce = secrets.token_hex(4)
+                ctx.application.bot_data.setdefault(
+                    "phase2_pending_farms", {})[nonce] = (chat_id, spec)
+                await _send_or_edit(
+                    update,
+                    "⚠️ <b>Start real-money LP farming?</b>\n\n"
+                    f"Market: <b>{html.escape(spec.question)}</b>\n"
+                    f"Size: <b>{spec.size:g} shares per side</b>\n"
+                    f"Capital cap: <b>${spec.max_capital_usd:g}</b>\n"
+                    f"Stop floor: rating <b>{spec.min_rating:g}</b> or "
+                    f"expected <b>${spec.min_expected_daily:g}/day</b>\n\n"
+                    "The bot will place two post-only orders, maintain heartbeat, "
+                    "reprice when required, and stop after two consecutive "
+                    "below-floor checks. Fills and losses are still possible.",
+                    _paid_kb(confirm="farm", nonce=nonce))
+                return
+            if data.startswith("paid:farm:yes:"):
+                nonce = data.rsplit(":", 1)[1]
+                pending = ctx.application.bot_data.get(
+                    "phase2_pending_farms", {}).pop(nonce, None)
+                if pending is None or pending[0] != chat_id:
+                    raise RuntimeError("farm confirmation expired")
+                await q.answer("Starting guarded farm…")
+                await q.edit_message_text(
+                    "⏳ Starting safety channels and final profitability check…")
+                status = await controller.start(pending[1])
+                ctx.application.create_task(
+                    _notify_farm_end(ctx, controller, status.condition_id),
+                    name="phase2-farm-notification")
+                await _show_paid(update, ctx)
+                return
+            if data == "paid:stop":
+                await q.answer()
+                await _send_or_edit(
+                    update,
+                    "🛑 <b>Stop farming?</b>\n\n"
+                    "The bot will signal the quoter, cancel all registered orders, "
+                    "reconcile orders/trades and return to PAUSED.",
+                    _paid_kb(confirm="stop"))
+                return
+            if data == "paid:stop:yes":
+                await q.answer("Stopping and reconciling…")
+                await q.edit_message_text(
+                    "⏳ Cancelling orders and reconciling CLOB state…")
+                await controller.stop()
+                await _show_paid(update, ctx)
+                return
+            await q.answer("This Phase 2 control has expired", show_alert=True)
+            await _show_paid(update, ctx)
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Phase 2 owner farm action failed")
+            await q.answer("Phase 2 action failed", show_alert=True)
+            await _send_or_edit(
+                update,
+                "❌ <b>Phase 2 action failed</b>\n\n"
+                f"{html.escape(str(exc))}\n\nTrading remains fail-closed.",
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "Back", callback_data="menu:paid")]]))
+            return
 
     if data.startswith("paid:"):
         if not _is_paid_owner(chat_id):
@@ -1275,6 +1504,19 @@ async def _post_init(app: Application) -> None:
             log.warning("admin startup ping failed", exc_info=True)
 
 
+async def _post_shutdown(app: Application) -> None:
+    """Stop an active farm through guarded cleanup before the bot exits."""
+    controller = app.bot_data.get("phase2_farm_controller")
+    if controller is not None and controller.status().active:
+        try:
+            await controller.stop("bot shutdown")
+        except Exception:  # noqa: BLE001
+            log.exception("Phase 2 shutdown cleanup failed")
+    pm = app.bot_data.get("pm")
+    if pm is not None:
+        await pm.aclose()
+
+
 def _board_sig(opps: list[Opportunity]) -> str:
     """Stable signature of a board's content, so we can skip no-op edits.
 
@@ -1449,6 +1691,7 @@ def build_application() -> Application:
         # the cause of the ~15s panel lag when a /start lands mid-cycle).
         .concurrent_updates(True)
         .post_init(_post_init)
+        .post_shutdown(_post_shutdown)
         .build()
     )
     app.bot_data["pm"] = Polymarket()

@@ -735,9 +735,31 @@ session-grant endpoint. The first live attempt was rejected before execution;
 on-chain authorization remained zero and no funds moved. Do not re-enable this
 button unless Polymarket documents or ships a supported grant mechanism.
 
-Creating a signer does **not** start trading. The continuous
-quoter remains paused until its service lifecycle, market selection, per-user
-risk settings, panic cancellation, backups, and watchdog are wired to this gate.
+Creating/importing a signer does **not** start trading. The owner-only Telegram
+control plane now keeps trading PAUSED by default and uses this explicit flow:
+
+1. Scan stores only the current owner-visible candidates; only B+ markets with
+   estimated payout >= $1/day and reward minimum <= 20 shares get a Farm button.
+2. Selecting Farm resolves fresh YES/NO token routing and runs the real public
+   quoter in paper mode. No signer is loaded and no order is posted.
+3. A one-time nonce confirmation shows the market, per-side size, $20 capital
+   cap, rating floor, and expected-daily floor. Only the owner chat can confirm.
+4. The bot starts an isolated `owner_quoter --mode session` process. It requires
+   both live confirmation phrases injected for that child only; they are not
+   stored in the server env.
+5. The existing safety core establishes market/user WebSockets and REST
+   heartbeat before signing, batch-posts both GTC legs with `postOnly`, checks
+   scoring after `moas`, reprices only after clean cancellation/reconciliation,
+   and stops at the hard reprice-cycle limit.
+6. The shared detector re-evaluates the selected condition. Two consecutive
+   checks below B / $1 expected daily (or a stricter user filter captured at
+   confirmation) signal a guarded stop. Telegram Stop uses the same path.
+7. SIGINT/SIGTERM maps to `PULL_OPERATOR_STOP`, then cancellation and two stable
+   reconciliation snapshots. The owner receives a final PAUSED/ERROR message.
+
+The first real owner test on 2026-07-18 proved both 20-share legs scoring after
+30 seconds, heartbeat continuity, zero fills, full cancellation, and the full
+26 pUSD collateral balance restored. General-user enablement remains separate.
 
 For every later user, funds and rewards remain in that user's own Deposit Wallet.
 There is no shared project bankroll. Each user needs an isolated signer grant,

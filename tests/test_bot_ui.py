@@ -203,20 +203,23 @@ class TestKeyboards:
         assert "menu:paid" not in normal
         assert "menu:paid" in owner
 
-    def test_paid_panel_has_bounded_policy_without_unsupported_grant_controls(self):
-        row = {"state": "PENDING"}
-        cbs = [b.callback_data for line in _paid_kb(row).inline_keyboard
+    def test_paid_panel_exposes_only_scan_or_guarded_stop(self):
+        paused = type("Status", (), {"active": False})()
+        cbs = [b.callback_data for line in _paid_kb(paused).inline_keyboard
                for b in line]
-        assert {"paid:ttl:3600", "paid:ttl:21600", "paid:ttl:86400"} <= set(cbs)
-        assert {"paid:cap:30", "paid:cap:50", "paid:cap:100"} <= set(cbs)
-        assert "paid:authorize" not in cbs
-        assert "paid:revoke" not in cbs
+        assert "act:scan" in cbs
+        assert not any((value or "").startswith("paid:ttl") for value in cbs)
+        assert not any((value or "").startswith("paid:authorize") for value in cbs)
 
-        active = {"state": "ACTIVE"}
+        active = type("Status", (), {"active": True})()
         active_cbs = [b.callback_data for line in _paid_kb(active).inline_keyboard
                       for b in line]
-        assert "paid:preflight" in active_cbs
-        assert "paid:revoke" in active_cbs
+        assert "paid:stop" in active_cbs
+
+        confirm_cbs = [
+            b.callback_data for line in _paid_kb(
+                confirm="farm", nonce="abc").inline_keyboard for b in line]
+        assert "paid:farm:yes:abc" in confirm_cbs
 
     def test_filters_text_shows_term(self):
         assert "Any" in _filters_text(Filters(term=""))

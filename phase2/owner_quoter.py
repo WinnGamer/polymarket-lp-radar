@@ -28,6 +28,10 @@ from .user_ws import (TERMINAL_TRADE_STATUSES, UserCredentials, UserEvent,
 AUTOMATION_CONFIRMATION = "I_ACCEPT_AUTOMATED_QUOTING"
 
 
+class _OperatorStop(Exception):
+    """Internal control flow: stop before posting without converting to KILL."""
+
+
 @dataclass(frozen=True)
 class CycleResult:
     action: str
@@ -195,7 +199,8 @@ class OwnerQuoteCycle:
             raise ValueError("invalid quote-monitor timing")
 
     async def run(self, plan: QuotePlan, ticks: dict[str, float],
-                  hold_sec: float) -> CycleResult:
+                  hold_sec: float, *,
+                  external_stop: asyncio.Event | None = None) -> CycleResult:
         if hold_sec <= 0:
             raise ValueError("hold_sec must be positive")
         condition_ids = (plan.condition_id,)
@@ -307,6 +312,14 @@ class OwnerQuoteCycle:
                 except asyncio.TimeoutError:
                     pass
 
+        async def operator_stop() -> None:
+            nonlocal action
+            if external_stop is None:
+                return
+            await external_stop.wait()
+            action = "PULL_OPERATOR_STOP"
+            stop.set()
+
         async def scoring_monitor() -> None:
             nonlocal action, scoring
             delay = max(float(plan.moas) + self.scoring_buffer, 0.0)
@@ -358,11 +371,32 @@ class OwnerQuoteCycle:
                 name="owner-user-ws"),
             asyncio.create_task(heartbeat(), name="owner-rest-heartbeat"),
         ]
+        if external_stop is not None:
+            tasks.append(asyncio.create_task(
+                operator_stop(), name="owner-operator-stop"))
         try:
-            await asyncio.wait_for(asyncio.gather(
-                market_ready.wait(), user_ready.wait(), heartbeat_ready.wait()),
-                timeout=self.ready_timeout)
+            ready = asyncio.gather(
+                market_ready.wait(), user_ready.wait(), heartbeat_ready.wait())
+            stopped = asyncio.create_task(stop.wait())
+            done, _ = await asyncio.wait(
+                (ready, stopped), timeout=self.ready_timeout,
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                ready.cancel()
+                stopped.cancel()
+                await asyncio.gather(ready, stopped, return_exceptions=True)
+                raise asyncio.TimeoutError
+            if stopped in done:
+                ready.cancel()
+                await asyncio.gather(ready, return_exceptions=True)
+                if action == "PULL_OPERATOR_STOP":
+                    raise _OperatorStop
+                raise RuntimeError("fail-closed: safety channel stopped before post")
+            stopped.cancel()
+            await asyncio.gather(stopped, return_exceptions=True)
             if stop.is_set():
+                if action == "PULL_OPERATOR_STOP":
+                    raise _OperatorStop
                 raise RuntimeError("fail-closed: safety channel stopped before post")
 
             prepared = await asyncio.to_thread(self.gateway.prepare, plan, ticks)
@@ -399,6 +433,8 @@ class OwnerQuoteCycle:
             except asyncio.TimeoutError:
                 if scoring != len(active):
                     action = "HOLD_TIMEOUT"
+        except _OperatorStop:
+            pass
         except asyncio.TimeoutError:
             action = "KILL_SAFETY_CHANNEL_TIMEOUT"
         except Exception:
@@ -529,7 +565,8 @@ class OwnerQuoteSession:
         self.plan_source = plan_source
         self.reprice_cooldown = reprice_cooldown
 
-    async def run(self, *, session_sec: float, max_cycles: int) -> SessionResult:
+    async def run(self, *, session_sec: float, max_cycles: int,
+                  external_stop: asyncio.Event | None = None) -> SessionResult:
         if session_sec <= 0 or not 1 <= max_cycles <= 10:
             raise ValueError("invalid finite session limits")
         deadline = time.monotonic() + session_sec
@@ -538,6 +575,10 @@ class OwnerQuoteSession:
         inventory_state = ""
         action = "HOLD_SESSION_TIMEOUT"
         while cycles < max_cycles:
+            if external_stop is not None and external_stop.is_set():
+                action = "PULL_OPERATOR_STOP"
+                safe = True
+                break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -547,7 +588,8 @@ class OwnerQuoteSession:
                 action = "KILL_SESSION_PLAN_FAILED"
                 break
             cycles += 1
-            result = await self.cycle.run(plan, ticks, remaining)
+            result = await self.cycle.run(
+                plan, ticks, remaining, external_stop=external_stop)
             posted += result.posted
             canceled += result.canceled_requested
             scoring += 1 if result.scoring == 2 else 0
@@ -566,6 +608,30 @@ class OwnerQuoteSession:
             await asyncio.sleep(self.reprice_cooldown)
         return SessionResult(action, cycles, posted, canceled, scoring, safe,
                              inventory_state)
+
+
+async def run_session_until_signal(session: OwnerQuoteSession, *,
+                                   session_sec: float,
+                                   max_cycles: int) -> SessionResult:
+    """Run a live session with SIGINT/SIGTERM mapped to guarded cleanup."""
+    import signal
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    installed: list[signal.Signals] = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+            installed.append(sig)
+        except (NotImplementedError, RuntimeError):
+            pass
+    try:
+        return await session.run(
+            session_sec=session_sec, max_cycles=max_cycles,
+            external_stop=stop)
+    finally:
+        for sig in installed:
+            loop.remove_signal_handler(sig)
 
 
 def _spike_config(args: argparse.Namespace) -> OwnerSpikeConfig:
@@ -761,9 +827,12 @@ def main() -> int:
     )
     try:
         if args.mode == "session":
-            result = asyncio.run(OwnerQuoteSession(
-                cycle, plan_source, reprice_cooldown=args.reprice_cooldown,
-            ).run(session_sec=args.hold_seconds, max_cycles=args.max_cycles))
+            result = asyncio.run(run_session_until_signal(
+                OwnerQuoteSession(
+                    cycle, plan_source,
+                    reprice_cooldown=args.reprice_cooldown),
+                session_sec=args.hold_seconds,
+                max_cycles=args.max_cycles))
         else:
             result = asyncio.run(cycle.run(
                 plan, {name: top.tick for name, top in tops.items()},
