@@ -5,7 +5,7 @@ from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
                      _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
-                     _scan_actions_kb, _enrich_head, DEDUPE_HEAD)
+                     _scan_actions_kb, _enrich_head, _paid_kb, DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
 
@@ -194,6 +194,22 @@ class TestKeyboards:
         off = _main_menu_kb(Filters(enabled=False))
         assert "ON" in on.inline_keyboard[2][0].text
         assert "OFF" in off.inline_keyboard[2][0].text
+
+    def test_paid_panel_is_visible_only_when_explicitly_requested(self):
+        normal = [b.callback_data for row in _main_menu_kb(
+            Filters()).inline_keyboard for b in row]
+        owner = [b.callback_data for row in _main_menu_kb(
+            Filters(), paid_owner=True).inline_keyboard for b in row]
+        assert "menu:paid" not in normal
+        assert "menu:paid" in owner
+
+    def test_paid_panel_has_bounded_ttl_cap_and_revoke_controls(self):
+        row = {"state": "PENDING"}
+        cbs = [b.callback_data for line in _paid_kb(row).inline_keyboard
+               for b in line]
+        assert {"paid:ttl:3600", "paid:ttl:21600", "paid:ttl:86400"} <= set(cbs)
+        assert {"paid:cap:30", "paid:cap:50", "paid:cap:100"} <= set(cbs)
+        assert "paid:authorize" in cbs and "paid:revoke" in cbs
 
     def test_filters_text_shows_term(self):
         assert "Any" in _filters_text(Filters(term=""))

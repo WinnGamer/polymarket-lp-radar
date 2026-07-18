@@ -98,7 +98,7 @@ def test_risk_state_and_coordinator_persist_durable_proposal(store):
     assert row["details"]["can_resume"] is False
 
 
-@pytest.mark.parametrize("old_version", [1, 2, 3, 4])
+@pytest.mark.parametrize("old_version", [1, 2, 3, 4, 5])
 def test_additive_schema_upgrade_from_older_versions(store, old_version):
     with store.engine.begin() as conn:
         conn.execute(update(schema_meta).where(
@@ -106,7 +106,7 @@ def test_additive_schema_upgrade_from_older_versions(store, old_version):
     store.create_schema()
     with store.engine.begin() as conn:
         version = conn.execute(select(schema_meta.c.version)).scalar_one()
-    assert version == SCHEMA_VERSION == 5
+    assert version == SCHEMA_VERSION == 6
 
 
 def test_unknown_token_in_risk_state_fails_closed():

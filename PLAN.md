@@ -394,15 +394,21 @@ Free делает то же сканирование, но вместо пост
 > всем балансом Deposit Wallet. Builder code, Builder/Relayer credentials и CLOB L2
 > credentials этого не исправляют и не заменяют EIP-712 signer нового ордера.
 >
-> Допустимые модели до отдельного решения владельца проекта:
+> Рассмотренные модели:
 > 1. self-hosted remote policy signer у пользователя — предпочтительный non-custodial;
 > 2. конечные наборы точных pre-signed orders — безопаснее, но с ограниченным repricing;
 > 3. hosted time-limited session signer — только после явного принятия custodial-риска,
 >    с отдельным малым кошельком на пользователя, коротким TTL, лимитом баланса,
 >    отзывом, изоляцией ключей, incident response и legal review.
 >
-> До выбора и тестирования одной модели пользовательская Phase 2 закрыта. Разрешён
-> только owner-only контур на отдельном малом кошельке.
+> **Решение owner 2026-07-18:** выбран вариант 3 для owner-account-first beta;
+> временный custodial-риск принят явно. Реализованы зашифрованный hosted session
+> signer, on-chain TTL/revoke, balance cap, owner-only `/paid` и read-only CLOB
+> preflight. Создание/авторизация signer не запускает торговлю. До подключения
+> lifecycle quoter, panic-cancel, watchdog и backups разрешён только owner-only
+> контур на отдельном малом кошельке. Для будущих пользователей каждый signer,
+> Deposit Wallet, CLOB credentials, позиции и лимиты должны быть изолированы;
+> общего кошелька/банка проекта нет.
 
 ### Исторический «Вариант Б» — опровергнут, не реализовывать
 

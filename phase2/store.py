@@ -13,7 +13,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -153,6 +153,22 @@ relayer_submissions = Table(
     Column("updated_at", Float, nullable=False),
 )
 
+session_signers = Table(
+    "phase2_session_signers", metadata,
+    Column("owner_chat_id", Integer, primary_key=True),
+    Column("signer_address", String(42), nullable=False, unique=True),
+    Column("wallet_address", String(42), nullable=False),
+    Column("encrypted_private_key", Text, nullable=False),
+    Column("key_fingerprint", String(64), nullable=False),
+    Column("state", String(32), nullable=False),
+    Column("ttl_sec", Integer, nullable=False),
+    Column("max_balance_raw", Numeric(78, 0), nullable=False),
+    Column("onchain_valid_until", Integer, nullable=False, default=0),
+    Column("created_at", Float, nullable=False),
+    Column("updated_at", Float, nullable=False),
+    Column("revoked_at", Float),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -167,11 +183,101 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
-            elif version in {1, 2, 3, 4}:
+            elif version in {1, 2, 3, 4, 5}:
                 conn.execute(update(schema_meta).where(
                     schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
                 raise RuntimeError("unsupported Phase 2 database schema version")
+
+    def create_session_signer(
+            self, *, owner_chat_id: int, signer_address: str,
+            wallet_address: str, encrypted_private_key: str,
+            key_fingerprint: str, ttl_sec: int,
+            max_balance_raw: int) -> None:
+        """Persist one pending signer without ever returning/logging plaintext."""
+        if owner_chat_id <= 0 or not encrypted_private_key:
+            raise ValueError("session signer owner and encrypted key are required")
+        now = time.time()
+        with self.engine.begin() as conn:
+            existing = conn.execute(select(session_signers).where(
+                session_signers.c.owner_chat_id == owner_chat_id
+            )).mappings().first()
+            if existing and existing["state"] not in {"REVOKED", "EXPIRED"}:
+                raise RuntimeError(
+                    "fail-closed: revoke or expire the existing session signer first")
+            values = {
+                "owner_chat_id": owner_chat_id,
+                "signer_address": signer_address,
+                "wallet_address": wallet_address,
+                "encrypted_private_key": encrypted_private_key,
+                "key_fingerprint": key_fingerprint,
+                "state": "PENDING", "ttl_sec": ttl_sec,
+                "max_balance_raw": max_balance_raw,
+                "onchain_valid_until": 0, "created_at": now,
+                "updated_at": now, "revoked_at": None,
+            }
+            if existing:
+                conn.execute(update(session_signers).where(
+                    session_signers.c.owner_chat_id == owner_chat_id
+                ).values(**values))
+            else:
+                conn.execute(insert(session_signers).values(**values))
+
+    def get_session_signer(self, owner_chat_id: int) -> dict[str, Any] | None:
+        """Return public metadata only; encrypted material is deliberately omitted."""
+        with self.engine.begin() as conn:
+            row = conn.execute(select(session_signers).where(
+                session_signers.c.owner_chat_id == owner_chat_id
+            )).mappings().first()
+        if row is None:
+            return None
+        return {key: row[key] for key in (
+            "owner_chat_id", "signer_address", "wallet_address",
+            "key_fingerprint", "state", "ttl_sec", "max_balance_raw",
+            "onchain_valid_until", "created_at", "updated_at", "revoked_at",
+        )}
+
+    def get_session_signer_ciphertext(self, owner_chat_id: int) -> str:
+        """Internal vault boundary used only immediately before local signing."""
+        with self.engine.begin() as conn:
+            value = conn.execute(select(
+                session_signers.c.encrypted_private_key).where(
+                session_signers.c.owner_chat_id == owner_chat_id
+            )).scalar_one_or_none()
+        if not value:
+            raise RuntimeError("fail-closed: session signer ciphertext is missing")
+        return str(value)
+
+    def update_session_signer_policy(
+            self, owner_chat_id: int, *, ttl_sec: int,
+            max_balance_raw: int) -> None:
+        with self.engine.begin() as conn:
+            changed = conn.execute(update(session_signers).where(
+                session_signers.c.owner_chat_id == owner_chat_id
+            ).values(ttl_sec=ttl_sec, max_balance_raw=max_balance_raw,
+                     updated_at=time.time())).rowcount
+        if changed != 1:
+            raise RuntimeError("fail-closed: session signer is missing")
+
+    def mark_session_signer(
+            self, owner_chat_id: int, state: str, *,
+            onchain_valid_until: int = 0) -> None:
+        normalized = str(state or "").upper()
+        if normalized not in {"PENDING", "ACTIVE", "EXPIRED", "REVOKED", "ERROR"}:
+            raise ValueError("invalid session signer state")
+        now = time.time()
+        values: dict[str, Any] = {
+            "state": normalized, "onchain_valid_until": int(onchain_valid_until),
+            "updated_at": now,
+        }
+        if normalized == "REVOKED":
+            values["revoked_at"] = now
+        with self.engine.begin() as conn:
+            changed = conn.execute(update(session_signers).where(
+                session_signers.c.owner_chat_id == owner_chat_id
+            ).values(**values)).rowcount
+        if changed != 1:
+            raise RuntimeError("fail-closed: session signer is missing")
 
     def hydrate_state(self, state: Any, condition_ids: tuple[str, ...]) -> None:
         from .user_ws import FillRecord, FillStreak, OrderRecord

@@ -1,0 +1,26 @@
+services:
+  lp-radar-paid:
+    build:
+      context: .
+      dockerfile: Dockerfile.paid
+    restart: always
+    # Start this only after the DigitalOcean polling process is stopped. Two
+    # processes cannot safely poll Telegram with the same bot token.
+    env_file:
+      - /etc/lp-radar-paid/bot.env
+      - /etc/lp-radar-paid/phase2-owner.env
+      - /etc/lp-radar-paid/phase2-clob.env
+      - /etc/lp-radar-paid/phase2-builder.env
+      - /etc/lp-radar-paid/phase2-session.env
+    volumes:
+      - lpradar-paid-bot-data:/data
+      - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; p='/data/heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 180 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+volumes:
+  lpradar-paid-bot-data:

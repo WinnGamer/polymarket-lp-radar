@@ -15,6 +15,7 @@ alongside the buttons.
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import secrets
@@ -44,6 +45,11 @@ from .scanner import (Opportunity, dedupe_by_event, enrich_events, rating_tier,
                       RATING_FORMULA_VERSION)
 
 log = logging.getLogger("lpradar.bot")
+
+
+def _is_paid_owner(chat_id: int) -> bool:
+    return bool(config.PHASE2_BOT_ENABLED and config.ADMIN_CHAT_ID
+                and chat_id == config.ADMIN_CHAT_ID)
 
 
 # --- copy ---------------------------------------------------------------
@@ -365,16 +371,20 @@ def _stepper_row(key: str, label: str) -> list[InlineKeyboardButton]:
     ]
 
 
-def _main_menu_kb(f) -> InlineKeyboardMarkup:
+def _main_menu_kb(f, *, paid_owner: bool = False) -> InlineKeyboardMarkup:
     alerts = (f"{'🔔' if f.enabled else '🔕'} Alerts: "
               f"{'ON' if f.enabled else 'OFF'}")
-    return InlineKeyboardMarkup([
+    rows = [
         [InlineKeyboardButton("🔍 Scan now", callback_data="act:scan")],
         [InlineKeyboardButton("🎛 Filters", callback_data="menu:filters"),
          InlineKeyboardButton("⚡ Presets", callback_data="menu:presets")],
         [InlineKeyboardButton(alerts, callback_data="menu:alerts")],
         [InlineKeyboardButton("❓ Help", callback_data="menu:help")],
-    ])
+    ]
+    if paid_owner:
+        rows.insert(-1, [InlineKeyboardButton(
+            "⚙️ Phase 2 · owner", callback_data="menu:paid")])
+    return InlineKeyboardMarkup(rows)
 
 
 def _filters_kb(f) -> InlineKeyboardMarkup:
@@ -515,7 +525,10 @@ async def _send_or_edit(update: Update, text: str, kb: InlineKeyboardMarkup) -> 
 
 
 async def _show_main(update: Update, f) -> None:
-    await _send_or_edit(update, MAIN_TEXT, _main_menu_kb(f))
+    chat_id = update.effective_chat.id
+    paid_owner = _is_paid_owner(chat_id)
+    await _send_or_edit(
+        update, MAIN_TEXT, _main_menu_kb(f, paid_owner=paid_owner))
 
 
 async def _show_filters(update: Update, f) -> None:
@@ -670,7 +683,9 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             f = await db.get_filters(chat_id)
             await update.effective_message.reply_text(
                 "✅ <b>Access granted!</b> Welcome to LP Radar.\n\n" + MAIN_TEXT,
-                reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
+                reply_markup=_main_menu_kb(
+                    f, paid_owner=_is_paid_owner(chat_id)),
+                parse_mode=ParseMode.HTML)
             return
         if result == "already_member":
             pass  # fall through to normal welcome below
@@ -695,7 +710,9 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
     await update.effective_message.reply_text(
-        MAIN_TEXT, reply_markup=_main_menu_kb(f), parse_mode=ParseMode.HTML)
+        MAIN_TEXT, reply_markup=_main_menu_kb(
+            f, paid_owner=_is_paid_owner(chat_id)),
+        parse_mode=ParseMode.HTML)
 
 
 async def cmd_filters(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -741,6 +758,108 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     await db.upsert_user(chat_id)
     await _do_scan(chat_id, ctx)
+
+
+# --- owner-only hosted session signer ----------------------------------
+
+def _paid_manager(ctx: ContextTypes.DEFAULT_TYPE):
+    manager = ctx.application.bot_data.get("phase2_session_manager")
+    if manager is None:
+        from phase2.session_runtime import manager_from_env
+        manager = manager_from_env(config.ADMIN_CHAT_ID)
+        ctx.application.bot_data["phase2_session_manager"] = manager
+    return manager
+
+
+def _paid_kb(row: dict | None, *, confirm: str = "") -> InlineKeyboardMarkup:
+    if confirm == "authorize":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton(
+                "✅ Authorize signer", callback_data="paid:authorize:yes"),
+             InlineKeyboardButton("Cancel", callback_data="menu:paid")],
+        ])
+    if confirm == "revoke":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton(
+                "🛑 Revoke signer", callback_data="paid:revoke:yes"),
+             InlineKeyboardButton("Cancel", callback_data="menu:paid")],
+        ])
+    rows: list[list[InlineKeyboardButton]] = []
+    if row is None or row.get("state") in {"REVOKED", "EXPIRED"}:
+        rows.append([InlineKeyboardButton(
+            "🔐 Generate new signer", callback_data="paid:generate")])
+    else:
+        rows.append([
+            InlineKeyboardButton("1h", callback_data="paid:ttl:3600"),
+            InlineKeyboardButton("6h", callback_data="paid:ttl:21600"),
+            InlineKeyboardButton("24h", callback_data="paid:ttl:86400"),
+        ])
+        rows.append([
+            InlineKeyboardButton("cap $30", callback_data="paid:cap:30"),
+            InlineKeyboardButton("$50", callback_data="paid:cap:50"),
+            InlineKeyboardButton("$100", callback_data="paid:cap:100"),
+        ])
+        if row.get("state") != "ACTIVE":
+            rows.append([InlineKeyboardButton(
+                "✅ Authorize", callback_data="paid:authorize")])
+        else:
+            rows.append([InlineKeyboardButton(
+                "🔎 CLOB auth preflight", callback_data="paid:preflight")])
+        rows.append([InlineKeyboardButton(
+            "🛑 Revoke", callback_data="paid:revoke")])
+    rows.append([
+        InlineKeyboardButton("🔄 Refresh", callback_data="menu:paid"),
+        InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_paid_owner(update.effective_chat.id):
+        return
+    try:
+        manager = _paid_manager(ctx)
+        row = manager.store.get_session_signer(config.ADMIN_CHAT_ID)
+        status = None
+        if row is not None:
+            status = await asyncio.to_thread(manager.status)
+            row = manager.store.get_session_signer(config.ADMIN_CHAT_ID)
+        if status is None:
+            details = (
+                "Session signer: <b>not created</b>\n"
+                "Trading: <b>PAUSED</b>")
+        else:
+            expiry = (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(
+                status.authorized_until)) if status.authorized_until else "not authorized")
+            details = (
+                f"State: <b>{html.escape(status.state)}</b>\n"
+                f"Signer: <code>{html.escape(status.signer_address)}</code>\n"
+                f"Wallet: <code>{html.escape(status.wallet_address)}</code>\n"
+                f"Balance: <b>{status.balance_usd:g} pUSD</b> · "
+                f"cap <b>${status.max_balance_raw / 1_000_000:g}</b>\n"
+                f"Authorization: <b>{expiry}</b>\n"
+                f"Preflight: <b>{'READY' if status.trade_ready else html.escape(status.reason)}</b>\n"
+                "Trading: <b>PAUSED</b>")
+        text = (
+            "⚙️ <b>Phase 2 · owner account</b>\n\n"
+            "The bot farms only in the connected user's Deposit Wallet. "
+            "While active, this hosted signer has temporary custodial control "
+            "over that wallet's full balance.\n\n" + details +
+            "\n\nCreating or authorizing a signer does not start the quoter.")
+        await _send_or_edit(update, text, _paid_kb(row))
+    except Exception as exc:  # noqa: BLE001 - owner gets a redacted setup failure
+        log.exception("Phase 2 owner panel failed")
+        await _send_or_edit(
+            update,
+            "⚙️ <b>Phase 2 is not ready</b>\n\n"
+            f"{html.escape(str(exc))}\n\nTrading remains <b>PAUSED</b>.",
+            _paid_kb(None))
+
+
+async def cmd_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_paid_owner(update.effective_chat.id):
+        return
+    await _show_paid(update, ctx)
 
 
 # --- admin commands -----------------------------------------------------
@@ -890,6 +1009,102 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 pass
         return
 
+    if data == "menu:paid":
+        if not _is_paid_owner(chat_id):
+            await q.answer()
+            return
+        await q.answer()
+        await _show_paid(update, ctx)
+        return
+
+    if data.startswith("paid:"):
+        if not _is_paid_owner(chat_id):
+            await q.answer()
+            return
+        try:
+            manager = _paid_manager(ctx)
+            if data == "paid:generate":
+                await q.answer("Generating encrypted signer…")
+                await asyncio.to_thread(manager.generate)
+                await _show_paid(update, ctx)
+                return
+            if data.startswith("paid:ttl:"):
+                ttl = int(data.rsplit(":", 1)[1])
+                row = manager.store.get_session_signer(chat_id)
+                if row is None:
+                    raise RuntimeError("generate a session signer first")
+                manager.store.update_session_signer_policy(
+                    chat_id, ttl_sec=ttl,
+                    max_balance_raw=int(row["max_balance_raw"]))
+                await q.answer(f"TTL: {ttl // 3600}h")
+                await _show_paid(update, ctx)
+                return
+            if data.startswith("paid:cap:"):
+                from phase2.session_signer import usd_to_raw
+                cap = int(data.rsplit(":", 1)[1])
+                row = manager.store.get_session_signer(chat_id)
+                if row is None:
+                    raise RuntimeError("generate a session signer first")
+                manager.store.update_session_signer_policy(
+                    chat_id, ttl_sec=int(row["ttl_sec"]),
+                    max_balance_raw=usd_to_raw(cap))
+                await q.answer(f"Custody cap: ${cap}")
+                await _show_paid(update, ctx)
+                return
+            if data == "paid:authorize":
+                await q.answer()
+                row = manager.store.get_session_signer(chat_id)
+                await _send_or_edit(
+                    update,
+                    "⚠️ <b>Authorize hosted signer?</b>\n\n"
+                    "Until the selected TTL expires or you revoke it, the Helsinki "
+                    "server can sign orders and wallet calls for the entire Deposit "
+                    "Wallet balance. This does not start trading yet.",
+                    _paid_kb(row, confirm="authorize"))
+                return
+            if data == "paid:authorize:yes":
+                await q.answer("Authorizing on Polygon…")
+                await q.edit_message_text(
+                    "⏳ Submitting owner-signed session authorization…")
+                await asyncio.to_thread(manager.authorize)
+                await _show_paid(update, ctx)
+                return
+            if data == "paid:preflight":
+                from phase2.session_runtime import clob_preflight_from_env
+                result = await asyncio.to_thread(
+                    clob_preflight_from_env, manager)
+                await q.answer(
+                    f"CLOB ready · {result.collateral_balance:g} pUSD",
+                    show_alert=True)
+                await _show_paid(update, ctx)
+                return
+            if data == "paid:revoke":
+                await q.answer()
+                row = manager.store.get_session_signer(chat_id)
+                await _send_or_edit(
+                    update,
+                    "🛑 <b>Revoke hosted signer?</b>\n\n"
+                    "The signer will stop being authorized. Trading remains paused.",
+                    _paid_kb(row, confirm="revoke"))
+                return
+            if data == "paid:revoke:yes":
+                await q.answer("Revoking on Polygon…")
+                await q.edit_message_text(
+                    "⏳ Submitting owner-signed session revocation…")
+                await asyncio.to_thread(manager.revoke)
+                await _show_paid(update, ctx)
+                return
+        except Exception as exc:  # noqa: BLE001 - all paid actions fail closed
+            log.exception("Phase 2 owner action failed")
+            await q.answer("Phase 2 action failed", show_alert=True)
+            await _send_or_edit(
+                update,
+                "❌ <b>Phase 2 action failed</b>\n\n"
+                f"{html.escape(str(exc))}\n\nTrading remains <b>PAUSED</b>.",
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "Back", callback_data="menu:paid")]]))
+            return
+
     if data == "menu:main":
         await q.answer()
         await _show_main(update, await db.get_filters(chat_id))
@@ -1034,7 +1249,7 @@ async def _post_init(app: Application) -> None:
     event loop before run_polling() sets one up — which crashed on py3.12.
     """
     await db.init()
-    await app.bot.set_my_commands([
+    commands = [
         BotCommand("menu", "Open the main menu"),
         BotCommand("scan", "Top opportunities right now"),
         BotCommand("filters", "Adjust your filters"),
@@ -1042,7 +1257,10 @@ async def _post_init(app: Application) -> None:
         BotCommand("pause", "Pause auto-alerts"),
         BotCommand("resume", "Resume auto-alerts"),
         BotCommand("help", "How it works"),
-    ])
+    ]
+    if config.PHASE2_BOT_ENABLED and config.ADMIN_CHAT_ID:
+        commands.append(BotCommand("paid", "Owner Phase 2 controls"))
+    await app.bot.set_my_commands(commands)
     log.info("DB initialised, commands published")
     # Ping the admin on startup. `restart: always` + the healthcheck bring the
     # bot back after a crash/hang, so an UNEXPECTED "online" ping is the signal
@@ -1239,6 +1457,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("menu", cmd_start))
     app.add_handler(CommandHandler("help", _help_cmd))
     app.add_handler(CommandHandler("admin", cmd_admin))
+    app.add_handler(CommandHandler("paid", cmd_paid))
     app.add_handler(CommandHandler("filters", cmd_filters))
     app.add_handler(CommandHandler("presets", cmd_presets))
     app.add_handler(CommandHandler("pause", cmd_pause))

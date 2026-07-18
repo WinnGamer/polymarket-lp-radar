@@ -691,11 +691,44 @@ Allowed next architectures, pending an explicit owner decision:
 3. **Hosted time-limited session signer:** fully autonomous, but custodial during
    the grant. This requires explicit owner approval plus per-user isolated wallets,
    strict balance caps, short expiry, independent key custody/policy enforcement,
-   revocation UX, incident response, and legal review. It is not authorized yet.
+   revocation UX, incident response, and legal review. It is authorized only for
+   the owner-account-first implementation described below.
 
-Until one architecture is explicitly selected and tested, user Phase 2 remains
-disabled. Owner-only testing on the isolated 26 pUSD wallet remains the only live
-signing path.
+### Owner decision and implementation status (2026-07-18)
+
+The owner explicitly selected option 3 for an owner-account-first beta and
+accepted that the service has temporary custodial control while the grant is
+active. This does not authorize an unbounded or shared-wallet implementation.
+
+Implemented foundation:
+
+- `phase2/session_signer.py`: server-side key generation, Fernet encryption,
+  Deposit Wallet self-call proposals for `authorizeSessionSigner` / revoke,
+  authoritative Polygon TTL and pUSD-balance checks, and a hard 24-hour TTL.
+- `phase2/session_clob.py`: creates a CLOB V2 client only after the on-chain gate;
+  the cryptographic key is the authorized session signer while `funder`, order
+  maker, and order signer remain the connected user's Deposit Wallet.
+- `phase2_session_signers` schema v6: one isolated signer record per Telegram
+  account; public reads never return ciphertext.
+- Owner-only `/paid` Telegram panel: generate internally (never paste a private
+  key into Telegram), select 1/6/24-hour TTL and $30/$50/$100 wallet cap,
+  authorize with a second confirmation, run an authenticated read-only CLOB
+  preflight, and revoke.
+- `Dockerfile.paid` / `docker-compose.paid.yml`: combined Helsinki image so the
+  bot and signer stay on one host. It must not start with the same Telegram token
+  until the old DigitalOcean polling process has stopped.
+
+Creating or authorizing a signer does **not** start trading. The continuous
+quoter remains paused until its service lifecycle, market selection, per-user
+risk settings, panic cancellation, backups, and watchdog are wired to this gate.
+
+For every later user, funds and rewards remain in that user's own Deposit Wallet.
+There is no shared project bankroll. Each user needs an isolated signer grant,
+encrypted record, CLOB credentials, balance cap, positions, and kill switch.
+
+General-user Phase 2 remains disabled until this selected architecture is fully
+tested end to end. Owner-only testing on the isolated 26 pUSD wallet remains the
+only live signing path.
 
 ### Historical Variant B — invalidated
 

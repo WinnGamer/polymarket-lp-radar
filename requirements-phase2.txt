@@ -5,3 +5,4 @@ websockets==16.1
 SQLAlchemy==2.0.51
 psycopg[binary]==3.3.4
 py-builder-relayer-client==0.0.2
+cryptography==49.0.0

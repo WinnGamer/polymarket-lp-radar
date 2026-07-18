@@ -1,0 +1,17 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt requirements-phase2.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-phase2.txt
+
+COPY app ./app
+COPY phase2 ./phase2
+
+RUN mkdir -p /data /var/lib/lp-radar-paid
+ENV DB_PATH=/data/lpradar.db
+ENV HEARTBEAT_FILE=/data/heartbeat
+ENV PHASE2_BOT_ENABLED=1
+ENV PHASE2_DATABASE_URL=sqlite+pysqlite:////var/lib/lp-radar-paid/phase2.db
+
+CMD ["python", "-m", "app.main"]

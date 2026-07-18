@@ -111,6 +111,13 @@ go на Фазу 2. Составлен СТРОГО по нашим перене
 - [ ] **B1. Хранилище секретов.** Таблица creds (Fernet-шифрование, ключ в
   `.env` дроплета; PLAN §9: «зашифрованы, не логируются»). Никогда не пишутся
   в логи/scan_log/бэкапы.
+
+  **Обновление 2026-07-18:** owner выбрал hosted time-limited session signer
+  для owner-account-first beta и явно принял временный custodial-риск.
+  Реализованы `phase2_session_signers` schema v6, Fernet vault с отдельным
+  master key, on-chain TTL/revoke и balance-cap gate. Приватный session key не
+  принимается сообщением Telegram: он генерируется внутри Helsinki и хранится
+  только как шифротекст. Мультиюзерный rollout ещё закрыт.
 - [ ] **B2. `/wallet` онбординг в боте.** Инструкция юзеру — точный флоу,
   подтверждённый живым UI (см. S1 / `PAID_PHASE.md` §Onboarding): (1) Settings
   → Builders → Create Builder Profile (любое имя); (2) API keys → Create New →
