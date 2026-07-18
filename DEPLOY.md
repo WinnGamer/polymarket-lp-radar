@@ -17,7 +17,7 @@ token. Live paths: repo `/opt/lp-radar-paid`, secrets `/etc/lp-radar-paid`, Phas
 - Image: **Ubuntu 24.04 LTS**.
 - Add your SSH key.
 
-## 2. Install Docker on the Droplet
+## 2. Install Docker on the Helsinki server
 
 ```bash
 ssh lpradar@<server-ip>

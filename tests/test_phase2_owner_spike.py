@@ -48,6 +48,17 @@ def test_turnkey_auth_does_not_require_local_owner_key():
     auth_cfg(private_key="", signer_backend="turnkey").validate()
 
 
+def test_safe_wallet_selects_signature_type_two():
+    value = auth_cfg(wallet_kind="safe")
+    value.validate()
+    assert value.signature_type == 2
+
+
+def test_unknown_wallet_kind_fails_closed():
+    with pytest.raises(ValueError, match="WALLET_KIND"):
+        auth_cfg(wallet_kind="proxy").validate()
+
+
 def test_unknown_signer_backend_fails_closed():
     with pytest.raises(ValueError, match="SIGNER_BACKEND"):
         auth_cfg(signer_backend="unknown").validate()

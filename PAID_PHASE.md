@@ -761,6 +761,23 @@ The first real owner test on 2026-07-18 proved both 20-share legs scoring after
 30 seconds, heartbeat continuity, zero fills, full cancellation, and the full
 26 pUSD collateral balance restored. General-user enablement remains separate.
 
+Main-account Safe path (implemented fail-closed on 2026-07-18): the owner's
+connected EVM signer `0xc469...B5bD5` is publicly confirmed as the sole owner
+of Polymarket Safe/funder `0x2c4c...d057`. This account is not the test Deposit
+Wallet: it uses `PHASE2_WALLET_KIND=safe`, `signatureType=2`, Safe as
+`maker`/funder, and the EOA as `signer`. `TurnkeySafeSigner` submits the complete
+V2 Order EIP-712 payload to Turnkey, rejects any maker/signer/type/exchange/
+chain/amount mismatch before signing, and refuses raw hashes or market orders.
+Both the onboarding API and Python CLOB client read `getOwners()` and
+`getThreshold()` from Polygon and require an exact 1/1 owner binding before an
+import channel or authenticated client can proceed. A wrong imported key is
+immediately submitted for deletion and never becomes the configured signer.
+
+Safe onboarding remains PAUSED until a temporary Turnkey import policy is
+created for the main EOA and the HTTPS/one-time-token route is exposed. The
+current production signer and 26 pUSD test wallet are not switched by merely
+deploying this code.
+
 For every later user, funds and rewards remain in that user's own Deposit Wallet.
 There is no shared project bankroll. Each user needs an isolated signer grant,
 encrypted record, CLOB credentials, balance cap, positions, and kill switch.

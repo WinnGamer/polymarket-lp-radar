@@ -35,6 +35,11 @@ class OwnerSpikeConfig:
     confirmation: str
     neg_risk: bool = False
     signer_backend: str = "local"
+    wallet_kind: str = "deposit"
+
+    @property
+    def signature_type(self) -> int:
+        return 3 if self.wallet_kind == "deposit" else 2
 
     @property
     def notional_usd(self) -> float:
@@ -61,6 +66,7 @@ class OwnerSpikeConfig:
             neg_risk=args.neg_risk or os.getenv("PHASE2_NEG_RISK", "").lower()
             in {"1", "true", "yes"},
             signer_backend=os.getenv("PHASE2_SIGNER_BACKEND", "local").lower(),
+            wallet_kind=os.getenv("PHASE2_WALLET_KIND", "deposit").lower(),
         )
 
     def validate(self) -> None:
@@ -70,6 +76,8 @@ class OwnerSpikeConfig:
             raise ValueError("mode must be inspect, auth, or live")
         if self.signer_backend not in {"local", "turnkey"}:
             raise ValueError("PHASE2_SIGNER_BACKEND must be local or turnkey")
+        if self.wallet_kind not in {"deposit", "safe"}:
+            raise ValueError("PHASE2_WALLET_KIND must be deposit or safe")
         if self.max_notional_usd <= 0 or self.max_notional_usd > DEFAULT_HARD_CAP_USD:
             raise ValueError(f"hard cap must be >0 and <= ${DEFAULT_HARD_CAP_USD:.2f}")
         if self.mode == "inspect":
@@ -90,7 +98,7 @@ class OwnerSpikeConfig:
                 and not _PRIVATE_KEY.fullmatch(self.private_key)):
             raise ValueError("PHASE2_OWNER_PRIVATE_KEY has an invalid format")
         if not _ADDRESS.fullmatch(self.deposit_wallet):
-            raise ValueError("PHASE2_DEPOSIT_WALLET must be a Polygon address")
+            raise ValueError("PHASE2_DEPOSIT_WALLET/funder must be a Polygon address")
         if self.builder_code and not _BYTES32.fullmatch(self.builder_code):
             raise ValueError("PHASE2_BUILDER_CODE must be bytes32")
         if self.mode != "live":
@@ -163,6 +171,8 @@ def _client(config: OwnerSpikeConfig):
         turnkey.validate()
         if turnkey.deposit_wallet.lower() != config.deposit_wallet.lower():
             raise RuntimeError("fail-closed: Turnkey Deposit Wallet mismatch")
+        if getattr(turnkey, "wallet_kind", "deposit") != config.wallet_kind:
+            raise RuntimeError("fail-closed: Turnkey wallet kind mismatch")
         return build_turnkey_clob_client(
             turnkey, api_key=config.api_key, api_secret=config.api_secret,
             api_passphrase=config.api_passphrase,
@@ -177,7 +187,7 @@ def _client(config: OwnerSpikeConfig):
         chain_id=config.chain_id,
         key=config.private_key,
         creds=ApiCreds(config.api_key, config.api_secret, config.api_passphrase),
-        signature_type=SignatureTypeV2.POLY_1271,
+        signature_type=SignatureTypeV2(config.signature_type),
         funder=config.deposit_wallet,
         builder_config=builder,
         use_server_time=True,
@@ -204,7 +214,7 @@ def run(config: OwnerSpikeConfig) -> int:
     from py_clob_client_v2.clob_types import AssetType, BalanceAllowanceParams
     client = _client(config)
     client.get_balance_allowance(BalanceAllowanceParams(
-        asset_type=AssetType.COLLATERAL, signature_type=3))
+        asset_type=AssetType.COLLATERAL, signature_type=config.signature_type))
     print("auth: signer + CLOB credentials accepted; collateral response received")
     if config.mode == "auth":
         return 0

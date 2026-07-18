@@ -2,7 +2,16 @@ import { IframeStamper, KeyFormat } from "@turnkey/iframe-stamper";
 import { useRouter } from "next/router";
 import { useEffect, useRef, useState } from "react";
 
-type RuntimeConfig = { organizationId: string; userId: string; iframeUrl: string };
+type RuntimeConfig = {
+  organizationId: string;
+  userId: string;
+  iframeUrl: string;
+  walletKind: string;
+  expectedOwner: string;
+  expectedFunder: string;
+};
+
+const short = (value: string) => value ? `${value.slice(0, 8)}…${value.slice(-6)}` : "—";
 
 export default function Home() {
   const router = useRouter();
@@ -67,14 +76,19 @@ export default function Home() {
   return <main>
     <section>
       <h1>Owner signer import</h1>
-      <p className="warning">Только для owner-пилота. Вводи ключ лишь в поле Turnkey ниже.</p>
-      <p>Страница доступна через SSH-туннель. Приложение получает только зашифрованный bundle.</p>
+      <p className="warning">Только для owner-пилота. Вводи ключ исключительно в защищённое поле Turnkey ниже.</p>
+      <p>Приложение получает только зашифрованный bundle. Приватный ключ не отправляется в Telegram и не попадает в журналы сервера.</p>
+      {config && <p>
+        Схема: <b>{config.walletKind === "safe" ? "Gnosis Safe" : "Deposit Wallet"}</b><br />
+        Signer: <code>{short(config.expectedOwner)}</code><br />
+        Funder: <code>{short(config.expectedFunder)}</code>
+      </p>}
       {!token && <p className="error">В ссылке отсутствует одноразовый токен.</p>}
       <div id="turnkey-import" className={stage === "input" ? "iframe shown" : "iframe"} />
       {stage === "ready" && <button onClick={establish}>Создать защищённый канал</button>}
       {stage === "input" && <button onClick={importKey}>Зашифровать и импортировать</button>}
       {(stage === "loading" || stage === "working") && <p>Подготовка…</p>}
-      {stage === "success" && <p className="success">Импорт подтверждён, адрес совпал с owner EOA. Закрой эту страницу.</p>}
+      {stage === "success" && <p className="success">Импорт подтверждён: адрес совпал с owner EOA, а связь с Safe проверена on-chain. Закрой эту страницу.</p>}
       {error && <p className="error">{error}</p>}
     </section>
   </main>;

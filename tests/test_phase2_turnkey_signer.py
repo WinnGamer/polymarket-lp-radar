@@ -7,20 +7,26 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from phase2.turnkey_signer import (
+    EIP712_DOMAIN,
     NEG_RISK_EXCHANGE_V2,
+    ORDER_FIELDS,
     TurnkeyApiClient,
     TurnkeyDepositWalletSigner,
+    TurnkeySafeSigner,
     TurnkeySignerConfig,
     TurnkeyOrderBuilder,
+    assert_safe_binding,
     build_deposit_wallet_typed_data,
 )
 
 
 OWNER = "0x3be178DDd832A2e3C07De7C5d3bCB4B9b3a2E6F0"
 WALLET = "0x76ed1371E6F80948D78e73ad0F9C9C56344809a7"
+SAFE = "0x2c4c6e97b9ca306cc9827d4596b43c3c4905d057"
 
 
-def config(tmp_path, private_value="1", owner=OWNER):
+def config(tmp_path, private_value="1", owner=OWNER, *, wallet=WALLET,
+           wallet_kind="deposit"):
     public_path = tmp_path / "api.public"
     private_path = tmp_path / "api.private"
     key = ec.derive_private_key(int(private_value, 16), ec.SECP256R1())
@@ -30,7 +36,7 @@ def config(tmp_path, private_value="1", owner=OWNER):
     private_path.write_text(private_value.zfill(64))
     return TurnkeySignerConfig(
         "org", "user", str(public_path), str(private_path), "private-key-id",
-        owner, WALLET,
+        owner, wallet, wallet_kind=wallet_kind,
     )
 
 
@@ -49,6 +55,17 @@ def order(amount=9_800_000):
             "metadata": "0x" + "00" * 32, "builder": "0x" + "00" * 32,
         },
     }
+
+
+def safe_order(amount=9_800_000):
+    value = order(amount)
+    value["types"] = {
+        "EIP712Domain": list(EIP712_DOMAIN), "Order": list(ORDER_FIELDS)}
+    value["message"].update(
+        maker=SAFE, signer=OWNER, signatureType=2,
+        tokenId=2 ** 255 + 123,
+    )
+    return value
 
 
 def test_api_stamp_and_eip712_request(tmp_path):
@@ -131,6 +148,57 @@ def test_deposit_wallet_signature_has_policy_visible_payload_and_trailer(tmp_pat
     ).to_bytes(2, "big").hex())
 
 
+def test_safe_signature_is_plain_policy_visible_eip712(tmp_path):
+    api = FakeApi()
+    cfg = config(tmp_path, wallet=SAFE, wallet_kind="safe")
+    signature = TurnkeySafeSigner(cfg, api).sign_order(safe_order())
+    assert signature == "0x" + "11" * 64 + "1b"
+    assert api.payload["primaryType"] == "Order"
+    assert api.payload["message"]["maker"] == SAFE
+    assert api.payload["message"]["signer"] == OWNER
+    assert api.payload["message"]["signatureType"] == 2
+    assert api.payload["message"]["tokenId"] == str(2 ** 255 + 123)
+
+
+def test_safe_remote_signature_matches_standard_eip712(tmp_path):
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+
+    owner_key = "0x" + "0" * 63 + "2"
+    owner = Account.from_key(owner_key).address
+    value = safe_order()
+    value["message"]["signer"] = owner
+
+    class LocalEip712Api:
+        def sign_eip712(self, payload):
+            signed = Account.sign_message(
+                encode_typed_data(full_message=payload), private_key=owner_key)
+            return "0x" + signed.signature.hex()
+
+    expected = Account.sign_message(
+        encode_typed_data(full_message=value), private_key=owner_key)
+    actual = TurnkeySafeSigner(
+        config(tmp_path, owner=owner, wallet=SAFE, wallet_kind="safe"),
+        LocalEip712Api()).sign_order(value)
+    assert actual == "0x" + expected.signature.hex()
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda value: value["message"].update(maker=WALLET),
+    lambda value: value["message"].update(signer=SAFE),
+    lambda value: value["message"].update(signatureType=3),
+    lambda value: value["message"].update(takerAmount=25_000_001),
+])
+def test_safe_policy_mismatch_fails_before_turnkey(tmp_path, mutation):
+    value = safe_order()
+    mutation(value)
+    api = FakeApi()
+    cfg = config(tmp_path, wallet=SAFE, wallet_kind="safe")
+    with pytest.raises(RuntimeError, match="outside the Turnkey LP policy"):
+        TurnkeySafeSigner(cfg, api).sign_order(value)
+    assert api.payload is None
+
+
 @pytest.mark.parametrize("mutation", [
     lambda value: value["message"].update(maker=OWNER),
     lambda value: value["message"].update(signatureType=0),
@@ -164,6 +232,51 @@ def test_clob_builder_uses_remote_signer_and_rejects_market_orders(tmp_path):
     assert signed.signature.startswith("0x" + "11" * 64 + "1b")
     with pytest.raises(RuntimeError, match="does not allow market orders"):
         builder.build_market_order(None, None)
+
+
+def test_safe_builder_uses_safe_funder_and_eoa_signer(tmp_path):
+    from py_clob_client_v2.clob_types import OrderArgsV2, PartialCreateOrderOptions
+    from py_clob_client_v2.order_builder.constants import BUY
+
+    cfg = config(tmp_path, wallet=SAFE, wallet_kind="safe")
+    signer = TurnkeySafeSigner(cfg, FakeApi())
+    builder = TurnkeyOrderBuilder(signer, funder=SAFE)
+    signed = builder.build_order(
+        OrderArgsV2(token_id="2", price=0.49, size=20, side=BUY),
+        PartialCreateOrderOptions(tick_size="0.01", neg_risk=False),
+    )
+    assert signed.maker.lower() == SAFE.lower()
+    assert signed.signer.lower() == OWNER.lower()
+    assert int(signed.signatureType) == 2
+
+
+def test_safe_binding_verifies_single_owner_and_threshold(tmp_path):
+    from eth_abi import encode
+
+    replies = iter([
+        "0x" + encode(["address[]"], [[OWNER]]).hex(),
+        "0x" + (1).to_bytes(32, "big").hex(),
+    ])
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"result": next(replies)}))
+    assert_safe_binding(
+        config(tmp_path, wallet=SAFE, wallet_kind="safe"),
+        transport=transport)
+
+
+def test_safe_binding_rejects_wrong_owner(tmp_path):
+    from eth_abi import encode
+
+    replies = iter([
+        "0x" + encode(["address[]"], [[WALLET]]).hex(),
+        "0x" + (1).to_bytes(32, "big").hex(),
+    ])
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"result": next(replies)}))
+    with pytest.raises(RuntimeError, match="sole 1/1 Safe owner"):
+        assert_safe_binding(
+            config(tmp_path, wallet=SAFE, wallet_kind="safe"),
+            transport=transport)
 
 
 def test_remote_signer_rejects_raw_hashes(tmp_path):

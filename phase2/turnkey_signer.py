@@ -1,4 +1,4 @@
-"""Fail-closed Turnkey signer for Polymarket V2 Deposit Wallet orders.
+"""Fail-closed Turnkey signer for Polymarket V2 smart-wallet orders.
 
 The Turnkey API credential authorizes requests to Turnkey; it is not the
 Polymarket owner key.  The owner key remains inside Turnkey and the service
@@ -21,6 +21,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 
 CHAIN_ID = 137
+WALLET_KIND_DEPOSIT = "deposit"
+WALLET_KIND_SAFE = "safe"
 STANDARD_EXCHANGE_V2 = "0xE111180000d2663C0091e4f400237545B87B996B"
 NEG_RISK_EXCHANGE_V2 = "0xe2222d279d744050d28e00520010520000310F59"
 ALLOWED_EXCHANGES = {STANDARD_EXCHANGE_V2.lower(), NEG_RISK_EXCHANGE_V2.lower()}
@@ -89,6 +91,16 @@ class TurnkeySignerConfig:
     deposit_wallet: str
     max_order_raw: int = 25_000_000
     api_base_url: str = "https://api.turnkey.com"
+    wallet_kind: str = WALLET_KIND_DEPOSIT
+
+    @property
+    def funder(self) -> str:
+        """Smart-wallet address holding collateral (kept compatible with old env)."""
+        return self.deposit_wallet
+
+    @property
+    def signature_type(self) -> int:
+        return 3 if self.wallet_kind == WALLET_KIND_DEPOSIT else 2
 
     @classmethod
     def from_env(cls) -> "TurnkeySignerConfig":
@@ -99,16 +111,24 @@ class TurnkeySignerConfig:
             api_private_key_path=_required_env("PHASE2_TURNKEY_API_PRIVATE_KEY_FILE"),
             private_key_id=_required_env("PHASE2_TURNKEY_PRIVATE_KEY_ID"),
             owner_eoa=_required_env("PHASE2_OWNER_EOA"),
-            deposit_wallet=_required_env("PHASE2_DEPOSIT_WALLET"),
+            deposit_wallet=(os.getenv("PHASE2_FUNDER_ADDRESS", "").strip()
+                            or _required_env("PHASE2_DEPOSIT_WALLET")),
             max_order_raw=int(os.getenv("PHASE2_TURNKEY_MAX_ORDER_RAW", "25000000")),
             api_base_url=os.getenv("PHASE2_TURNKEY_API_URL", "https://api.turnkey.com"),
+            wallet_kind=os.getenv(
+                "PHASE2_WALLET_KIND", WALLET_KIND_DEPOSIT).strip().lower(),
         )
 
     def validate(self) -> None:
         from eth_utils import is_address
 
         if not is_address(self.owner_eoa) or not is_address(self.deposit_wallet):
-            raise ValueError("invalid Turnkey owner or Deposit Wallet address")
+            raise ValueError("invalid Turnkey owner or funder address")
+        if self.wallet_kind not in {WALLET_KIND_DEPOSIT, WALLET_KIND_SAFE}:
+            raise ValueError("PHASE2_WALLET_KIND must be deposit or safe")
+        if (self.wallet_kind == WALLET_KIND_SAFE
+                and self.owner_eoa.lower() == self.funder.lower()):
+            raise ValueError("Safe funder must differ from its owner EOA")
         if not self.organization_id or not self.service_user_id or not self.private_key_id:
             raise ValueError("incomplete Turnkey identity")
         if not 1 <= self.max_order_raw <= 25_000_000:
@@ -233,6 +253,78 @@ def build_deposit_wallet_typed_data(
     }
 
 
+def _turnkey_order_payload(order_typed_data: dict[str, Any]) -> dict[str, Any]:
+    """Make a normal Order payload lossless and JSON-safe for Turnkey."""
+    payload = {
+        "primaryType": order_typed_data.get("primaryType"),
+        "types": dict(order_typed_data.get("types") or {}),
+        "domain": dict(order_typed_data.get("domain") or {}),
+        "message": dict(order_typed_data.get("message") or {}),
+    }
+    if "tokenId" in payload["message"]:
+        payload["message"]["tokenId"] = str(payload["message"]["tokenId"])
+    for field in ("metadata", "builder"):
+        value = payload["message"].get(field)
+        if isinstance(value, bytes):
+            payload["message"][field] = "0x" + value.hex()
+    return payload
+
+
+def _valid_order(typed_data: dict[str, Any], *, maker: str, signer: str,
+                 signature_type: int, max_order_raw: int) -> bool:
+    domain = typed_data.get("domain") or {}
+    message = typed_data.get("message") or {}
+    try:
+        return (
+            typed_data.get("primaryType") == "Order"
+            and domain.get("name") == "Polymarket CTF Exchange"
+            and str(domain.get("version")) == "2"
+            and int(domain.get("chainId")) == CHAIN_ID
+            and str(domain.get("verifyingContract", "")).lower()
+            in ALLOWED_EXCHANGES
+            and str(message.get("maker", "")).lower() == maker.lower()
+            and str(message.get("signer", "")).lower() == signer.lower()
+            and int(message.get("signatureType")) == signature_type
+            and 0 <= int(message.get("makerAmount")) <= max_order_raw
+            and 0 <= int(message.get("takerAmount")) <= max_order_raw
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def assert_safe_binding(config: TurnkeySignerConfig, *,
+                        transport: Any | None = None) -> None:
+    """Verify the configured funder is a 1/1 Safe owned by the signer EOA."""
+    if config.wallet_kind != WALLET_KIND_SAFE:
+        return
+    from eth_abi import decode as abi_decode
+
+    rpc_url = os.getenv(
+        "PHASE2_RPC_URL", "https://polygon-bor-rpc.publicnode.com")
+    with httpx.Client(timeout=15, transport=transport) as client:
+        def call(data: str) -> str:
+            response = client.post(rpc_url, json={
+                "jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                "params": [{"to": config.funder, "data": data}, "latest"],
+            })
+            response.raise_for_status()
+            body = response.json()
+            if not isinstance(body, dict) or not isinstance(body.get("result"), str):
+                raise RuntimeError("fail-closed: Safe RPC verification failed")
+            return body["result"]
+
+        try:
+            owners = abi_decode(
+                ["address[]"], bytes.fromhex(call("0xa0e67e2b")[2:]))[0]
+            threshold = int(call("0xe75235b8"), 16)
+        except Exception as exc:
+            raise RuntimeError(
+                "fail-closed: unable to verify Safe owner binding") from exc
+    normalized = tuple(str(value).lower() for value in owners)
+    if normalized != (config.owner_eoa.lower(),) or threshold != 1:
+        raise RuntimeError("fail-closed: signer is not the sole 1/1 Safe owner")
+
+
 class TurnkeyDepositWalletSigner:
     """Produces the ERC-7739 signature consumed by Polymarket's Deposit Wallet."""
 
@@ -252,25 +344,10 @@ class TurnkeyDepositWalletSigner:
             "fail-closed: Turnkey signer accepts policy-visible EIP-712 orders only")
 
     def _validate_order(self, typed_data: dict[str, Any]) -> None:
-        domain = typed_data.get("domain") or {}
-        message = typed_data.get("message") or {}
-        wallet = self.config.deposit_wallet.lower()
-        try:
-            valid = (
-                typed_data.get("primaryType") == "Order"
-                and domain.get("name") == "Polymarket CTF Exchange"
-                and str(domain.get("version")) == "2"
-                and int(domain.get("chainId")) == CHAIN_ID
-                and str(domain.get("verifyingContract", "")).lower() in ALLOWED_EXCHANGES
-                and str(message.get("maker", "")).lower() == wallet
-                and str(message.get("signer", "")).lower() == wallet
-                and int(message.get("signatureType")) == 3
-                and 0 <= int(message.get("makerAmount")) <= self.config.max_order_raw
-                and 0 <= int(message.get("takerAmount")) <= self.config.max_order_raw
-            )
-        except (TypeError, ValueError):
-            valid = False
-        if not valid:
+        if not _valid_order(
+                typed_data, maker=self.config.funder,
+                signer=self.config.funder, signature_type=3,
+                max_order_raw=self.config.max_order_raw):
             raise RuntimeError("fail-closed: order is outside the Turnkey LP policy")
 
     def sign_order(self, typed_data: dict[str, Any]) -> str:
@@ -321,17 +398,49 @@ class TurnkeyDepositWalletSigner:
                 + encoded_type + len(order_type).to_bytes(2, "big").hex())
 
 
+class TurnkeySafeSigner:
+    """Sign policy-visible CLOB orders for an existing owner-controlled Safe."""
+
+    def __init__(self, config: TurnkeySignerConfig, api: TurnkeyApiClient):
+        config.validate()
+        if config.wallet_kind != WALLET_KIND_SAFE:
+            raise ValueError("TurnkeySafeSigner requires wallet_kind=safe")
+        self.config = config
+        self.api = api
+
+    def address(self) -> str:
+        return self.config.owner_eoa
+
+    def get_chain_id(self) -> int:
+        return CHAIN_ID
+
+    def sign(self, _message_hash: bytes) -> str:
+        raise RuntimeError(
+            "fail-closed: Turnkey signer accepts policy-visible EIP-712 orders only")
+
+    def sign_order(self, typed_data: dict[str, Any]) -> str:
+        if not _valid_order(
+                typed_data, maker=self.config.funder,
+                signer=self.config.owner_eoa, signature_type=2,
+                max_order_raw=self.config.max_order_raw):
+            raise RuntimeError("fail-closed: order is outside the Turnkey LP policy")
+        return self.api.sign_eip712(_turnkey_order_payload(typed_data))
+
+
 class TurnkeyOrderBuilder:
     """py-clob-client-v2 OrderBuilder replacement with remote V2 signing."""
 
-    def __init__(self, signer: TurnkeyDepositWalletSigner, *, funder: str):
+    def __init__(self, signer: Any, *, funder: str,
+                 signature_type: int | None = None):
         from py_clob_client_v2.order_builder.builder import OrderBuilder
         from py_clob_client_v2.order_utils import SignatureTypeV2
 
+        resolved = (signature_type if signature_type is not None
+                    else signer.config.signature_type)
         self._base = OrderBuilder(
-            signer=signer, signature_type=SignatureTypeV2.POLY_1271, funder=funder)
+            signer=signer, signature_type=SignatureTypeV2(resolved), funder=funder)
         self.signer = signer
-        self.signature_type = SignatureTypeV2.POLY_1271
+        self.signature_type = SignatureTypeV2(resolved)
         self.funder = funder
 
     def __getattr__(self, name: str) -> Any:
@@ -348,7 +457,7 @@ class TurnkeyOrderBuilder:
         from py_clob_client_v2.config import get_contract_config
         from py_clob_client_v2.constants import BYTES32_ZERO
         from py_clob_client_v2.order_builder.builder import ROUNDING_CONFIG
-        from py_clob_client_v2.order_utils import ExchangeOrderBuilderV2
+        from py_clob_client_v2.order_utils import ExchangeOrderBuilderV2, SignatureTypeV2
         from py_clob_client_v2.order_utils.model.order_data_v2 import OrderDataV2
         from py_clob_client_v2.order_utils.model.order_data_v2 import SignedOrderV2
 
@@ -364,7 +473,8 @@ class TurnkeyOrderBuilder:
             makerAmount=str(maker_amount),
             takerAmount=str(taker_amount),
             side=side,
-            signer=self.funder,
+            signer=(self.funder if self.signature_type == SignatureTypeV2.POLY_1271
+                    else self.signer.address()),
             signatureType=self.signature_type,
             timestamp=str(_time.time_ns() // 1_000_000),
             metadata=getattr(order_args, "metadata", BYTES32_ZERO),
@@ -391,8 +501,11 @@ def build_turnkey_clob_client(
         raise ValueError("Turnkey CLOB client requires all L2 credentials")
     from py_clob_client_v2 import ApiCreds, BuilderConfig, ClobClient, SignatureTypeV2
 
+    assert_safe_binding(config)
     remote_api = api or TurnkeyApiClient(config)
-    remote_signer = TurnkeyDepositWalletSigner(config, remote_api)
+    remote_signer = (TurnkeyDepositWalletSigner(config, remote_api)
+                     if config.wallet_kind == WALLET_KIND_DEPOSIT
+                     else TurnkeySafeSigner(config, remote_api))
     # The constructor currently requires a key to enter L2 mode. Replace both
     # local signer references before returning; this known scalar is never used.
     bootstrap_key = "0x" + "0" * 63 + "1"
@@ -400,10 +513,12 @@ def build_turnkey_clob_client(
     client = ClobClient(
         host=host, chain_id=CHAIN_ID, key=bootstrap_key,
         creds=ApiCreds(api_key, api_secret, api_passphrase),
-        signature_type=SignatureTypeV2.POLY_1271,
-        funder=config.deposit_wallet, builder_config=builder,
+        signature_type=SignatureTypeV2(config.signature_type),
+        funder=config.funder, builder_config=builder,
         use_server_time=True, retry_on_error=False,
     )
     client.signer = remote_signer
-    client.builder = TurnkeyOrderBuilder(remote_signer, funder=config.deposit_wallet)
+    client.builder = TurnkeyOrderBuilder(
+        remote_signer, funder=config.funder,
+        signature_type=config.signature_type)
     return client
