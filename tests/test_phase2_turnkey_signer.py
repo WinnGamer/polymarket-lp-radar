@@ -115,6 +115,38 @@ def test_turnkey_zero_padded_recovery_parity_is_accepted(tmp_path):
     assert signature.endswith("1c")
 
 
+def test_api_can_sign_one_exact_policy_scoped_digest(tmp_path):
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"activity": {"result": {
+            "signRawPayloadResult": {"r": "01", "s": "02", "v": "0"}
+        }}})
+
+    api = TurnkeyApiClient(
+        config(tmp_path), transport=httpx.MockTransport(handler))
+    try:
+        api.sign_digest("0x" + "ab" * 32)
+    finally:
+        api.close()
+    params = captured["body"]["parameters"]
+    assert params["payload"] == "ab" * 32
+    assert params["encoding"] == "PAYLOAD_ENCODING_HEXADECIMAL"
+    assert params["hashFunction"] == "HASH_FUNCTION_NO_OP"
+
+
+@pytest.mark.parametrize("digest", ["", "0x01", "0x" + "zz" * 32])
+def test_api_rejects_invalid_digest_before_turnkey(tmp_path, digest):
+    api = TurnkeyApiClient(config(tmp_path), transport=httpx.MockTransport(
+        lambda _request: pytest.fail("invalid digest reached Turnkey")))
+    try:
+        with pytest.raises(ValueError, match="digest"):
+            api.sign_digest(digest)
+    finally:
+        api.close()
+
+
 def test_tkcli_p256_suffix_is_accepted_without_leaking_key(tmp_path):
     cfg = config(tmp_path)
     private_path = tmp_path / "api.private"

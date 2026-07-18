@@ -194,15 +194,36 @@ class TurnkeyApiClient:
         return None
 
     def sign_eip712(self, payload: dict[str, Any]) -> str:
+        return self._sign_raw(
+            json.dumps(payload, separators=(",", ":")),
+            encoding="PAYLOAD_ENCODING_EIP712",
+            hash_function="HASH_FUNCTION_NOT_APPLICABLE",
+        )
+
+    def sign_digest(self, digest: str) -> str:
+        """Sign one already-hashed 32-byte digest for a policy-scoped relayer."""
+        raw = digest.removeprefix("0x")
+        if len(raw) != 64:
+            raise ValueError("Turnkey digest must be exactly 32 bytes")
+        try:
+            bytes.fromhex(raw)
+        except ValueError as exc:
+            raise ValueError("Turnkey digest must be hexadecimal") from exc
+        return self._sign_raw(
+            raw, encoding="PAYLOAD_ENCODING_HEXADECIMAL",
+            hash_function="HASH_FUNCTION_NO_OP")
+
+    def _sign_raw(self, payload: str, *, encoding: str,
+                  hash_function: str) -> str:
         body = json.dumps({
             "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
             "timestampMs": str(int(time.time() * 1000)),
             "organizationId": self.config.organization_id,
             "parameters": {
                 "signWith": self.config.private_key_id,
-                "payload": json.dumps(payload, separators=(",", ":")),
-                "encoding": "PAYLOAD_ENCODING_EIP712",
-                "hashFunction": "HASH_FUNCTION_NOT_APPLICABLE",
+                "payload": payload,
+                "encoding": encoding,
+                "hashFunction": hash_function,
             },
         }, separators=(",", ":"))
         response = self._http.post(
