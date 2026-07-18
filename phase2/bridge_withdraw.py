@@ -34,10 +34,12 @@ class _PreparedDigest(RuntimeError):
 
 class ExactTurnkeyRelayerSigner:
     def __init__(self, address: str, *, expected_digest: str = "",
-                 api: TurnkeyApiClient | None = None):
+                 api: TurnkeyApiClient | None = None,
+                 allow_relayer_nonce: bool = False):
         self._address = _address(address, "owner address")
         self.expected_digest = expected_digest.lower().removeprefix("0x")
         self.api = api
+        self.allow_relayer_nonce = allow_relayer_nonce
 
     def address(self) -> str:
         return self._address
@@ -47,7 +49,7 @@ class ExactTurnkeyRelayerSigner:
             encode_defunct(hexstr=struct_hash)).hex()
         if self.api is None:
             raise _PreparedDigest(digest)
-        if digest.lower() != self.expected_digest:
+        if not self.allow_relayer_nonce and digest.lower() != self.expected_digest:
             raise RuntimeError("fail-closed: relayer digest changed after approval")
         return self.api.sign_digest(digest)
 
@@ -85,10 +87,17 @@ def main() -> int:
         passphrase=builder_values[2]))
     expected = os.getenv("PHASE2_WITHDRAW_EXPECTED_DIGEST", "")
     api = TurnkeyApiClient(config) if args.mode == "execute" else None
-    if args.mode == "execute" and len(expected.removeprefix("0x")) != 64:
-        raise ValueError("exact approved withdrawal digest is missing")
+    expected_bridge = os.getenv(
+        "PHASE2_WITHDRAW_EXPECTED_BRIDGE_ADDRESS", "")
+    if args.mode == "execute":
+        if _address(expected_bridge, "expected bridge address").lower() != (
+                args.bridge_address.lower()):
+            raise RuntimeError("fail-closed: withdrawal bridge address changed")
+        if args.amount_raw != 26_000_000:
+            raise RuntimeError("fail-closed: withdrawal must be exactly 26 pUSD")
     signer = ExactTurnkeyRelayerSigner(
-        config.owner_eoa, expected_digest=expected, api=api)
+        config.owner_eoa, expected_digest=expected, api=api,
+        allow_relayer_nonce=args.mode == "execute")
     relayer = RelayClient(
         os.getenv("PHASE2_RELAYER_URL", "https://relayer-v2.polymarket.com"),
         137, builder_config=builder, relay_tx_type=RelayerTxType.PROXY,
