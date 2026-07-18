@@ -5,7 +5,7 @@ import pytest
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
                                 assert_geoblock_allowed, assert_market_routing,
-                                cancel_order_by_id, _client)
+                                cancel_order_by_id, cancel_spike_order, _client)
 
 
 def cfg(**changes):
@@ -184,3 +184,23 @@ def test_cancel_order_uses_v2_typed_payload():
     assert cancel_order_by_id(client, "0xabc", Payload) == {"canceled": True}
     assert isinstance(client.received, Payload)
     assert client.received.orderID == "0xabc"
+
+
+def test_targeted_spike_cleanup_never_falls_back_to_cancel_all():
+    class Client:
+        cancel_all_called = False
+
+        def cancel_order(self, _payload):
+            raise ConnectionError("network interrupted")
+
+        def cancel_all(self):
+            self.cancel_all_called = True
+
+    class Payload:
+        def __init__(self, orderID):
+            self.orderID = orderID
+
+    client = Client()
+    with pytest.raises(RuntimeError, match="no account-wide cancellation"):
+        cancel_spike_order(client, "0xabc", Payload)
+    assert client.cancel_all_called is False

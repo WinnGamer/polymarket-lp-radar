@@ -765,6 +765,28 @@ The first real owner test on 2026-07-18 proved both 20-share legs scoring after
 30 seconds, heartbeat continuity, zero fills, full cancellation, and the full
 26 pUSD collateral balance restored. General-user enablement remains separate.
 
+### Owner pilot withdrawal and order-isolation update (2026-07-18)
+
+After the isolated-wallet quote test, the exact 26 pUSD balance was withdrawn
+through a Deposit Wallet `WALLET` batch and Polymarket Bridge to native Polygon
+USDC. The batch was confirmed and the bridge completed. The implementation is
+`phase2/bridge_withdraw.py`; it pins the bridge address and the exact 26 pUSD
+amount for that one recovery operation. The earlier PROXY relay attempt failed
+without moving pUSD and is retained only as audit history.
+
+All normal farm cancellation remains ID-scoped: the quoter records the two
+acknowledged order IDs and cancels only those IDs. Unknown orders stop recovery
+without being cancelled. The legacy owner-spike `cancel_all()` fallback was
+removed.
+
+However, Polymarket's REST heartbeat is account-wide. If it lapses, the CLOB
+dead-man switch can cancel manual orders on the same account even though the
+bot never sent a cancellation for them. Consequently, the current owner pilot
+requires zero pre-existing orders and forbids placing manual orders on that
+account while a farm session is running. General-user auto-farming must use a
+dedicated farming wallet/account before it can coexist with personal manual
+orders. See `docs/phase2-owner-pilot-2026-07-18.md` for the full record.
+
 Main-account Safe path (implemented fail-closed on 2026-07-18): the owner's
 connected EVM signer `0xc469...B5bD5` is publicly confirmed as the sole owner
 of Polymarket Safe/funder `0x2c4c...d057`. This account is not the test Deposit

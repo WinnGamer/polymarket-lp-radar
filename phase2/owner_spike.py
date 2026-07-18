@@ -163,6 +163,16 @@ def cancel_order_by_id(client, order_id: str, payload_type=None):
     return client.cancel_order(payload_type(orderID=order_id))
 
 
+def cancel_spike_order(client, order_id: str, payload_type=None):
+    """Cancel only the order created by this spike; never widen to the account."""
+    try:
+        return cancel_order_by_id(client, order_id, payload_type)
+    except Exception as exc:
+        raise RuntimeError(
+            "CRITICAL: targeted spike-order cancellation failed; "
+            "no account-wide cancellation was attempted") from exc
+
+
 def _client(config: OwnerSpikeConfig):
     if config.signer_backend == "turnkey":
         from .turnkey_signer import TurnkeySignerConfig, build_turnkey_clob_client
@@ -241,19 +251,13 @@ def run(config: OwnerSpikeConfig) -> int:
         if not order_id:
             raise RuntimeError("CLOB did not return an order id")
         print("live: post-only order accepted; cancelling immediately")
-        cancel_order_by_id(client, order_id)
+        cancel_spike_order(client, order_id)
         order_id = ""
         print("live: cancellation accepted")
         return 0
     finally:
         if order_id:
-            try:
-                cancel_order_by_id(client, order_id)
-            except Exception:
-                try:
-                    client.cancel_all()
-                except Exception:
-                    print("CRITICAL: automatic cancellation failed; cancel manually")
+            cancel_spike_order(client, order_id)
 
 
 def main() -> int:

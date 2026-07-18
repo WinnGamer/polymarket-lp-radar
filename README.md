@@ -16,6 +16,10 @@
 encrypted hosted-session-signer control panel and tested finite quote mechanics;
 continuous/user farming and the AI tier remain disabled.
 
+The owner-pilot decisions, live verification record, wallet/Turnkey constraints,
+withdrawal audit, and manual-order safety rule are recorded in
+[`docs/phase2-owner-pilot-2026-07-18.md`](docs/phase2-owner-pilot-2026-07-18.md).
+
 ## Stack
 
 - Python 3.12 core — `httpx` (Gamma + CLOB REST), async scanner
