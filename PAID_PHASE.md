@@ -251,7 +251,9 @@ never enabled by the cancellation confirmation alone.
 
 The live process must run from an allowed jurisdiction. The current DigitalOcean
 Frankfurt droplet remains Free-detector-only because Germany is geoblocked; owner
-quote tests run from the owner's Finland machine.
+quote tests run from the dedicated Helsinki Phase 2 server. Both its IPv4 and IPv6
+routes must independently return `blocked=false` and country `FI` immediately before
+an armed cycle.
 
 Owner-only unified live evidence (2026-07-16, Finland): on the then-highest-rated
 reward market with `min_size=20`, the cycle posted two neg-risk BUY legs (20 shares
@@ -296,6 +298,25 @@ reward 181 pUSD/day) instead of trusting copied IDs. Two bounded sessions (180 a
 two-order scoring check, canceled both orders, and reconciled flat. No external fill
 arrived; none was manufactured through self-trading. Final state remained exactly
 26 pUSD and zero orders, trades, positions, YES, or NO tokens.
+
+Helsinki revalidation (2026-07-18): the signer, POLY_1271 Deposit Wallet, CLOB L2
+credentials, and Builder/Relayer credentials were moved to the dedicated server and
+passed read-only identity/auth checks. A mechanical post-only 20-share order was
+accepted and immediately canceled with no fill. During candidate selection,
+`/sampling-markets` still showed one fast earnings market near 0.595 while its live
+book had already moved to 0.92/0.99. The detector now replaces the sampling snapshot
+price with `(best_bid + best_ask) / 2` whenever the same competition pass has a
+two-sided live book; one-sided books retain the snapshot fallback. The exact monetary
+cap comparison also uses decimal arithmetic, so the `0.68 * 20` boundary at 13.60
+no longer fails because of binary-float noise.
+
+After those guards passed 388 Linux tests, a finite armed cycle on the then-current
+Claude Opus reward market posted 20 YES at 0.69 and 20 NO at 0.30 (19.80 pUSD total,
+`min_size=20`, `max_spread=4.5`, `moas=30`, neg-risk), maintained heartbeat, and
+returned `scoring=2`. It canceled both orders and returned `safe_cleanup=true` with
+inventory `FLAT`. Independent REST and durable-store audits showed 0 open orders,
+0 trades, 0 fills, 0 positions, 26 pUSD collateral, every test order
+`CLOSED_RECONCILED`, and a stable safe-resume checkpoint.
 
 ### Owner-armed one-sided unwind
 
