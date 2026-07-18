@@ -25,6 +25,19 @@ def main() -> int:
     print(f"funder={config.deposit_wallet}")
     print(f"collateral_raw={collateral['balance']}")
     print(f"open_orders={len(orders)}")
+    if "--show-orders" in __import__("sys").argv[1:]:
+        for index, order in enumerate(orders, 1):
+            if not isinstance(order, dict):
+                raise RuntimeError("fail-closed: malformed open order")
+            order_id = str(order.get("id") or order.get("orderID") or "")
+            market = str(order.get("market") or "")
+            original = float(order.get("original_size") or 0)
+            matched = float(order.get("size_matched") or 0)
+            print(
+                f"order_{index}=id…{order_id[-8:]},market={market},"
+                f"side={order.get('side')},price={order.get('price')},"
+                f"remaining={max(0.0, original - matched):g}"
+            )
     return 0
 
 
