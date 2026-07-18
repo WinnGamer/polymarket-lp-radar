@@ -82,6 +82,21 @@ def test_api_stamp_and_eip712_request(tmp_path):
                    ec.ECDSA(hashes.SHA256()))
 
 
+def test_turnkey_zero_padded_recovery_parity_is_accepted(tmp_path):
+    def handler(_request):
+        return httpx.Response(200, json={"activity": {"result": {
+            "signRawPayloadResult": {"r": "01", "s": "02", "v": "01"}
+        }}})
+
+    api = TurnkeyApiClient(config(tmp_path), transport=httpx.MockTransport(handler))
+    try:
+        signature = api.sign_eip712(build_deposit_wallet_typed_data(
+            order(), deposit_wallet=WALLET))
+    finally:
+        api.close()
+    assert signature.endswith("1c")
+
+
 def test_tkcli_p256_suffix_is_accepted_without_leaking_key(tmp_path):
     cfg = config(tmp_path)
     private_path = tmp_path / "api.private"

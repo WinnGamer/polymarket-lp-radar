@@ -185,7 +185,13 @@ class TurnkeyApiClient:
         try:
             r = str(result["r"]).removeprefix("0x").zfill(64)
             s = str(result["s"]).removeprefix("0x").zfill(64)
-            parity = int(str(result["v"]), 0)
+            raw_parity = str(result["v"]).lower()
+            if raw_parity in {"0", "00", "0x0", "0x00"}:
+                parity = 0
+            elif raw_parity in {"1", "01", "0x1", "0x01"}:
+                parity = 1
+            else:
+                raise ValueError("unsupported recovery parity")
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError("fail-closed: malformed Turnkey signature") from exc
         if len(r) != 64 or len(s) != 64 or parity not in (0, 1):
