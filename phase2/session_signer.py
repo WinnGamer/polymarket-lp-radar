@@ -32,6 +32,10 @@ MAX_TTL_SEC = 24 * 60 * 60
 DEFAULT_TTL_SEC = 6 * 60 * 60
 DEFAULT_MAX_BALANCE_USD = Decimal("30")
 MIN_ACTIVE_WINDOW_SEC = 120
+PUBLIC_RELAYER_GRANT_BLOCK_REASON = (
+    "Polymarket public relayer blocks Deposit Wallet self-calls for "
+    "authorizeSessionSigner; hosted session authorization is unavailable"
+)
 
 
 @dataclass(frozen=True)
@@ -205,7 +209,8 @@ class HostedSessionManager:
     def __init__(self, *, owner_chat_id: int, owner_address: str,
                  wallet_address: str, store: Any, vault: SessionKeyVault,
                  chain: Any, owner_signer: Any | None = None,
-                 relayer: Any | None = None, clock: Any = time.time):
+                 relayer: Any | None = None, clock: Any = time.time,
+                 grant_submission_supported: bool = False):
         if owner_chat_id <= 0:
             raise ValueError("owner Telegram chat ID is required")
         self.owner_chat_id = owner_chat_id
@@ -217,6 +222,10 @@ class HostedSessionManager:
         self.owner_signer = owner_signer
         self.relayer = relayer
         self.clock = clock
+        # The public Builder relayer rejects the required wallet self-call.
+        # Keep this injectable only so the contract/payload boundary can be
+        # tested and so an official supported submitter can be wired later.
+        self.grant_submission_supported = bool(grant_submission_supported)
 
     def generate(self, *, ttl_sec: int = DEFAULT_TTL_SEC,
                  max_balance_usd: Any = DEFAULT_MAX_BALANCE_USD
@@ -274,6 +283,8 @@ class HostedSessionManager:
             max_balance, ready, reason)
 
     def authorize(self) -> SessionStatus:
+        if not self.grant_submission_supported:
+            raise RuntimeError(f"fail-closed: {PUBLIC_RELAYER_GRANT_BLOCK_REASON}")
         row = self._row()
         ttl = validate_ttl(row["ttl_sec"])
         now = int(self.clock())
@@ -302,6 +313,8 @@ class HostedSessionManager:
         return self.status()
 
     def revoke(self) -> SessionStatus:
+        if not self.grant_submission_supported:
+            raise RuntimeError(f"fail-closed: {PUBLIC_RELAYER_GRANT_BLOCK_REASON}")
         row = self._row()
         now = int(self.clock())
         proposal = build_revoke_session_proposal(

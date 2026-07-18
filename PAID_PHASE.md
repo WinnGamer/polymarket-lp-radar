@@ -700,7 +700,7 @@ The owner explicitly selected option 3 for an owner-account-first beta and
 accepted that the service has temporary custodial control while the grant is
 active. This does not authorize an unbounded or shared-wallet implementation.
 
-Implemented foundation:
+Implemented foundation (authorization path currently blocked):
 
 - `phase2/session_signer.py`: server-side key generation, Fernet encryption,
   Deposit Wallet self-call proposals for `authorizeSessionSigner` / revoke,
@@ -711,14 +711,23 @@ Implemented foundation:
 - `phase2_session_signers` schema v6: one isolated signer record per Telegram
   account; public reads never return ciphertext.
 - Owner-only `/paid` Telegram panel: generate internally (never paste a private
-  key into Telegram), select 1/6/24-hour TTL and $30/$50/$100 wallet cap,
-  authorize with a second confirmation, run an authenticated read-only CLOB
-  preflight, and revoke.
+  key into Telegram) and select 1/6/24-hour TTL and $30/$50/$100 wallet cap.
+  The authorize control is disabled because the public Builder relayer rejects
+  the required Deposit Wallet self-call with `authorizeSessionSigner not
+  allowed`.
 - `Dockerfile.paid` / `docker-compose.paid.yml`: combined Helsinki image so the
   bot and signer stay on one host. Migration completed 2026-07-18; DigitalOcean
   polling is stopped and CI now deploys only to Helsinki.
 
-Creating or authorizing a signer does **not** start trading. The continuous
+The deployed Deposit Wallet requires authorization to be an owner-signed
+self-call through its Factory. The Factory's `proxy` function is operator-only,
+so the owner cannot bypass the relayer with a direct Polygon transaction. As of
+2026-07-18 neither official public relayer SDK exposes a separate supported
+session-grant endpoint. The first live attempt was rejected before execution;
+on-chain authorization remained zero and no funds moved. Do not re-enable this
+button unless Polymarket documents or ships a supported grant mechanism.
+
+Creating a signer does **not** start trading. The continuous
 quoter remains paused until its service lifecycle, market selection, per-user
 risk settings, panic cancellation, backups, and watchdog are wired to this gate.
 

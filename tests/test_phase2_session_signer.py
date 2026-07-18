@@ -45,12 +45,13 @@ def store(tmp_path):
     return result
 
 
-def manager(store, chain, vault=None):
+def manager(store, chain, vault=None, *, grant_submission_supported=True):
     return HostedSessionManager(
         owner_chat_id=CHAT_ID, owner_address=OWNER, wallet_address=WALLET,
         store=store, vault=vault or SessionKeyVault(
             SessionKeyVault.new_master_key()),
         chain=chain, clock=lambda: NOW,
+        grant_submission_supported=grant_submission_supported,
     )
 
 
@@ -145,6 +146,22 @@ def test_authorize_updates_only_after_confirmed_matching_post_state(store, monke
     assert status.authorized_until == NOW + 3600
     assert subject.private_key_for_signing().startswith("0x")
     assert row["signer_address"] == status.signer_address
+
+
+def test_public_relayer_session_grant_is_disabled_fail_closed(store, monkeypatch):
+    subject = manager(store, Chain(), grant_submission_supported=False)
+    subject.generate(ttl_sec=3600)
+    submitted = False
+
+    def submit(*_args, **_kwargs):
+        nonlocal submitted
+        submitted = True
+
+    monkeypatch.setattr(subject, "_submit", submit)
+    with pytest.raises(RuntimeError, match="public relayer blocks"):
+        subject.authorize()
+    assert submitted is False
+    assert store.get_session_signer(CHAT_ID)["state"] == "PENDING"
 
 
 def test_authorize_never_submits_above_custody_cap(store, monkeypatch):

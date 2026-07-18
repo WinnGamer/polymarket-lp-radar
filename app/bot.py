@@ -799,14 +799,11 @@ def _paid_kb(row: dict | None, *, confirm: str = "") -> InlineKeyboardMarkup:
             InlineKeyboardButton("$50", callback_data="paid:cap:50"),
             InlineKeyboardButton("$100", callback_data="paid:cap:100"),
         ])
-        if row.get("state") != "ACTIVE":
-            rows.append([InlineKeyboardButton(
-                "✅ Authorize", callback_data="paid:authorize")])
-        else:
+        if row.get("state") == "ACTIVE":
             rows.append([InlineKeyboardButton(
                 "🔎 CLOB auth preflight", callback_data="paid:preflight")])
-        rows.append([InlineKeyboardButton(
-            "🛑 Revoke", callback_data="paid:revoke")])
+            rows.append([InlineKeyboardButton(
+                "🛑 Revoke", callback_data="paid:revoke")])
     rows.append([
         InlineKeyboardButton("🔄 Refresh", callback_data="menu:paid"),
         InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
@@ -845,7 +842,9 @@ async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             "The bot farms only in the connected user's Deposit Wallet. "
             "While active, this hosted signer has temporary custodial control "
             "over that wallet's full balance.\n\n" + details +
-            "\n\nCreating or authorizing a signer does not start the quoter.")
+            "\n\n🚧 Hosted authorization is currently <b>BLOCKED</b>: "
+            "Polymarket's public Builder relayer does not allow the required "
+            "Deposit Wallet self-call. Trading remains paused; no funds were moved.")
         await _send_or_edit(update, text, _paid_kb(row))
     except Exception as exc:  # noqa: BLE001 - owner gets a redacted setup failure
         log.exception("Phase 2 owner panel failed")

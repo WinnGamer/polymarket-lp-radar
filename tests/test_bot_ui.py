@@ -203,13 +203,20 @@ class TestKeyboards:
         assert "menu:paid" not in normal
         assert "menu:paid" in owner
 
-    def test_paid_panel_has_bounded_ttl_cap_and_revoke_controls(self):
+    def test_paid_panel_has_bounded_policy_without_unsupported_grant_controls(self):
         row = {"state": "PENDING"}
         cbs = [b.callback_data for line in _paid_kb(row).inline_keyboard
                for b in line]
         assert {"paid:ttl:3600", "paid:ttl:21600", "paid:ttl:86400"} <= set(cbs)
         assert {"paid:cap:30", "paid:cap:50", "paid:cap:100"} <= set(cbs)
-        assert "paid:authorize" in cbs and "paid:revoke" in cbs
+        assert "paid:authorize" not in cbs
+        assert "paid:revoke" not in cbs
+
+        active = {"state": "ACTIVE"}
+        active_cbs = [b.callback_data for line in _paid_kb(active).inline_keyboard
+                      for b in line]
+        assert "paid:preflight" in active_cbs
+        assert "paid:revoke" in active_cbs
 
     def test_filters_text_shows_term(self):
         assert "Any" in _filters_text(Filters(term=""))
