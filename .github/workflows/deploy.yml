@@ -30,29 +30,30 @@ jobs:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.DO_HOST }}
-          username: ${{ secrets.DO_USER }}
-          key: ${{ secrets.DO_SSH_KEY }}
+          host: ${{ secrets.HETZNER_HOST }}
+          username: ${{ secrets.HETZNER_USER }}
+          key: ${{ secrets.HETZNER_SSH_KEY }}
           script_stop: true
           script: |
-            cd /opt/lp-radar
+            cd /opt/lp-radar-paid
             git pull origin main
-            docker compose up -d --build
+            docker compose -f docker-compose.paid.yml up -d --build
             docker image prune -f
 
             echo "Waiting for container to become healthy..."
             for i in $(seq 1 30); do
-              status=$(docker inspect --format='{{.State.Health.Status}}' lp-radar-lp-radar-1 2>/dev/null || echo "starting")
+              container=$(docker compose -f docker-compose.paid.yml ps -q lp-radar-paid)
+              status=$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || echo "starting")
               echo "  [$i/30] health: $status"
               if [ "$status" = "healthy" ]; then
                 echo "Deploy done — container healthy!"
                 exit 0
               fi
               if [ "$status" = "unhealthy" ]; then
-                echo "Container reported unhealthy — check: docker compose logs --tail=100"
+                echo "Container reported unhealthy — check: docker compose -f docker-compose.paid.yml logs --tail=100"
                 exit 1
               fi
               sleep 10
             done
-            echo "Timed out waiting for healthy status — check: docker compose logs --tail=100"
+            echo "Timed out waiting for healthy status — check: docker compose -f docker-compose.paid.yml logs --tail=100"
             exit 1
