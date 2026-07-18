@@ -658,6 +658,9 @@ def main() -> int:
     ctf_coordinator = CtfProposalCoordinator(store, neg_risk=args.neg_risk)
     merge_executor = None
     if args.auto_merge:
+        if spike.signer_backend != "local":
+            raise ValueError(
+                "auto-merge is disabled for the policy-scoped Turnkey signer")
         from py_builder_relayer_client.client import RelayClient
         from py_builder_relayer_client.signer import Signer
         from py_builder_signing_sdk.config import BuilderConfig

@@ -5,7 +5,7 @@ import pytest
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
                                 assert_geoblock_allowed, assert_market_routing,
-                                cancel_order_by_id)
+                                cancel_order_by_id, _client)
 
 
 def cfg(**changes):
@@ -14,7 +14,7 @@ def cfg(**changes):
         private_key="", api_key="", api_secret="", api_passphrase="",
         deposit_wallet="", builder_code="", token_id="", price=0.01,
         size=5, max_notional_usd=DEFAULT_HARD_CAP_USD, confirmation="",
-        neg_risk=False,
+        neg_risk=False, signer_backend="local",
     )
     values.update(changes)
     return OwnerSpikeConfig(**values)
@@ -42,6 +42,56 @@ def test_auth_requires_signer_and_l2_credentials():
 
 def test_auth_accepts_well_formed_owner_config():
     auth_cfg().validate()
+
+
+def test_turnkey_auth_does_not_require_local_owner_key():
+    auth_cfg(private_key="", signer_backend="turnkey").validate()
+
+
+def test_unknown_signer_backend_fails_closed():
+    with pytest.raises(ValueError, match="SIGNER_BACKEND"):
+        auth_cfg(signer_backend="unknown").validate()
+
+
+def test_client_uses_turnkey_without_local_owner_key(monkeypatch):
+    from phase2 import turnkey_signer
+
+    class TurnkeyConfig:
+        deposit_wallet = "0x" + "22" * 20
+
+        def validate(self):
+            return None
+
+    monkeypatch.setattr(
+        turnkey_signer.TurnkeySignerConfig, "from_env",
+        classmethod(lambda _cls: TurnkeyConfig()))
+    captured = {}
+
+    def build(config, **kwargs):
+        captured.update(config=config, **kwargs)
+        return "turnkey-client"
+
+    monkeypatch.setattr(turnkey_signer, "build_turnkey_clob_client", build)
+    config = auth_cfg(private_key="", signer_backend="turnkey")
+    assert _client(config) == "turnkey-client"
+    assert captured["api_key"] == "key"
+    assert captured["builder_code"] == config.builder_code
+
+
+def test_turnkey_client_rejects_deposit_wallet_mismatch(monkeypatch):
+    from phase2 import turnkey_signer
+
+    class TurnkeyConfig:
+        deposit_wallet = "0x" + "44" * 20
+
+        def validate(self):
+            return None
+
+    monkeypatch.setattr(
+        turnkey_signer.TurnkeySignerConfig, "from_env",
+        classmethod(lambda _cls: TurnkeyConfig()))
+    with pytest.raises(RuntimeError, match="Wallet mismatch"):
+        _client(auth_cfg(private_key="", signer_backend="turnkey"))
 
 
 def test_live_requires_explicit_confirmation():

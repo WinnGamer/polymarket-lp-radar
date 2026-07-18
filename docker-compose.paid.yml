@@ -12,9 +12,12 @@ services:
       - /etc/lp-radar-paid/phase2-clob.env
       - /etc/lp-radar-paid/phase2-builder.env
       - /etc/lp-radar-paid/phase2-session.env
+      - /etc/lp-radar-paid/phase2-turnkey.env
     volumes:
       - lpradar-paid-bot-data:/data
       - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
+      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.public:/run/secrets/turnkey-api.public:ro
+      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.private:/run/secrets/turnkey-api.private:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import os,time,sys; p='/data/heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 180 else 1)"]
       interval: 60s

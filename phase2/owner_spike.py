@@ -34,6 +34,7 @@ class OwnerSpikeConfig:
     max_notional_usd: float
     confirmation: str
     neg_risk: bool = False
+    signer_backend: str = "local"
 
     @property
     def notional_usd(self) -> float:
@@ -59,6 +60,7 @@ class OwnerSpikeConfig:
             confirmation=os.getenv("PHASE2_LIVE_CONFIRMATION", ""),
             neg_risk=args.neg_risk or os.getenv("PHASE2_NEG_RISK", "").lower()
             in {"1", "true", "yes"},
+            signer_backend=os.getenv("PHASE2_SIGNER_BACKEND", "local").lower(),
         )
 
     def validate(self) -> None:
@@ -66,21 +68,26 @@ class OwnerSpikeConfig:
             raise ValueError("owner spike is locked to Polygon mainnet (chain_id=137)")
         if self.mode not in {"inspect", "auth", "live"}:
             raise ValueError("mode must be inspect, auth, or live")
+        if self.signer_backend not in {"local", "turnkey"}:
+            raise ValueError("PHASE2_SIGNER_BACKEND must be local or turnkey")
         if self.max_notional_usd <= 0 or self.max_notional_usd > DEFAULT_HARD_CAP_USD:
             raise ValueError(f"hard cap must be >0 and <= ${DEFAULT_HARD_CAP_USD:.2f}")
         if self.mode == "inspect":
             return
 
-        missing = [name for name, value in (
-            ("PHASE2_OWNER_PRIVATE_KEY", self.private_key),
+        required = [
             ("PHASE2_CLOB_API_KEY", self.api_key),
             ("PHASE2_CLOB_SECRET", self.api_secret),
             ("PHASE2_CLOB_PASSPHRASE", self.api_passphrase),
             ("PHASE2_DEPOSIT_WALLET", self.deposit_wallet),
-        ) if not value]
+        ]
+        if self.signer_backend == "local":
+            required.append(("PHASE2_OWNER_PRIVATE_KEY", self.private_key))
+        missing = [name for name, value in required if not value]
         if missing:
             raise ValueError("missing secrets/config: " + ", ".join(missing))
-        if not _PRIVATE_KEY.fullmatch(self.private_key):
+        if (self.signer_backend == "local"
+                and not _PRIVATE_KEY.fullmatch(self.private_key)):
             raise ValueError("PHASE2_OWNER_PRIVATE_KEY has an invalid format")
         if not _ADDRESS.fullmatch(self.deposit_wallet):
             raise ValueError("PHASE2_DEPOSIT_WALLET must be a Polygon address")
@@ -149,6 +156,19 @@ def cancel_order_by_id(client, order_id: str, payload_type=None):
 
 
 def _client(config: OwnerSpikeConfig):
+    if config.signer_backend == "turnkey":
+        from .turnkey_signer import TurnkeySignerConfig, build_turnkey_clob_client
+
+        turnkey = TurnkeySignerConfig.from_env()
+        turnkey.validate()
+        if turnkey.deposit_wallet.lower() != config.deposit_wallet.lower():
+            raise RuntimeError("fail-closed: Turnkey Deposit Wallet mismatch")
+        return build_turnkey_clob_client(
+            turnkey, api_key=config.api_key, api_secret=config.api_secret,
+            api_passphrase=config.api_passphrase,
+            builder_code=config.builder_code, host=config.host,
+        )
+
     from py_clob_client_v2 import ApiCreds, BuilderConfig, ClobClient, SignatureTypeV2
 
     builder = BuilderConfig(builder_code=config.builder_code) if config.builder_code else None

@@ -719,6 +719,14 @@ Implemented foundation (authorization path currently blocked):
   bot and signer stay on one host. Migration completed 2026-07-18; DigitalOcean
   polling is stopped and CI now deploys only to Helsinki.
 
+Owner-only isolated-wallet update (2026-07-18): the generated test owner was
+imported into Turnkey and the raw CLOB order-signing path now selects
+`PHASE2_SIGNER_BACKEND=turnkey`. Two policies allow only policy-visible EIP-712
+POLY_1271 orders for the fixed test Deposit Wallet, the standard or neg-risk V2
+exchange, Polygon chain 137, and at most 25,000,000 raw units per order side.
+Auto-merge remains fail-closed because these policies intentionally do not
+authorize arbitrary Deposit Wallet batches.
+
 The deployed Deposit Wallet requires authorization to be an owner-signed
 self-call through its Factory. The Factory's `proxy` function is operator-only,
 so the owner cannot bypass the relayer with a direct Polygon transaction. As of
