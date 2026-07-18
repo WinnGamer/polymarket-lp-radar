@@ -742,12 +742,15 @@ button unless Polymarket documents or ships a supported grant mechanism.
 Creating/importing a signer does **not** start trading. The owner-only Telegram
 control plane now keeps trading PAUSED by default and uses this explicit flow:
 
-1. Scan stores only the current owner-visible candidates; only B+ markets with
-   estimated payout >= $1/day and reward minimum <= 20 shares get a Farm button.
+1. Scan stores only the current owner-visible candidates. A Farm button appears
+   only when the market matches the owner's active Telegram filters (including
+   max min-shares), clears the B+ / expected-payout floor, and fits the separate
+   server safety ceilings `PHASE2_MAX_FARM_SHARES` and
+   `PHASE2_MAX_FARM_CAPITAL_USD` (both default to 200 for the owner pilot).
 2. Selecting Farm resolves fresh YES/NO token routing and runs the real public
    quoter in paper mode. No signer is loaded and no order is posted.
-3. A one-time nonce confirmation shows the market, per-side size, $20 capital
-   cap, rating floor, and expected-daily floor. Only the owner chat can confirm.
+3. A one-time nonce confirmation shows the market, per-side size, capital cap,
+   rating floor, and expected-daily floor. Only the owner chat can confirm.
 4. The bot starts an isolated `owner_quoter --mode session` process. It requires
    both live confirmation phrases injected for that child only; they are not
    stored in the server env.

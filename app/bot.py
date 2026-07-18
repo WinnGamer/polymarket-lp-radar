@@ -607,21 +607,31 @@ def _enrich_head(top_n: int) -> int:
     return max(DEDUPE_HEAD, top_n * 2)
 
 
-def _farmable(o: Opportunity) -> bool:
-    """Owner pilot gate: only B+ markets that fit the $20 hard cap."""
-    return (o.rating >= 52 and o.est_daily >= config.MIN_PAYOUT_PER_DAY
-            and 0 < o.min_size <= 20)
+def _farmable(o: Opportunity, filters) -> bool:
+    """Owner farm gate: honour the user's discovery filters plus hard limits."""
+    from phase2.limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
+
+    # A YES+NO pair costs at most approximately ``min_size`` pUSD at quoted
+    # prices below $1 combined.  Keep a separate server-owned capital ceiling;
+    # the Telegram filter narrows discovery but can never widen this limit.
+    max_size = min(float(filters.max_min_shares), MAX_FARM_SHARES)
+    return (o.rating >= max(52.0, float(filters.min_rating))
+            and o.est_daily >= max(config.MIN_PAYOUT_PER_DAY,
+                                   float(filters.min_expected_payout))
+            and 0 < o.min_size <= max_size
+            and o.min_size <= MAX_FARM_CAPITAL_USD)
 
 
 def _scan_actions_kb(opps: list[Opportunity] | None = None, *,
-                     paid_owner: bool = False) -> InlineKeyboardMarkup:
+                     paid_owner: bool = False, filters=None) -> InlineKeyboardMarkup:
     """Compact controls attached UNDER scan results so the panel is always
     reachable at the bottom — no scrolling back up after a scan."""
     rows: list[list[InlineKeyboardButton]] = []
     if paid_owner and opps:
         buttons = [InlineKeyboardButton(
             f"Farm #{idx}", callback_data=f"paid:select:{idx}")
-            for idx, opp in enumerate(opps, 1) if _farmable(opp)]
+            for idx, opp in enumerate(opps, 1)
+            if filters is not None and _farmable(opp, filters)]
         for offset in range(0, len(buttons), 3):
             rows.append(buttons[offset:offset + 3])
     rows.append([
@@ -682,7 +692,7 @@ async def _scan_into(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, message) -> N
     header = f"🎯 <b>Top {len(shown)} LP opportunities</b> · {cat}"
     await _safe_edit(
         message, _opps_message(shown, header),
-        _scan_actions_kb(shown, paid_owner=_is_paid_owner(chat_id)))
+        _scan_actions_kb(shown, paid_owner=_is_paid_owner(chat_id), filters=f))
 
 
 async def _do_scan(chat_id: int, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -904,8 +914,9 @@ async def _build_farm_spec(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
     """Resolve live token routing and run a no-signing quote preflight."""
     from phase2.farm_process import FarmSpec
 
-    if not _farmable(opportunity):
-        raise RuntimeError("market does not meet the owner pilot floor")
+    filters = await db.get_filters(chat_id)
+    if not _farmable(opportunity, filters):
+        raise RuntimeError("market no longer meets your farm filters or safety cap")
     pm: Polymarket = ctx.application.bot_data["pm"]
     market = await pm.clob_market(opportunity.condition_id)
     if market.get("active") is not True or market.get("closed") is not False:
@@ -918,12 +929,11 @@ async def _build_farm_spec(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
         raise RuntimeError("market does not expose a YES/NO token pair")
     rewards = market.get("rewards") or {}
     min_size = float(rewards.get("min_size") or opportunity.min_size)
-    if min_size <= 0 or min_size > 20:
-        raise RuntimeError("market minimum does not fit the $20 owner pilot")
-    filters = await db.get_filters(chat_id)
+    if min_size <= 0:
+        raise RuntimeError("market has no valid reward minimum")
     spec = FarmSpec(
         opportunity.condition_id, tokens["YES"], tokens["NO"],
-        opportunity.question, min_size, 20.0,
+        opportunity.question, min_size, min_size,
         bool(market.get("neg_risk")),
         min_rating=max(52.0, float(filters.min_rating)),
         min_expected_daily=max(

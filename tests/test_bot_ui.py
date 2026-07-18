@@ -5,7 +5,8 @@ from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
                      _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
-                     _scan_actions_kb, _enrich_head, _paid_kb, DEDUPE_HEAD)
+                     _scan_actions_kb, _enrich_head, _paid_kb, _farmable,
+                     DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
 
@@ -307,6 +308,17 @@ class TestKeyboards:
                 for row in _scan_actions_kb().inline_keyboard for b in row]
         cbs = [c for _, c in flat]
         assert "act:rescan" in cbs and "menu:filters" in cbs and "menu:main" in cbs
+
+    def test_owner_farm_button_honours_max_min_shares_filter(self):
+        opp = Opportunity(condition_id="c", question="farm", slug="farm", pool=100,
+                          max_spread=4, min_size=200, price=.5, competition=1,
+                          est_daily=10, rating=70)
+        assert _farmable(opp, Filters(max_min_shares=200, min_rating=52))
+        assert not _farmable(opp, Filters(max_min_shares=100, min_rating=52))
+        kb = _scan_actions_kb([opp], paid_owner=True,
+                              filters=Filters(max_min_shares=200, min_rating=52))
+        assert any(button.callback_data == "paid:select:1"
+                   for row in kb.inline_keyboard for button in row)
 
     def test_enrich_head_scales_with_top_n(self):
         assert _enrich_head(5) == DEDUPE_HEAD          # small N keeps the floor

@@ -8,6 +8,8 @@ import sys
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Protocol
 
+from .limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
+
 
 @dataclass(frozen=True)
 class FarmSpec:
@@ -30,10 +32,12 @@ class FarmSpec:
                 not self.no_token_id.isdigit() or
                 self.yes_token_id == self.no_token_id):
             raise ValueError("invalid farm token IDs")
-        if not 0 < self.size <= 20:
-            raise ValueError("farm size must be in (0, 20]")
-        if not 0 < self.max_capital_usd <= 20:
-            raise ValueError("farm capital cap must be in (0, 20]")
+        if not 0 < self.size <= MAX_FARM_SHARES:
+            raise ValueError(
+                f"farm size must be in (0, {MAX_FARM_SHARES:g}]")
+        if not 0 < self.max_capital_usd <= MAX_FARM_CAPITAL_USD:
+            raise ValueError(
+                f"farm capital cap must be in (0, {MAX_FARM_CAPITAL_USD:g}]")
         if self.min_rating < 0 or self.min_expected_daily < 1:
             raise ValueError("invalid profitability floor")
         if self.session_sec <= 0 or not 1 <= self.max_cycles <= 10:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .market_ws import MarketEvent, MarketWSClient, PaperStreamState, apply_paper_event
+from .limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
 from .owner_spike import LIVE_CONFIRMATION, OwnerSpikeConfig, _client, assert_geoblock_allowed
 from .quoter import (PaperState, PublicQuoterAPI, QuoteLeg, QuotePlan, QuoterConfig,
                      build_plan, decide_action)
@@ -661,8 +662,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--condition-id", default=os.getenv("PHASE2_CONDITION_ID", ""))
     parser.add_argument("--yes-token-id", default=os.getenv("PHASE2_YES_TOKEN_ID", ""))
     parser.add_argument("--no-token-id", default=os.getenv("PHASE2_NO_TOKEN_ID", ""))
-    parser.add_argument("--size", type=float, default=20)
-    parser.add_argument("--max-capital", type=float, default=20)
+    parser.add_argument("--size", type=float, default=MAX_FARM_SHARES)
+    parser.add_argument("--max-capital", type=float, default=MAX_FARM_CAPITAL_USD)
     parser.add_argument("--hold-seconds", type=float, default=30)
     parser.add_argument("--max-cycles", type=int, default=3)
     parser.add_argument("--reprice-interval", type=float, default=10)

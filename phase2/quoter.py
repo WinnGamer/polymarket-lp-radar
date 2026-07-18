@@ -18,9 +18,12 @@ from typing import Any
 
 import httpx
 
+from .limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
 
-DEFAULT_MAX_CAPITAL_USD = 20.0
-DEFAULT_MAX_SHARES = 20.0
+# Backward-compatible names used by the paper/live quoter and its tests.
+# Values are explicit owner-pilot safety ceilings, configurable only at deploy.
+DEFAULT_MAX_CAPITAL_USD = MAX_FARM_CAPITAL_USD
+DEFAULT_MAX_SHARES = MAX_FARM_SHARES
 DEFAULT_INTERVAL_SEC = 15.0
 
 
