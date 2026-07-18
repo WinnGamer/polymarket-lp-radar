@@ -122,6 +122,7 @@ def test_deposit_wallet_signature_has_policy_visible_payload_and_trailer(tmp_pat
     assert api.payload["message"]["verifyingContract"] == WALLET
     assert api.payload["types"]["TypedDataSign"][0] == {
         "name": "contents", "type": "Order"}
+    assert api.payload["message"]["contents"]["tokenId"] == "2"
     assert signature.startswith("0x" + "11" * 64 + "1b")
     assert signature.endswith(len(
         "Order(uint256 salt,address maker,address signer,uint256 tokenId,"

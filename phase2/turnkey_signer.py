@@ -204,6 +204,12 @@ def build_deposit_wallet_typed_data(
     """Wrap a Polymarket Order using the ERC-7739 Deposit Wallet envelope."""
     domain = dict(order_typed_data.get("domain") or {})
     message = dict(order_typed_data.get("message") or {})
+    # Turnkey rejects EIP-712 uint256 values that exceed JSON's safe integer
+    # range when they are serialized as JSON numbers. Polymarket token IDs are
+    # full-width uint256 values, so preserve them as decimal strings. This does
+    # not change the value encoded into the EIP-712 digest.
+    if "tokenId" in message:
+        message["tokenId"] = str(message["tokenId"])
     for field in ("metadata", "builder"):
         value = message.get(field)
         if isinstance(value, bytes):
