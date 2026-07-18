@@ -275,6 +275,13 @@ def _turnkey_order_payload(order_typed_data: dict[str, Any]) -> dict[str, Any]:
     }
     if "tokenId" in payload["message"]:
         payload["message"]["tokenId"] = str(payload["message"]["tokenId"])
+    for field in ("maker", "signer"):
+        value = payload["message"].get(field)
+        if isinstance(value, str):
+            payload["message"][field] = value.lower()
+    contract = payload["domain"].get("verifyingContract")
+    if isinstance(contract, str):
+        payload["domain"]["verifyingContract"] = contract.lower()
     for field in ("metadata", "builder"):
         value = payload["message"].get(field)
         if isinstance(value, bytes):

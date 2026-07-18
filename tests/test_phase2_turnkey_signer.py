@@ -155,8 +155,10 @@ def test_safe_signature_is_plain_policy_visible_eip712(tmp_path):
     signature = TurnkeySafeSigner(cfg, api).sign_order(safe_order())
     assert signature == "0x" + "11" * 64 + "1b"
     assert api.payload["primaryType"] == "Order"
-    assert api.payload["message"]["maker"] == SAFE
-    assert api.payload["message"]["signer"] == OWNER
+    assert api.payload["message"]["maker"] == SAFE.lower()
+    assert api.payload["message"]["signer"] == OWNER.lower()
+    assert api.payload["domain"]["verifyingContract"] == (
+        NEG_RISK_EXCHANGE_V2.lower())
     assert api.payload["message"]["signatureType"] == 2
     assert api.payload["message"]["tokenId"] == str(2 ** 255 + 123)
 
