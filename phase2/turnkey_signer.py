@@ -71,6 +71,8 @@ def _read_secret(path_value: str, *, private: bool) -> str:
         if mode & 0o077:
             raise ValueError("Turnkey API private key file must not be group/world accessible")
     value = path.read_text(encoding="utf-8").strip()
+    if private and value.endswith(":p256"):
+        value = value[:-5]
     if not value:
         raise ValueError("Turnkey API key file is empty")
     return value

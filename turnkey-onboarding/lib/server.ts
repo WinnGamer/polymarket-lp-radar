@@ -9,6 +9,15 @@ function env(name: string): string {
   return value;
 }
 
+function apiKeyFile(name: string): string {
+  const value = readFileSync(env(name), "utf8").trim();
+  // tkcli annotates P-256 private scalars as `<hex>:p256`; Turnkey's Node
+  // stamper accepts the scalar itself. Never include either value in errors.
+  const normalized = value.endsWith(":p256") ? value.slice(0, -5) : value;
+  if (!/^[0-9a-fA-F]+$/.test(normalized)) throw new Error("invalid API key file");
+  return normalized;
+}
+
 export function authorize(req: NextApiRequest): void {
   const expected = Buffer.from(env("OWNER_IMPORT_TOKEN"));
   const supplied = Buffer.from((req.headers.authorization || "").replace(/^Bearer /, ""));
@@ -26,8 +35,8 @@ export const expectedOwner = () => env("EXPECTED_OWNER_EOA").toLowerCase();
 export function client() {
   return new Turnkey({
     apiBaseUrl: "https://api.turnkey.com",
-    apiPublicKey: readFileSync(env("TURNKEY_API_PUBLIC_KEY_FILE"), "utf8").trim(),
-    apiPrivateKey: readFileSync(env("TURNKEY_API_PRIVATE_KEY_FILE"), "utf8").trim(),
+    apiPublicKey: apiKeyFile("TURNKEY_API_PUBLIC_KEY_FILE"),
+    apiPrivateKey: apiKeyFile("TURNKEY_API_PRIVATE_KEY_FILE"),
     defaultOrganizationId: organizationId()
   }).apiClient();
 }

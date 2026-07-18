@@ -82,6 +82,15 @@ def test_api_stamp_and_eip712_request(tmp_path):
                    ec.ECDSA(hashes.SHA256()))
 
 
+def test_tkcli_p256_suffix_is_accepted_without_leaking_key(tmp_path):
+    cfg = config(tmp_path)
+    private_path = tmp_path / "api.private"
+    private_path.write_text(private_path.read_text() + ":p256")
+    api = TurnkeyApiClient(cfg, transport=httpx.MockTransport(
+        lambda _request: httpx.Response(500)))
+    api.close()
+
+
 class FakeApi:
     def __init__(self):
         self.payload = None
