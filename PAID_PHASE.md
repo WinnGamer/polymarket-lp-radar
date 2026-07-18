@@ -157,6 +157,10 @@ b = in-game multiplier (increases as order ages)
    switch for an unresponsive bot). The quoter's main loop MUST maintain this.
    (Our existing note used ~5s cadence; treat that as the safe upper bound until
    re-confirmed — send well inside any window. Path is `/heartbeats`, plural.)
+   This scope is account-wide, not limited to orders created by the current bot
+   process. Manual resting orders therefore cannot safely coexist with an active
+   auto-farm session: stopping its heartbeat can cancel them too. Live auto-farm
+   fails closed unless the authenticated account has zero pre-existing orders.
 2. **WebSocket ping** — keeps your *socket* alive: send `PING` every 10s on the
    market/user channels or the connection drops (see `PAID_PHASE_API_DETAILS.md` §1).
 

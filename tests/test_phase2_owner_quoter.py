@@ -5,6 +5,7 @@ import pytest
 
 from phase2.owner_quoter import (CycleResult, OwnerInventoryGate, OwnerQuoteCycle,
                                  OwnerQuoteSession, PublicPlanSource,
+                                 assert_no_preexisting_open_orders,
                                  signed_order_hash,
                                  validate_post_results)
 from phase2.quoter import BookTop, QuoteLeg, QuotePlan
@@ -27,6 +28,26 @@ def prepared():
         {"order_id": "no-hash", "token_id": "2", "outcome": "NO",
          "side": "BUY", "price": .46, "size": 20, "signed": object()},
     )
+
+
+class OpenOrdersClient:
+    def __init__(self, response):
+        self.response = response
+
+    def get_open_orders(self):
+        return self.response
+
+
+def test_live_autofarm_requires_an_empty_account_orderbook():
+    assert_no_preexisting_open_orders(OpenOrdersClient([]))
+    with pytest.raises(RuntimeError, match="zero pre-existing open orders"):
+        assert_no_preexisting_open_orders(OpenOrdersClient([{"id": "manual"}]))
+
+
+@pytest.mark.parametrize("response", [None, {}, ["bad-order"]])
+def test_live_autofarm_rejects_malformed_open_order_snapshots(response):
+    with pytest.raises(RuntimeError, match="malformed"):
+        assert_no_preexisting_open_orders(OpenOrdersClient(response))
 
 
 def responses(second_success=True):

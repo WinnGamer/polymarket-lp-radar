@@ -948,6 +948,7 @@ async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
             f"Market: <b>{html.escape(status.question)}</b>\n"
             f"State: <b>{html.escape(status.state)}</b>\n"
             f"Reason: <b>{html.escape(status.reason)}</b>\n"
+            f"Last rating: <b>{status.rating:g}</b>\n"
             f"Last estimate: <b>${status.expected_daily:g}/day</b>",
             parse_mode=ParseMode.HTML)
     except Exception:  # noqa: BLE001

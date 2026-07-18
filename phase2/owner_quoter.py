@@ -32,6 +32,19 @@ class _OperatorStop(Exception):
     """Internal control flow: stop before posting without converting to KILL."""
 
 
+def assert_no_preexisting_open_orders(client: Any) -> None:
+    """Keep the account-wide heartbeat from taking ownership of manual orders."""
+    orders = client.get_open_orders()
+    if not isinstance(orders, list):
+        raise RuntimeError("fail-closed: malformed open-orders response")
+    if any(not isinstance(order, dict) for order in orders):
+        raise RuntimeError("fail-closed: malformed open order")
+    if orders:
+        raise RuntimeError(
+            "fail-closed: auto-farm requires zero pre-existing open orders "
+            "because the CLOB heartbeat dead-man switch is account-wide")
+
+
 @dataclass(frozen=True)
 class CycleResult:
     action: str
@@ -815,6 +828,7 @@ def main() -> int:
             unwind_source.close()
         print(json.dumps(result.__dict__, separators=(",", ":"), sort_keys=True))
         return 0 if result.safe_cleanup else 1
+    assert_no_preexisting_open_orders(client)
     plan_source = PublicPlanSource(config) if args.mode == "session" else None
     cycle = OwnerQuoteCycle(
         gateway=LiveOrderGateway(client, neg_risk=args.neg_risk), store=store,
