@@ -9,6 +9,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+**/node_modules/
+**/.next/
 tests/
 prototype/
 scripts/

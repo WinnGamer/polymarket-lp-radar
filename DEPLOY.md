@@ -186,3 +186,22 @@ git pull && docker compose -f docker-compose.paid.yml up -d --build
 Detector state persists in `lpradar-paid-bot-data`; Phase 2 state is bind-mounted
 from `/var/lib/lp-radar-paid`. `/paid` is owner-only and authorizing a hosted
 session signer does not itself start trading.
+
+## Owner-only Turnkey import
+
+The raw owner key must only be entered into Turnkey's official import iframe.
+The onboarding service binds to server loopback and is reachable through an
+SSH tunnel; it never exposes port 3000 publicly. Create
+`/etc/lp-radar-paid/turnkey-onboarding.env` as `root:lpradar` mode `0640`, then:
+
+```bash
+docker compose -f docker-compose.paid.yml --profile onboarding \
+  up -d --build turnkey-onboarding
+ssh -N -L 3000:127.0.0.1:3000 lpradar@89.167.72.44
+```
+
+Open `http://localhost:3000/?token=<OWNER_IMPORT_TOKEN>`. After the returned
+Ethereum address is verified against `EXPECTED_OWNER_EOA`, save only the
+returned Turnkey private-key ID, stop the onboarding container, rotate/remove
+`OWNER_IMPORT_TOKEN`, and delete the temporary Turnkey import policy. Never add
+an export-private-key policy.

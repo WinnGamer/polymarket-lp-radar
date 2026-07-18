@@ -22,5 +22,22 @@ services:
       retries: 3
       start_period: 90s
 
+  turnkey-onboarding:
+    profiles: ["onboarding"]
+    build:
+      context: .
+      dockerfile: Dockerfile.turnkey-onboarding
+    restart: "no"
+    env_file:
+      - /etc/lp-radar-paid/turnkey-onboarding.env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - /home/lpradar/.config/turnkey/keys/helsinki-production.public:/run/secrets/turnkey-api.public:ro
+      - /home/lpradar/.config/turnkey/keys/helsinki-production.private:/run/secrets/turnkey-api.private:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+
 volumes:
   lpradar-paid-bot-data:
