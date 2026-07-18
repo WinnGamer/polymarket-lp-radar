@@ -37,7 +37,7 @@ cd /opt/lp-radar-paid
 
 ```bash
 sudo install -d -o root -g lpradar -m 750 /etc/lp-radar-paid
-# Runtime files: bot.env, phase2-owner.env, phase2-clob.env,
+# Runtime files: bot.env, phase2-main-safe.env, phase2-main-clob.env,
 # phase2-builder.env, phase2-session.env. Keep them root:lpradar 0640.
 ```
 

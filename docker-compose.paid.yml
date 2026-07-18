@@ -8,11 +8,10 @@ services:
     # processes cannot safely poll Telegram with the same bot token.
     env_file:
       - /etc/lp-radar-paid/bot.env
-      - /etc/lp-radar-paid/phase2-owner.env
-      - /etc/lp-radar-paid/phase2-clob.env
+      - /etc/lp-radar-paid/phase2-main-safe.env
+      - /etc/lp-radar-paid/phase2-main-clob.env
       - /etc/lp-radar-paid/phase2-builder.env
       - /etc/lp-radar-paid/phase2-session.env
-      - /etc/lp-radar-paid/phase2-turnkey.env
     volumes:
       - lpradar-paid-bot-data:/data
       - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
