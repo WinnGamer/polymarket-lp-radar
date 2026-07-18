@@ -55,6 +55,12 @@ def test_live_rejects_order_above_hard_cap():
                  confirmation=LIVE_CONFIRMATION).validate()
 
 
+def test_live_accepts_exact_decimal_hard_cap_boundary():
+    auth_cfg(mode="live", token_id="123", price=0.68, size=20,
+             max_notional_usd=13.60,
+             confirmation=LIVE_CONFIRMATION).validate()
+
+
 def test_live_rejects_more_than_twenty_shares():
     with pytest.raises(ValueError, match="shares"):
         auth_cfg(mode="live", token_id="123", price=0.1,

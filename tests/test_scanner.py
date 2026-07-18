@@ -805,6 +805,40 @@ async def test_scan_fresh_forces_refresh():
 
 
 @pytest.mark.asyncio
+async def test_book_pass_replaces_stale_snapshot_price_with_live_midpoint():
+    """The rating/display price must follow the two-sided live book."""
+    import app.scanner as sc
+
+    market = make_market(price=0.595, token_id_yes="tok_yes")
+    book = {
+        "bids": [{"price": "0.92", "size": "20"}],
+        "asks": [{"price": "0.99", "size": "20"}],
+    }
+    pm = _make_pm(comp=0.0)
+    pm.get_books = AsyncMock(return_value={"tok_yes": book})
+
+    await sc._gather_competition(pm, [market])
+
+    assert market.price == pytest.approx(0.955)
+    assert market.best_bid == pytest.approx(0.92)
+    assert market.best_ask == pytest.approx(0.99)
+
+
+@pytest.mark.asyncio
+async def test_book_pass_keeps_snapshot_price_for_one_sided_book():
+    import app.scanner as sc
+
+    market = make_market(price=0.41, token_id_yes="tok_yes")
+    book = {"bids": [{"price": "0.40", "size": "20"}], "asks": []}
+    pm = _make_pm(comp=0.0)
+    pm.get_books = AsyncMock(return_value={"tok_yes": book})
+
+    await sc._gather_competition(pm, [market])
+
+    assert market.price == pytest.approx(0.41)
+
+
+@pytest.mark.asyncio
 async def test_scan_fresh_reuses_recent_cache():
     # A manual re-scan within SCAN_FRESH_MIN_AGE_SEC must NOT trigger a full
     # market re-fetch — it reuses the warm cache.

@@ -731,6 +731,13 @@ async def _gather_competition(
         m.book_spread = book_spread(book)
         m.book_state = book_state(book)
         m.best_bid, m.best_ask = book_best(book)
+        # `/sampling-markets` token prices can lag the live orderbook by a
+        # material amount during fast markets.  The same book already fetched
+        # for competition is authoritative for the displayed/rated price too.
+        # Keep the snapshot fallback only for one-sided/empty books, where a
+        # live midpoint cannot be formed.
+        if m.best_bid is not None and m.best_ask is not None:
+            m.price = (m.best_bid + m.best_ask) / 2.0
     return out
 
 

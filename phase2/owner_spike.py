@@ -5,6 +5,7 @@ import argparse
 import os
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 LIVE_CONFIRMATION = "I_ACCEPT_REAL_MONEY_RISK"
@@ -94,7 +95,12 @@ class OwnerSpikeConfig:
             raise ValueError("live mode requires a numeric outcome token id")
         if not 0 < self.price < 1 or self.size <= 0:
             raise ValueError("price must be in (0,1) and size must be positive")
-        if self.notional_usd > self.max_notional_usd:
+        # Compare decimal user inputs as decimals. Binary float multiplication
+        # can turn an exact boundary such as 0.68 * 20 into a value infinitesimally
+        # above 13.60 and incorrectly trip the fail-closed cap.
+        notional = Decimal(str(self.price)) * Decimal(str(self.size))
+        hard_cap = Decimal(str(self.max_notional_usd))
+        if notional > hard_cap:
             raise ValueError(
                 f"order notional ${self.notional_usd:.4f} exceeds "
                 f"hard cap ${self.max_notional_usd:.2f}")
