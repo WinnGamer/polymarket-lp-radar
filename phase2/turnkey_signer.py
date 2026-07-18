@@ -306,7 +306,9 @@ def build_clob_auth_typed_data(*, address: str, timestamp: int,
             "chainId": CHAIN_ID,
         },
         "message": {
-            "address": address,
+            # Address casing is not part of EIP-712 encoding. Canonicalize it
+            # so Turnkey's policy string comparison is deterministic.
+            "address": address.lower(),
             "timestamp": str(int(timestamp)),
             "nonce": nonce,
             "message": CLOB_AUTH_MESSAGE,

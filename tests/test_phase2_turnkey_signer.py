@@ -200,7 +200,7 @@ def test_clob_auth_is_policy_visible_and_matches_sdk_signature(tmp_path):
     assert payload["primaryType"] == "ClobAuth"
     assert payload["domain"] == {
         "name": "ClobAuthDomain", "version": "1", "chainId": 137}
-    assert payload["message"]["address"] == owner
+    assert payload["message"]["address"] == owner.lower()
     assert payload["message"]["nonce"] == 0
 
     expected = sign_clob_auth_message(Signer(owner_key, 137), timestamp, 0)
@@ -218,7 +218,7 @@ def test_safe_clob_auth_uses_turnkey_typed_payload(tmp_path):
         timestamp=int(time.time()), nonce=0)
     assert signature == "0x" + "11" * 64 + "1b"
     assert api.payload["primaryType"] == "ClobAuth"
-    assert api.payload["message"]["address"] == OWNER
+    assert api.payload["message"]["address"] == OWNER.lower()
 
 
 def test_clob_auth_rejects_nonzero_nonce_and_stale_time():
