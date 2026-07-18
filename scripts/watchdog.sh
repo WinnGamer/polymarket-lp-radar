@@ -8,10 +8,10 @@
 # are throttled to avoid a tight restart loop.
 set -uo pipefail
 
-PROJECT_DIR="${PROJECT_DIR:-/opt/lp-radar}"
-COMPOSE_FILE="${COMPOSE_FILE:-${PROJECT_DIR}/docker-compose.yml}"
-SERVICE="${SERVICE:-lp-radar}"
-ENV_FILE="${ENV_FILE:-${PROJECT_DIR}/.env}"
+PROJECT_DIR="${PROJECT_DIR:-/opt/lp-radar-paid}"
+COMPOSE_FILE="${COMPOSE_FILE:-${PROJECT_DIR}/docker-compose.paid.yml}"
+SERVICE="${SERVICE:-lp-radar-paid}"
+ENV_FILE="${ENV_FILE:-/etc/lp-radar-paid/bot.env}"
 STATE_DIR="${STATE_DIR:-/var/lib/lp-radar-watchdog}"
 STATE_FILE="${STATE_FILE:-${STATE_DIR}/state}"
 RESTART_FILE="${RESTART_FILE:-${STATE_DIR}/last_restart}"

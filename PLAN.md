@@ -335,7 +335,7 @@ Free делает то же сканирование, но вместо пост
 - [x] Движок фильтров (min_shares, min_lp_pool, max_spread, price_range, term, top_n) + пресеты.
 - [x] Расчёт конкуренции (orderbook батч `POST /books`), скоринг и ранжирование.
 - [x] Telegram-бот: `/start`, `/filters`, `/presets`, `/scan`, алерты (self-updating board с дедупом), панельный UX.
-- [x] Деплой 24/7 на DigitalOcean (Docker), push-to-`main` авто-деплой.
+- [x] Деплой 24/7 перенесён на Hetzner Helsinki (combined paid-capable Docker), push-to-`main` авто-деплой; DigitalOcean выключен как rollback.
 - [x] **Рейтинг-движок доведён:** 5-компонентный blend + гейты/гварды (payout-floor $1, price-centrality, dislocated-book, zero-volume), event-dedup, двухпроходное измерение книги, `max_competition`-фильтр, overlay (sponsored-пул + `market_competitiveness` + `volume_24hr` — форматы эндпоинтов подтверждены живьём 2026-07-07).
 
 ### Фаза 1.5 — Доступ и закрытие беты
@@ -450,7 +450,7 @@ Free делает то же сканирование, но вместо пост
 
 ## 11. Открытые вопросы
 
-Решённые вопросы: Free MVP ✅, деплой на DigitalOcean ✅, инвайт-коды для
+Решённые вопросы: Free MVP ✅, деплой на Hetzner Helsinki ✅, инвайт-коды для
 беты ✅. **Модель signer для пользовательской Phase 2 снова открыта:** UI-флоу
 2026-07-08 подтвердил выпуск L2 credentials и approvals, но не делегирование
 подписи будущих ордеров. Owner-only spike выполняется первым; затем требуется

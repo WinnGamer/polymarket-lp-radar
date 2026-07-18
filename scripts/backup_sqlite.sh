@@ -7,9 +7,9 @@
 set -euo pipefail
 umask 077
 
-PROJECT_DIR="${PROJECT_DIR:-/opt/lp-radar}"
-COMPOSE_FILE="${COMPOSE_FILE:-${PROJECT_DIR}/docker-compose.yml}"
-SERVICE="${SERVICE:-lp-radar}"
+PROJECT_DIR="${PROJECT_DIR:-/opt/lp-radar-paid}"
+COMPOSE_FILE="${COMPOSE_FILE:-${PROJECT_DIR}/docker-compose.paid.yml}"
+SERVICE="${SERVICE:-lp-radar-paid}"
 DB_NAME="${DB_NAME:-lpradar.db}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/lp-radar}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"

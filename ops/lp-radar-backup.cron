@@ -1,3 +1,3 @@
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-15 3 * * * root /usr/bin/flock -n /run/lp-radar-backup.lock /opt/lp-radar/scripts/backup_sqlite.sh >> /var/log/lp-radar-backup.log 2>&1
+15 3 * * * root /usr/bin/flock -n /run/lp-radar-backup.lock /bin/sh -c '/opt/lp-radar-paid/scripts/backup_sqlite.sh && SOURCE_DB=/var/lib/lp-radar-paid/phase2.db BACKUP_DIR=/var/backups/lp-radar-phase2 /opt/lp-radar-paid/scripts/backup_sqlite.sh' >> /var/log/lp-radar-backup.log 2>&1

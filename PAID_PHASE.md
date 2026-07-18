@@ -249,9 +249,9 @@ failure, either WebSocket reconnect, `tick_size_change`, resolution, possible ma
 fill, partial order fill, or authenticated trade event pulls the quote. Posting is
 never enabled by the cancellation confirmation alone.
 
-The live process must run from an allowed jurisdiction. The current DigitalOcean
-Frankfurt droplet remains Free-detector-only because Germany is geoblocked; owner
-quote tests run from the dedicated Helsinki Phase 2 server. Both its IPv4 and IPv6
+The live process must run from an allowed jurisdiction. Production was migrated
+to the dedicated Helsinki server; the old DigitalOcean Frankfurt container is
+disabled (`restart=no`, exited) and kept only as rollback. Both Helsinki IPv4 and IPv6
 routes must independently return `blocked=false` and country `FI` immediately before
 an armed cycle.
 
@@ -715,8 +715,8 @@ Implemented foundation:
   authorize with a second confirmation, run an authenticated read-only CLOB
   preflight, and revoke.
 - `Dockerfile.paid` / `docker-compose.paid.yml`: combined Helsinki image so the
-  bot and signer stay on one host. It must not start with the same Telegram token
-  until the old DigitalOcean polling process has stopped.
+  bot and signer stay on one host. Migration completed 2026-07-18; DigitalOcean
+  polling is stopped and CI now deploys only to Helsinki.
 
 Creating or authorizing a signer does **not** start trading. The continuous
 quoter remains paused until its service lifecycle, market selection, per-user

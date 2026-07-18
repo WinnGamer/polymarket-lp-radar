@@ -12,7 +12,9 @@
 
 ## Status
 
-**Live.** Free detector (Phase 1 in `PLAN.md`) is built and deployed 24/7 via Docker on a VPS. Paid auto-quoter / AI tiers are not built yet.
+**Live.** The Free detector runs 24/7 on Helsinki. Phase 2 has an owner-only,
+encrypted hosted-session-signer control panel and tested finite quote mechanics;
+continuous/user farming and the AI tier remain disabled.
 
 ## Stack
 
@@ -48,13 +50,13 @@ A single-select duration group based on each market's time-to-close:
 
 ## Run it yourself
 
-See **`DEPLOY.md`** for the full DigitalOcean path. Quick version:
+See **`DEPLOY.md`** for the current Helsinki production path. Quick version:
 
 ```bash
 git clone https://github.com/WinnGamer/polymarket-lp-radar.git
 cd polymarket-lp-radar
 cp .env.example .env   # paste your TELEGRAM_BOT_TOKEN
-docker compose up -d --build
+docker compose -f docker-compose.paid.yml up -d --build
 ```
 
 ## Disclaimer

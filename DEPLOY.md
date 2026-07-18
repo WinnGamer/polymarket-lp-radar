@@ -1,13 +1,17 @@
-# Deploy — LP Radar (24/7 detector)
+# Deploy — LP Radar (Helsinki production)
 
-The detector is a single long-running process. It runs anywhere with Docker. Below is the DigitalOcean path.
+Production runs as one combined detector + owner Phase 2 control process on the
+Hetzner Helsinki server (`89.167.72.44`). The old DigitalOcean container is an
+offline rollback copy with `restart=no`; never run both with the same Telegram
+token. Live paths: repo `/opt/lp-radar-paid`, secrets `/etc/lp-radar-paid`, Phase
+2 DB `/var/lib/lp-radar-paid/phase2.db`.
 
 ## 0. Prerequisites
 
 - A Telegram bot token from [@BotFather](https://t.me/BotFather).
-- A DigitalOcean account (already connected).
+- A Hetzner Helsinki server with Ubuntu 24.04 and Docker.
 
-## 1. Create a Droplet
+## 1. Create a server
 
 - Smallest size is enough: **Basic / Regular, 1 vCPU / 1 GB RAM** (~$6/mo).
 - Image: **Ubuntu 24.04 LTS**.
@@ -16,7 +20,7 @@ The detector is a single long-running process. It runs anywhere with Docker. Bel
 ## 2. Install Docker on the Droplet
 
 ```bash
-ssh root@<droplet-ip>
+ssh lpradar@<server-ip>
 curl -fsSL https://get.docker.com | sh
 ```
 
@@ -24,20 +28,23 @@ curl -fsSL https://get.docker.com | sh
 
 ```bash
 git clone https://github.com/WinnGamer/polymarket-lp-radar.git
-cd polymarket-lp-radar
+sudo install -d -o lpradar -g lpradar /opt/lp-radar-paid
+git clone https://github.com/WinnGamer/polymarket-lp-radar.git /opt/lp-radar-paid
+cd /opt/lp-radar-paid
 ```
 
 ## 4. Configure
 
 ```bash
-cp .env.example .env
-nano .env   # paste your TELEGRAM_BOT_TOKEN
+sudo install -d -o root -g lpradar -m 750 /etc/lp-radar-paid
+# Runtime files: bot.env, phase2-owner.env, phase2-clob.env,
+# phase2-builder.env, phase2-session.env. Keep them root:lpradar 0640.
 ```
 
 ## 5. Run 24/7
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.paid.yml up -d --build
 ```
 
 The container has `restart: always`, so it survives reboots and process crashes.
@@ -64,9 +71,9 @@ So a crash/hang isn't only visible in `docker ps`, the admin gets pinged:
    once on the droplet:
 
    ```bash
-   chmod +x /opt/lp-radar/scripts/watchdog.sh
-   install -m 0644 /opt/lp-radar/ops/lp-radar-watchdog.cron /etc/cron.d/lp-radar-watchdog
-   install -m 0644 /opt/lp-radar/ops/lp-radar-watchdog.logrotate /etc/logrotate.d/lp-radar-watchdog
+   chmod +x /opt/lp-radar-paid/scripts/watchdog.sh
+   sudo install -m 0644 /opt/lp-radar-paid/ops/lp-radar-watchdog.cron /etc/cron.d/lp-radar-watchdog
+   sudo install -m 0644 /opt/lp-radar-paid/ops/lp-radar-watchdog.logrotate /etc/logrotate.d/lp-radar-watchdog
    ```
 
    Safe check: run `WATCHDOG_DRY_RUN=1 scripts/watchdog.sh`. A destructive
@@ -77,8 +84,9 @@ So a crash/hang isn't only visible in `docker ps`, the admin gets pinged:
 
 Pushes to `main` (and every PR into it) run the `test` job first — installs
 `requirements.txt` + pytest and runs the full suite. Only once tests pass does
-the `deploy` job SSH into the droplet, run `git pull` + `docker compose up -d
---build`, and prune old images. It does **not** run `compose down` first, so a
+the `deploy` job SSH into Helsinki, run `git pull` + `docker compose -f
+docker-compose.paid.yml up -d --build`, and prune old images. It does **not**
+run `compose down` first, so a
 broken build leaves the running bot untouched instead of taking it offline. A
 red test run now blocks the deploy entirely instead of shipping straight to
 production.
@@ -99,18 +107,20 @@ running. Every backup is integrity-checked, gzip-compressed, written with mode
 `0600`, and accompanied by a SHA-256 checksum. Local retention defaults to 14
 days.
 
-Install the daily 03:15 UTC cron and log rotation once on the droplet:
+Install the daily 03:15 UTC cron and log rotation once on Helsinki. The cron
+backs up both the detector DB and encrypted Phase 2 DB into separate folders;
+the Fernet master key remains outside those backups.
 
 ```bash
-chmod +x /opt/lp-radar/scripts/backup_sqlite.sh
-install -m 0644 /opt/lp-radar/ops/lp-radar-backup.cron /etc/cron.d/lp-radar-backup
-install -m 0644 /opt/lp-radar/ops/lp-radar-backup.logrotate /etc/logrotate.d/lp-radar-backup
+chmod +x /opt/lp-radar-paid/scripts/backup_sqlite.sh
+sudo install -m 0644 /opt/lp-radar-paid/ops/lp-radar-backup.cron /etc/cron.d/lp-radar-backup
+sudo install -m 0644 /opt/lp-radar-paid/ops/lp-radar-backup.logrotate /etc/logrotate.d/lp-radar-backup
 ```
 
 Run and verify a backup manually:
 
 ```bash
-/opt/lp-radar/scripts/backup_sqlite.sh
+/opt/lp-radar-paid/scripts/backup_sqlite.sh
 cd /var/backups/lp-radar
 sha256sum -c "$(ls -1t lpradar-*.sha256 | head -n1)"
 ```
@@ -129,9 +139,9 @@ secrets (Settings → Secrets and variables → Actions):
 
 | Secret | Value |
 |---|---|
-| `DO_HOST` | droplet public IPv4 |
-| `DO_USER` | `root` (or your deploy user) |
-| `DO_SSH_KEY` | a private key whose public half is in the droplet's `~/.ssh/authorized_keys` |
+| `HETZNER_HOST` | `89.167.72.44` |
+| `HETZNER_USER` | `lpradar` |
+| `HETZNER_SSH_KEY` | private key whose public half is authorized for `lpradar` |
 | `TELEGRAM_BOT_TOKEN` | kept for reference; the live token lives in the droplet's `.env` |
 
 **Leg 2 — droplet → GitHub (so `git pull` works on a private repo).** Without
@@ -152,7 +162,7 @@ EOF
 chmod 600 ~/.ssh/config
 
 # 3. Switch the repo's remote to SSH and verify
-cd /opt/lp-radar
+cd /opt/lp-radar-paid
 git remote set-url origin git@github.com:WinnGamer/polymarket-lp-radar.git
 ssh -T git@github.com         # should greet you, then:
 git pull origin main
@@ -168,10 +178,11 @@ Open Telegram, find your bot, send `/start` to get the control panel. Then e.g. 
 ## Operations
 
 ```bash
-docker compose logs -f         # tail logs
-docker compose restart         # restart
-docker compose pull && docker compose up -d --build   # update after git pull
-git pull && docker compose up -d --build              # deploy new code
+docker compose -f docker-compose.paid.yml logs -f
+docker compose -f docker-compose.paid.yml restart
+git pull && docker compose -f docker-compose.paid.yml up -d --build
 ```
 
-Data (SQLite with users/filters/alert state) persists in the `lpradar-data` Docker volume.
+Detector state persists in `lpradar-paid-bot-data`; Phase 2 state is bind-mounted
+from `/var/lib/lp-radar-paid`. `/paid` is owner-only and authorizing a hosted
+session signer does not itself start trading.
