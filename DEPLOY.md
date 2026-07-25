@@ -52,6 +52,12 @@ named volume. It has no public port and is only an optional cache for public
 detector metadata. If it is temporarily unavailable, LP Radar continues with
 fresh API reads; active Phase 2 trading does not consume Redis data.
 
+Public detector REST traffic is additionally protected by a shared token bucket
+(`API_MAX_REQUESTS_PER_SEC=6`, `API_BURST_REQUESTS=12` by default). It honors
+Polymarket `429 Retry-After` responses. Keep the defaults unless an operational
+review shows a justified change; this limiter does not replace the active farm
+WebSocket path.
+
 The container has `restart: always`, so it survives reboots and process crashes.
 It also exposes a Docker **healthcheck**: a background job rewrites
 `/data/heartbeat` every minute, and the healthcheck flags the container

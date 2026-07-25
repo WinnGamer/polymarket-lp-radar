@@ -9,6 +9,15 @@
 > снова открыта.
 
 Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
+
+> **CURRENT STATUS 2026-07-25:** the Turnkey-backed owner-only Safe pilot is
+> live on Helsinki. It can run one explicitly confirmed LP farm with bounded
+> V2 limit orders, live WebSocket monitoring, ID-scoped cancellation,
+> reconciliation, and reward telemetry. It is not general-user auto-farming:
+> the customer signer/onboarding, dedicated account isolation, revocation, and
+> recovery paths must be completed and tested before that is enabled. This
+> status note overrides older historical text that describes the isolated
+> 26-pUSD Deposit-Wallet spike as the only live signing path.
 Phase 1 (Free MVP detector) is already live — don't touch its read-only paths.
 
 > **See also `PAID_PHASE_API_DETAILS.md`** — pulled verbatim from

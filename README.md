@@ -13,8 +13,16 @@
 ## Status
 
 **Live.** The Free detector runs 24/7 on Helsinki. Phase 2 has an owner-only,
-encrypted hosted-session-signer control panel and tested finite quote mechanics;
-continuous/user farming and the AI tier remain disabled.
+Turnkey-backed Safe signer and finite two-sided quote mechanics. The owner can
+confirm a matching market from Scan and the bot farms it only while the
+profitability floor remains met; it stops fail-closed and reconciles its own
+recorded order IDs. General-user farming and the AI tier remain disabled.
+
+The detector is protected against unnecessary public API traffic: market and
+reward data use TTL caches (Redis is optional), orderbooks are batched, and a
+shared REST token bucket respects Polymarket `429 Retry-After` responses.
+Active farming uses its WebSocket and authenticated reconciliation path rather
+than detector cache data.
 
 The owner-pilot decisions, live verification record, wallet/Turnkey constraints,
 withdrawal audit, and manual-order safety rule are recorded in
@@ -26,6 +34,9 @@ withdrawal audit, and manual-order safety rule are recorded in
 - `python-telegram-bot` v21 for the Telegram interface (inline-keyboard control panel)
 - SQLite (`aiosqlite`) for users / filters / alert dedup state — persists in a Docker volume
 - Docker + docker-compose (`restart: always`) for 24/7 VPS deployment
+
+Redis is an internal optional shared cache for public detector metadata. It is
+not an order, fill, or signer store.
 
 ## Using the bot
 

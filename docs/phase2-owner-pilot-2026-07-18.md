@@ -19,6 +19,26 @@ This is the operational record of the owner-only Phase 2 work completed on
   `authorizeSessionSigner` self-call, so this path is paused and must not be
   re-enabled without a documented supported Polymarket flow.
 
+## Operational update (2026-07-25)
+
+The owner-only main-account Safe path is now the active Phase 2 pilot path.
+It uses the owner's EOA through Turnkey to sign bounded V2 CLOB limit orders
+for the owner's Polymarket Safe; it is not a shared project wallet. The bot
+starts only after an explicit Telegram confirmation of a scanner result,
+maintains the required live connections/heartbeat, and fail-closes on a quote,
+WebSocket, scoring, cancellation, or reconciliation error.
+
+The controller reevaluates the selected market's rating and estimated payout.
+It pauses after two consecutive below-floor checks. A PAUSED or ERROR terminal
+message is authoritative; the status panel is refreshed after completion so it
+does not continue to display an obsolete RUNNING state.
+
+For calibration and a compact phone view, the owner panel provides `Farm
+stats`. It reads and stores Polymarket's current reward-pool percentage plus
+the confirmed UTC-day earnings for the active market. Observations are taken at
+farm start, every five minutes, and after stop. They are informational only:
+their failure cannot modify or stop trading.
+
 ## What was verified live
 
 1. Helsinki passed Polymarket geolocation checks from Finland.
@@ -74,6 +94,8 @@ the bot must display this restriction before starting a farm.
 5. On stop/reprice/error it requests cancellation only for the recorded farm
    order IDs, then requires reconciliation snapshots before considering the
    session clean.
+6. The `Farm stats` button shows current reward-pool share, its implied daily
+   pace, and Polymarket's confirmed UTC-day earnings without background spam.
 
 ## Security follow-up
 
