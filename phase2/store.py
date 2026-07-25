@@ -13,7 +13,7 @@ from sqlalchemy import (JSON, Boolean, Column, Float, Integer, MetaData, Numeric
 
 
 metadata = MetaData()
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 schema_meta = Table(
     "phase2_schema_meta", metadata,
@@ -169,6 +169,16 @@ session_signers = Table(
     Column("revoked_at", Float),
 )
 
+reward_observations = Table(
+    "phase2_reward_observations", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("condition_id", String(66), nullable=False, index=True),
+    Column("observed_at", Float, nullable=False, index=True),
+    Column("reward_date", String(10), nullable=False),
+    Column("earning_percentage", Float),
+    Column("confirmed_earnings", Float),
+)
+
 
 class Phase2Store:
     def __init__(self, database_url: str, *, engine: Any | None = None):
@@ -183,7 +193,7 @@ class Phase2Store:
                 schema_meta.c.id == 1)).scalar_one_or_none()
             if version is None:
                 conn.execute(insert(schema_meta).values(id=1, version=SCHEMA_VERSION))
-            elif version in {1, 2, 3, 4, 5}:
+            elif version in {1, 2, 3, 4, 5, 6}:
                 conn.execute(update(schema_meta).where(
                     schema_meta.c.id == 1).values(version=SCHEMA_VERSION))
             elif version != SCHEMA_VERSION:
@@ -222,6 +232,31 @@ class Phase2Store:
                 ).values(**values))
             else:
                 conn.execute(insert(session_signers).values(**values))
+
+    def record_reward_observation(self, *, condition_id: str, reward_date: str,
+                                  earning_percentage: float | None,
+                                  confirmed_earnings: float | None,
+                                  observed_at: float | None = None) -> None:
+        """Persist an authenticated reward observation, never credentials.
+
+        Percentage is Polymarket's current share of the pool.  Earnings are
+        settled/day-scoped values and may be absent before a payout is known.
+        """
+        if not condition_id or len(reward_date) != 10:
+            raise ValueError("invalid reward observation")
+        with self.engine.begin() as conn:
+            conn.execute(insert(reward_observations).values(
+                condition_id=condition_id, observed_at=observed_at or time.time(),
+                reward_date=reward_date, earning_percentage=earning_percentage,
+                confirmed_earnings=confirmed_earnings,
+            ))
+
+    def latest_reward_observation(self, condition_id: str) -> dict[str, Any] | None:
+        with self.engine.begin() as conn:
+            row = conn.execute(select(reward_observations).where(
+                reward_observations.c.condition_id == condition_id
+            ).order_by(reward_observations.c.observed_at.desc()).limit(1)).mappings().first()
+        return dict(row) if row is not None else None
 
     def get_session_signer(self, owner_chat_id: int) -> dict[str, Any] | None:
         """Return public metadata only; encrypted material is deliberately omitted."""

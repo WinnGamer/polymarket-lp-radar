@@ -51,6 +51,13 @@ This lets a later calibration compare estimates with observed sessions without
 silently treating a stale book as a live observation.  Retention is controlled
 by `LOG_RETENTION_DAYS` (30 days by default).
 
+For an active owner farm, `phase2_reward_observations` adds authenticated,
+read-only observations at start, every five minutes, and after the farm ends:
+Polymarket's real-time `earning_percentage` and the day-scoped confirmed
+earnings for that condition. These observations never influence an open order
+or stop a farm. The Telegram Phase 2 panel exposes them through one compact
+`Farm stats` action rather than adding background notifications.
+
 ## Next stages
 
 1. Add Redis as an optional shared cache, using TTLs no longer than the values

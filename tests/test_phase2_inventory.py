@@ -106,7 +106,7 @@ def test_additive_schema_upgrade_from_older_versions(store, old_version):
     store.create_schema()
     with store.engine.begin() as conn:
         version = conn.execute(select(schema_meta.c.version)).scalar_one()
-    assert version == SCHEMA_VERSION == 6
+    assert version == SCHEMA_VERSION == 7
 
 
 def test_unknown_token_in_risk_state_fails_closed():

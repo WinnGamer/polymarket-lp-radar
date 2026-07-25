@@ -919,6 +919,21 @@ def _farm_controller(ctx: ContextTypes.DEFAULT_TYPE):
     return controller
 
 
+def _reward_telemetry(ctx: ContextTypes.DEFAULT_TYPE):
+    """Lazy, read-only reward client using the existing owner CLOB auth."""
+    service = ctx.application.bot_data.get("phase2_reward_telemetry")
+    if service is None:
+        from phase2.owner_spike import OwnerSpikeConfig, _client
+        from phase2.rewards import RewardTelemetryClient
+        from phase2.store import Phase2Store
+        import os
+        store = Phase2Store(os.environ["PHASE2_DATABASE_URL"])
+        store.create_schema()
+        service = RewardTelemetryClient(_client(OwnerSpikeConfig.from_env()), store)
+        ctx.application.bot_data["phase2_reward_telemetry"] = service
+    return service
+
+
 async def _build_farm_spec(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
                            opportunity: Opportunity):
     """Resolve live token routing and run a no-signing quote preflight."""
@@ -1022,9 +1037,64 @@ def _paid_kb(status=None, *, confirm: str = "", nonce: str = "") -> InlineKeyboa
         callback_data="paid:stop" if active else "act:scan")]]
     rows.append([
         InlineKeyboardButton("🔄 Refresh", callback_data="menu:paid"),
-        InlineKeyboardButton("🏠 Menu", callback_data="menu:main"),
+        InlineKeyboardButton("📊 Farm stats", callback_data="paid:stats"),
     ])
+    rows.append([InlineKeyboardButton("🏠 Menu", callback_data="menu:main")])
     return InlineKeyboardMarkup(rows)
+
+
+async def _show_farm_stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    status = _farm_controller(ctx).status()
+    if not status.condition_id:
+        raise RuntimeError("start or select a farm first")
+    await update.callback_query.answer("Reading Polymarket rewards…")
+    telemetry = await asyncio.to_thread(_reward_telemetry(ctx).observe, status.condition_id)
+    pm: Polymarket = ctx.application.bot_data["pm"]
+    opps = await scan_rated(pm)
+    current = next((o for o in opps if o.condition_id == status.condition_id), None)
+    pace = None
+    if current is not None and telemetry.earning_percentage is not None:
+        pace = current.pool * telemetry.earning_percentage / 100.0
+    percent = (f"{telemetry.earning_percentage:.4g}%"
+               if telemetry.earning_percentage is not None else "not currently scoring")
+    confirmed = (f"${telemetry.confirmed_earnings:.6g} pUSD"
+                 if telemetry.confirmed_earnings is not None else "not yet reported")
+    pace_text = f"${pace:.6g}/day" if pace is not None else "n/a"
+    await _send_or_edit(
+        update,
+        "📊 <b>Phase 2 reward stats</b>\n\n"
+        f"Market: <b>{html.escape(status.question)}</b>\n"
+        f"Current share of pool: <b>{percent}</b>\n"
+        f"Current implied pace: <b>{pace_text}</b>\n"
+        f"Confirmed Polymarket earnings ({telemetry.reward_date} UTC): "
+        f"<b>{confirmed}</b>\n\n"
+        "Share is realtime and can move. Confirmed earnings are Polymarket's "
+        "day-scoped reward record, not a prediction.",
+        _paid_kb(status))
+
+
+async def _collect_farm_reward_telemetry(ctx: ContextTypes.DEFAULT_TYPE,
+                                         controller, condition_id: str) -> None:
+    """Quiet calibration feed; reward telemetry can never affect trading."""
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(_reward_telemetry(ctx).observe, condition_id)
+            except Exception:
+                # L2 reward data is informative, not a safety dependency.  The
+                # quoter must never be stopped or delayed by a stats endpoint.
+                log.info("Phase 2 reward telemetry unavailable", exc_info=True)
+            if not controller.status().active:
+                return
+            try:
+                await asyncio.wait_for(controller.wait(), timeout=300)
+                # The child ended: take one final day-scoped observation.
+                await asyncio.to_thread(_reward_telemetry(ctx).observe, condition_id)
+                return
+            except asyncio.TimeoutError:
+                pass
+    except Exception:
+        log.exception("Phase 2 reward telemetry task failed")
 
 
 async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1223,6 +1293,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         try:
             controller = _farm_controller(ctx)
+            if data == "paid:stats":
+                await _show_farm_stats(update, ctx)
+                return
             if data.startswith("paid:select:"):
                 index = data.rsplit(":", 1)[1]
                 candidates = ctx.application.bot_data.get(
@@ -1258,6 +1331,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await q.edit_message_text(
                     "⏳ Starting safety channels and final profitability check…")
                 status = await controller.start(pending[1])
+                ctx.application.create_task(
+                    _collect_farm_reward_telemetry(ctx, controller, status.condition_id),
+                    name="phase2-reward-telemetry")
                 ctx.application.create_task(
                     _notify_farm_end(ctx, controller, status.condition_id),
                     name="phase2-farm-notification")
