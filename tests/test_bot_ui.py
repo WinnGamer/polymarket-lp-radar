@@ -363,6 +363,8 @@ class TestHelpText:
         from app.bot import HELP_TEXT
         u16 = len(HELP_TEXT.encode("utf-16-le")) // 2
         assert u16 < 4096, f"HELP is {u16} UTF-16 units, over Telegram's 4096 cap"
+        assert "Auto-farm" in HELP_TEXT
+        assert "Farm stats" in HELP_TEXT
 
 
 class TestTimeToClose:
