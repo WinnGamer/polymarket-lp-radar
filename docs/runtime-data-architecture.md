@@ -18,9 +18,15 @@ The in-process detector cache is shared by Telegram scans and alert cycles:
 The values are configured through `MARKET_CACHE_TTL_SEC`, `OVERLAY_TTL_SEC`,
 `BOOK_CACHE_TTL_SEC`, `SCAN_FRESH_MIN_AGE_SEC`, and `EVENT_INFO_TTL_SEC`.
 
-The cache is deliberately process-local for now.  A restart loses it safely:
-the next detector scan fetches public data again.  It is never persisted as a
-source of truth for trading.
+On Helsinki, Redis is the optional shared tier. It persists public market
+metadata and the rewards overlay across a detector restart and lets future
+detector processes share the same short-lived cache. It has no external port.
+If Redis is unavailable, the bot logs one warning and falls back to the local
+cache plus public API; it is never a single point of failure.
+
+Orderbooks are deliberately not restored from Redis: after a process restart,
+the first scan takes a new batched book snapshot before it calculates or shows
+live competition. The cache is never a source of truth for trading.
 
 ## Active Phase 2 farm
 
@@ -55,4 +61,3 @@ by `LOG_RETENTION_DAYS` (30 days by default).
    the live strategy never self-tunes.
 3. Add operational cache metrics (hit/miss, source latency, stale fallback)
    and an admin-only status view.
-

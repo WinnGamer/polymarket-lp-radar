@@ -898,6 +898,38 @@ async def test_manual_scan_can_require_fresher_book_than_default_cache(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_cold_process_restores_public_metadata_from_shared_cache(monkeypatch):
+    """Restart recovery still takes a fresh book before using cached metadata."""
+    import app.scanner as sc
+    from dataclasses import asdict
+
+    market = make_market(pool=88.0, price=0.5)
+
+    class FakeSharedCache:
+        async def get(self, key):
+            if key == "markets":
+                return {"fetched_at": time.time(), "markets": [asdict(market)]}
+            return None
+
+        async def set(self, *args):
+            return None
+
+    sc._cached_markets = []
+    sc._cache_competition = {}
+    sc._cache_ts = 0.0
+    sc._book_cache_ts = 0.0
+    monkeypatch.setattr(sc, "shared_cache", lambda: FakeSharedCache())
+
+    pm = _make_pm(comp=7.0)
+    markets, comp = await sc.get_cached_markets(pm)
+
+    pm.fetch_reward_markets.assert_not_called()
+    pm.get_books.assert_awaited_once()
+    assert markets[0].condition_id == market.condition_id
+    assert comp[market.token_id_yes] == 7.0
+
+
+@pytest.mark.asyncio
 async def test_scan_books_displayed_market_not_just_top_pool(monkeypatch):
     """Regression: we book competition by POOL but display by RATING. A
     high-rated but mid-pool market must still get its book measured (not left

@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from . import config
 from .categories import is_geo_risk
 from .config import Filters
 from .polymarket import (Market, Polymarket, apply_rewards_overlay,
                          book_spread, book_state, book_best)
+from .shared_cache import shared_cache
 
 # --- LP Rating ------------------------------------------------------------
 # A single 0–100 "how good is this LP play" score. It blends six signals,
@@ -654,11 +655,23 @@ async def _get_overlay(pm: Polymarket) -> dict[str, dict]:
     """
     global _cached_overlay, _cache_overlay_ts
     stale = time.monotonic() - _cache_overlay_ts > config.OVERLAY_TTL_SEC
+    if not _cached_overlay:
+        saved = await shared_cache().get("rewards-overlay")
+        if saved and isinstance(saved.get("value"), dict):
+            fetched_at = float(saved.get("fetched_at") or 0)
+            age = max(0.0, time.time() - fetched_at)
+            if age <= config.OVERLAY_TTL_SEC:
+                _cached_overlay = saved["value"]
+                _cache_overlay_ts = time.monotonic() - age
+                stale = False
     if stale or not _cached_overlay:
         ov = await pm.fetch_rewards_overlay()
         if ov:
             _cached_overlay = ov
             _cache_overlay_ts = time.monotonic()
+            await shared_cache().set(
+                "rewards-overlay", {"fetched_at": time.time(), "value": ov},
+                config.OVERLAY_TTL_SEC)
         elif stale:
             # nothing came back but we tried — avoid hammering until next TTL
             _cache_overlay_ts = time.monotonic()
@@ -735,7 +748,37 @@ async def _refresh_cache(pm: Polymarket) -> None:
     _cached_markets = markets
     _cache_ts = time.monotonic()
     _rated_opps_gen = None
+    # Persist only public metadata.  Book/fill/order state stays out of Redis;
+    # each process always takes its own fresh book pass before display/rating.
+    await shared_cache().set(
+        "markets", {"fetched_at": time.time(),
+                    "markets": [asdict(m) for m in _cached_markets]},
+        config.MARKET_CACHE_TTL_SEC)
     await _refresh_books(pm)
+
+
+async def _restore_shared_markets() -> bool:
+    """Warm public market metadata from Redis after a process restart."""
+    global _cached_markets, _cache_ts
+    saved = await shared_cache().get("markets")
+    if not saved or not isinstance(saved.get("markets"), list):
+        return False
+    try:
+        age = max(0.0, time.time() - float(saved.get("fetched_at") or 0))
+        if age > config.MARKET_CACHE_TTL_SEC:
+            return False
+        markets = [Market(**item) for item in saved["markets"] if isinstance(item, dict)]
+    except (TypeError, ValueError):
+        return False
+    if not markets:
+        return False
+    # Dynamic orderbook fields could have been serialized just before a restart;
+    # clear them so they cannot be mistaken for fresh before _refresh_books().
+    for m in markets:
+        m.book_spread = m.book_state = m.best_bid = m.best_ask = None
+    _cached_markets = markets
+    _cache_ts = time.monotonic() - age
+    return True
 
 
 async def _gather_competition(
@@ -787,6 +830,8 @@ async def get_cached_markets(
         book_max_age = min(book_max_age, max_age)
     lock = _get_lock()
     async with lock:
+        if not _cached_markets:
+            await _restore_shared_markets()
         now = time.monotonic()
         if not _cached_markets or now - _cache_ts > config.MARKET_CACHE_TTL_SEC:
             await _refresh_cache(pm)

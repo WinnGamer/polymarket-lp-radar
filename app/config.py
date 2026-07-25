@@ -28,6 +28,10 @@ SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # alert-job
 # WebSocket/authoritative REST checks, never this cache.
 MARKET_CACHE_TTL_SEC = int(os.environ.get("MARKET_CACHE_TTL_SEC", "120"))
 BOOK_CACHE_TTL_SEC = int(os.environ.get("BOOK_CACHE_TTL_SEC", "30"))
+# Optional shared cache for the public detector.  Empty means in-process-only.
+# A Redis outage is non-fatal: callers fall back to fresh public API requests.
+CACHE_REDIS_URL = os.environ.get("CACHE_REDIS_URL", "")
+CACHE_REDIS_PREFIX = os.environ.get("CACHE_REDIS_PREFIX", "lpradar:detector:v1")
 # How often the alert job wakes up. It ticks frequently but only acts for a
 # user once their own ``alert_interval_sec`` has elapsed (per-user digest
 # cadence), so a short tick just gives the per-user intervals fine granularity

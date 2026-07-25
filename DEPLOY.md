@@ -47,6 +47,11 @@ sudo install -d -o root -g lpradar -m 750 /etc/lp-radar-paid
 docker compose -f docker-compose.paid.yml up -d --build
 ```
 
+The production Compose file also starts an internal Redis container with a
+named volume. It has no public port and is only an optional cache for public
+detector metadata. If it is temporarily unavailable, LP Radar continues with
+fresh API reads; active Phase 2 trading does not consume Redis data.
+
 The container has `restart: always`, so it survives reboots and process crashes.
 It also exposes a Docker **healthcheck**: a background job rewrites
 `/data/heartbeat` every minute, and the healthcheck flags the container

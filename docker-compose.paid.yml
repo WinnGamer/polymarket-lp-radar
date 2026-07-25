@@ -12,6 +12,8 @@ services:
       - /etc/lp-radar-paid/phase2-main-clob.env
       - /etc/lp-radar-paid/phase2-builder.env
       - /etc/lp-radar-paid/phase2-session.env
+    environment:
+      CACHE_REDIS_URL: redis://redis:6379/0
     volumes:
       - lpradar-paid-bot-data:/data
       - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
@@ -23,6 +25,18 @@ services:
       timeout: 10s
       retries: 3
       start_period: 90s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - lpradar-paid-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   turnkey-onboarding:
     profiles: ["onboarding"]
@@ -43,3 +57,4 @@ services:
 
 volumes:
   lpradar-paid-bot-data:
+  lpradar-paid-redis-data:
