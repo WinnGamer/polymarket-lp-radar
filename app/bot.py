@@ -702,6 +702,13 @@ def _farmable(o: Opportunity, filters) -> bool:
     """Owner farm gate: honour user filters plus non-negotiable safety limits."""
     from phase2.limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
 
+    # ``scan_fresh`` already applies these filters before it renders cards, but
+    # repeat the complete pure check here. This keeps an old scan callback from
+    # offering/starting a farm after the owner changes price, category, term,
+    # competition, or any other discovery filter.
+    if not filter_opportunities([o], filters):
+        return False
+
     # A YES+NO pair costs at most approximately ``min_size`` pUSD at quoted
     # prices below $1 combined.  Keep a separate server-owned capital ceiling;
     # the Telegram filter narrows discovery but can never widen this limit.
