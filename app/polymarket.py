@@ -23,6 +23,52 @@ log = logging.getLogger("lpradar.polymarket")
 # Status codes worth retrying (rate-limit + transient server errors).
 _RETRY_STATUS = {429, 500, 502, 503, 504}
 
+
+class RequestLimiter:
+    """Shared token bucket for public Polymarket REST traffic."""
+
+    def __init__(self, per_second: float, burst: int):
+        if per_second <= 0:
+            raise ValueError("per_second must be positive")
+        if burst < 1:
+            raise ValueError("burst must be at least 1")
+        self.per_second = per_second
+        self.burst = burst
+        self._tokens = float(burst)
+        self._updated_at = time.monotonic()
+        self._blocked_until = 0.0
+        self._lock = asyncio.Lock()
+        self.waits = 0
+        self.wait_seconds = 0.0
+
+    async def acquire(self) -> None:
+        while True:
+            async with self._lock:
+                now = time.monotonic()
+                elapsed = max(now - self._updated_at, 0.0)
+                self._tokens = min(self.burst, self._tokens + elapsed * self.per_second)
+                self._updated_at = now
+                cooldown = max(self._blocked_until - now, 0.0)
+                token_wait = max((1.0 - self._tokens) / self.per_second, 0.0)
+                wait_for = max(cooldown, token_wait)
+                if wait_for <= 0:
+                    self._tokens -= 1.0
+                    return
+                self.waits += 1
+                self.wait_seconds += wait_for
+            await asyncio.sleep(wait_for)
+
+    def apply_retry_after(self, value: str | None, fallback: float) -> float:
+        """Block new requests for Retry-After seconds, capped at one minute."""
+        try:
+            delay = float(value) if value is not None else fallback
+        except (TypeError, ValueError):
+            delay = fallback
+        delay = min(max(delay, 0.0), 60.0)
+        self._blocked_until = max(self._blocked_until, time.monotonic() + delay)
+        return delay
+
+
 # Sentinel so competition_in_zone can tell "no book passed, go fetch it" apart
 # from "book passed but it was None/empty" (→ n/a).
 _UNSET = object()
@@ -271,13 +317,28 @@ def apply_rewards_overlay(m: Market, data: dict[str, Any]) -> None:
 
 
 class Polymarket:
-    def __init__(self, timeout: float = 25.0, event_ttl: float | None = None):
+    def __init__(self, timeout: float = 25.0, event_ttl: float | None = None,
+                 *, requests_per_sec: float | None = None, burst: int | None = None):
         self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "lp-radar"})
         self._event_ttl = config.EVENT_INFO_TTL_SEC if event_ttl is None else event_ttl
         # market_slug -> (cached_at_monotonic, (event_title, event_slug))
         self._event_cache: dict[str, tuple[float, tuple[str, str]]] = {}
         # Count of HTTP round-trips issued — used by the book-batch benchmark.
         self.requests = 0
+        self._limiter = RequestLimiter(
+            config.API_MAX_REQUESTS_PER_SEC if requests_per_sec is None else requests_per_sec,
+            config.API_BURST_REQUESTS if burst is None else burst,
+        )
+        self._response_statuses: dict[int, int] = {}
+
+    def request_metrics(self) -> dict[str, int | float]:
+        """Lightweight counters for logs/diagnostics; no user-facing noise."""
+        return {
+            "requests": self.requests,
+            "rate_limit_waits": self._limiter.waits,
+            "rate_limit_wait_seconds": round(self._limiter.wait_seconds, 3),
+            "responses_429": self._response_statuses.get(429, 0),
+        }
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -306,10 +367,18 @@ class Polymarket:
         resp: httpx.Response | None = None
         for i in range(attempts):
             try:
+                await self._limiter.acquire()
                 self.requests += 1
                 resp = await self._client.get(url, params=params)
+                self._response_statuses[resp.status_code] = (
+                    self._response_statuses.get(resp.status_code, 0) + 1
+                )
                 if resp.status_code not in _RETRY_STATUS:
                     return resp
+                if resp.status_code == 429:
+                    delay = self._limiter.apply_retry_after(
+                        resp.headers.get("Retry-After"), delay
+                    )
                 last_exc = None
             except httpx.HTTPError as e:
                 last_exc = e
@@ -329,10 +398,18 @@ class Polymarket:
         resp: httpx.Response | None = None
         for i in range(attempts):
             try:
+                await self._limiter.acquire()
                 self.requests += 1
                 resp = await self._client.post(url, json=json_body)
+                self._response_statuses[resp.status_code] = (
+                    self._response_statuses.get(resp.status_code, 0) + 1
+                )
                 if resp.status_code not in _RETRY_STATUS:
                     return resp
+                if resp.status_code == 429:
+                    delay = self._limiter.apply_retry_after(
+                        resp.headers.get("Retry-After"), delay
+                    )
                 last_exc = None
             except httpx.HTTPError as e:
                 last_exc = e

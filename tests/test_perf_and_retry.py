@@ -111,3 +111,18 @@ class TestRetry:
             r = asyncio.run(pm._get("http://x"))
         assert r.status_code == 404
         assert pm._client.get.await_count == 1
+
+    def test_records_429_and_uses_retry_after(self):
+        pm = Polymarket()
+        limited = httpx.Response(
+            429,
+            headers={"Retry-After": "0"},
+            request=httpx.Request("GET", "http://x"),
+        )
+        ok = httpx.Response(200, request=httpx.Request("GET", "http://x"))
+        pm._client.get = AsyncMock(side_effect=[limited, ok])
+        with patch("asyncio.sleep", new=AsyncMock()) as sleep:
+            r = asyncio.run(pm._get("http://x"))
+        assert r.status_code == 200
+        sleep.assert_awaited_once_with(0.0)
+        assert pm.request_metrics()["responses_429"] == 1

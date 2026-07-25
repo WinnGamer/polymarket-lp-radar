@@ -32,6 +32,8 @@ BOOK_CACHE_TTL_SEC = int(os.environ.get("BOOK_CACHE_TTL_SEC", "30"))
 # A Redis outage is non-fatal: callers fall back to fresh public API requests.
 CACHE_REDIS_URL = os.environ.get("CACHE_REDIS_URL", "")
 CACHE_REDIS_PREFIX = os.environ.get("CACHE_REDIS_PREFIX", "lpradar:detector:v1")
+API_MAX_REQUESTS_PER_SEC = float(os.environ.get("API_MAX_REQUESTS_PER_SEC", "6"))
+API_BURST_REQUESTS = int(os.environ.get("API_BURST_REQUESTS", "12"))
 # How often the alert job wakes up. It ticks frequently but only acts for a
 # user once their own ``alert_interval_sec`` has elapsed (per-user digest
 # cadence), so a short tick just gives the per-user intervals fine granularity

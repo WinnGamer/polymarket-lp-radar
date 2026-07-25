@@ -28,6 +28,13 @@ Orderbooks are deliberately not restored from Redis: after a process restart,
 the first scan takes a new batched book snapshot before it calculates or shows
 live competition. The cache is never a source of truth for trading.
 
+Every public REST request also passes through one process-wide token bucket
+(`API_MAX_REQUESTS_PER_SEC=6`, burst `API_BURST_REQUESTS=12` by default).
+On an HTTP 429 the bucket observes `Retry-After` and pauses new REST work for
+that period (capped at 60 seconds). This is intentionally separate from the
+active-farm WebSocket path. Diagnostics expose request count, limiter waits,
+wait seconds, and received 429s without adding noise to the Telegram UI.
+
 ## Active Phase 2 farm
 
 An active farm must not decide to quote, reprice, cancel, or interpret fills
@@ -60,11 +67,9 @@ or stop a farm. The Telegram Phase 2 panel exposes them through one compact
 
 ## Next stages
 
-1. Add Redis as an optional shared cache, using TTLs no longer than the values
-   above and graceful fallback to the current local cache when Redis is down.
-2. Persist Phase 2 session outcome rows: observed reward earnings, filled
+1. Persist Phase 2 session outcome rows: observed reward earnings, filled
    quantity, fees, inventory exposure, and estimate-vs-actual error.  Rating
    constants remain versioned and are changed only after an explicit review;
    the live strategy never self-tunes.
-3. Add operational cache metrics (hit/miss, source latency, stale fallback)
+2. Add operational cache metrics (hit/miss, source latency, stale fallback)
    and an admin-only status view.
