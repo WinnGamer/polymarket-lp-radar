@@ -242,8 +242,15 @@ class OwnerFarmController:
                 value.expected_daily >= spec.min_expected_daily)
 
     def _assert_profitable(self, spec: FarmSpec, value: FarmMetrics) -> None:
-        if not self._is_profitable(spec, value):
-            raise RuntimeError(value.reason or "market is below the farm floor")
+        if not value.eligible:
+            raise RuntimeError(value.reason or "market is no longer eligible")
+        if value.rating < spec.min_rating:
+            raise RuntimeError(
+                f"rating {value.rating:g} is below your floor {spec.min_rating:g}")
+        if value.expected_daily < spec.min_expected_daily:
+            raise RuntimeError(
+                f"expected ${value.expected_daily:g}/day is below your floor "
+                f"${spec.min_expected_daily:g}/day")
 
     @staticmethod
     def _command(spec: FarmSpec, *, live: bool) -> list[str]:

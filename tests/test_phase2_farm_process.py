@@ -93,7 +93,17 @@ async def test_start_fails_closed_below_profit_floor():
         return FarmMetrics(True, 51, 10, "rating too low")
 
     controller = OwnerFarmController(metrics)
-    with pytest.raises(RuntimeError, match="rating too low"):
+    with pytest.raises(RuntimeError, match="rating 51 is below your floor 52"):
+        await controller.start(SPEC)
+
+
+@pytest.mark.asyncio
+async def test_start_names_expected_daily_floor():
+    async def metrics(_condition):
+        return FarmMetrics(True, 60, .5)
+
+    controller = OwnerFarmController(metrics)
+    with pytest.raises(RuntimeError, match=r"expected \$0.5/day is below your floor \$1/day"):
         await controller.start(SPEC)
 
 

@@ -905,9 +905,11 @@ def _farm_controller(ctx: ContextTypes.DEFAULT_TYPE):
                         if item.condition_id == condition_id), None)
         if current is None:
             return FarmMetrics(False, 0, 0, "reward market is no longer active")
+        eligible = (current.rating >= 52 and
+                    current.est_daily >= config.MIN_PAYOUT_PER_DAY)
         return FarmMetrics(
-            True, current.rating, current.est_daily,
-            "profitability below configured floor")
+            eligible, current.rating, current.est_daily,
+            "market fell below the base LP safety floor" if not eligible else "")
 
     controller = OwnerFarmController(metrics)
     ctx.application.bot_data["phase2_farm_controller"] = controller
