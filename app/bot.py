@@ -163,7 +163,7 @@ LEGACY_HELP_TEXT = (
     "/pause · /resume — mute / unmute alerts"
 )
 
-HELP_TEXT = (
+_RUSSIAN_HELP_TEXT = (
     "❓ <b>LP Radar — рабочий гайд</b>\n\n"
     "<b>1. Найти рынок</b>\n"
     "Нажми <b>🔍 Scan now</b>. Бот покажет LP-рынки по твоим фильтрам. "
@@ -198,6 +198,44 @@ HELP_TEXT = (
     "изменение конкуренции. Проверяй цену, стакан и лимит капитала перед каждым "
     "подтверждением.\n\n"
     "<b>Команды:</b> /menu · /scan · /filters · /presets · /paid · /pause · /resume"
+)
+
+HELP_TEXT = (
+    "❓ <b>LP Radar — practical guide</b>\n\n"
+    "<b>1. Find a market</b>\n"
+    "Tap <b>🔍 Scan now</b> to see LP-reward markets matching your filters. "
+    "Use <b>⚡ Presets</b> for a quick starting point and <b>🎛 Filters</b> "
+    "for precise selection.\n\n"
+    "<b>2. Read a card</b>\n"
+    "• <b>Rating</b> — 0–100 score: S 80+, A 66+, B 52+, C 38+.\n"
+    "• <b>pool/day</b> — the total daily pool, shared by all LPs.\n"
+    "• <b>~$/day you</b> — conservative estimate of your share, not a guarantee.\n"
+    "• <b>min N</b> — minimum shares required to qualify.\n"
+    "• <b>👥 competition</b> — less competition can mean a larger reward share.\n"
+    "• <b>↔ book</b> — current orderbook spread; ⚠️ or a one-sided book is a "
+    "reason to skip the market.\n\n"
+    "<b>3. Start auto-farm</b>\n"
+    "Open <b>⚙️ Auto-farm</b>, choose a market from a fresh Scan and confirm the "
+    "plan. The bot posts two post-only orders, maintains them, and stops after "
+    "two consecutive checks below the profitability floor, on an error, or when "
+    "you press Stop.\n\n"
+    "<b>Important:</b> do not place manual orders on this account while auto-farm "
+    "is active. Polymarket's heartbeat applies to the whole trading account. The "
+    "bot cancels only its recorded order IDs, but an expired platform heartbeat "
+    "can cancel every open order.\n\n"
+    "<b>4. Check results</b>\n"
+    "In Auto-farm, tap <b>📊 Farm stats</b> for your current reward-pool share, "
+    "implied pace, and Polymarket-confirmed UTC-day earnings. The share changes "
+    "in real time; confirmed earnings are not a forecast.\n\n"
+    "<b>5. Alerts</b>\n"
+    "In <b>🔔 Alerts</b>, enable one self-updating opportunity board and choose "
+    "its cadence. Routine updates edit the same message; a new matching market "
+    "arrives as a separate alert.\n\n"
+    "<b>Remember</b>\n"
+    "LP rewards are not guaranteed profit: fills, adverse selection and changing "
+    "competition remain possible. Check price, orderbook and capital limit before "
+    "every confirmation.\n\n"
+    "<b>Commands:</b> /menu · /scan · /filters · /presets · /paid · /pause · /resume"
 )
 
 # Allowed values each filter steps through with the −/＋ buttons.
