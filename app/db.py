@@ -111,6 +111,10 @@ async def init() -> None:
             "ALTER TABLE scan_log ADD COLUMN remaining_reward REAL",
             "ALTER TABLE scan_log ADD COLUMN volume_24hr REAL",
             "ALTER TABLE scan_log ADD COLUMN formula_version TEXT",
+            "ALTER TABLE scan_log ADD COLUMN book_spread REAL",
+            "ALTER TABLE scan_log ADD COLUMN book_state TEXT",
+            "ALTER TABLE scan_log ADD COLUMN market_cache_age_sec REAL",
+            "ALTER TABLE scan_log ADD COLUMN book_cache_age_sec REAL",
         ):
             try:
                 await db.execute(ddl)
@@ -397,7 +401,8 @@ async def list_invite_codes() -> list[tuple]:
 _SCAN_LOG_COLS = ("ts", "condition_id", "rating", "pool", "competition",
                   "est_daily", "price", "min_size", "max_spread", "hours_to_close",
                   "api_competition", "remaining_reward", "volume_24hr",
-                  "formula_version")
+                  "formula_version", "book_spread", "book_state",
+                  "market_cache_age_sec", "book_cache_age_sec")
 
 
 async def log_scan(rows: list[tuple]) -> None:

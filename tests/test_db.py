@@ -17,9 +17,10 @@ def tmp_db(tmp_path, monkeypatch):
 def _row(ts, cid, rating=50.0, comp=10.0, htc=24.0):
     # matches _SCAN_LOG_COLS: (ts, condition_id, rating, pool, competition,
     #  est_daily, price, min_size, max_spread, hours_to_close, api_competition,
-    #  remaining_reward, volume_24hr, formula_version)
+    #  remaining_reward, volume_24hr, formula_version, book_spread,
+    #  book_state, market_cache_age_sec, book_cache_age_sec)
     return (ts, cid, rating, 100.0, comp, 20.0, 0.5, 250.0, 2.0, htc, 0.3, 500.0,
-            1500.0, "2026-07-07")
+            1500.0, "2026-07-07", 0.02, "two_sided", 12.0, 3.0)
 
 
 class TestScanLog:
@@ -35,6 +36,11 @@ class TestScanLog:
         # NULLs round-trip as None (unknown competition / close time)
         c2 = next(r for r in got if r[1] == "c2")
         assert c2[4] is None and c2[9] is None
+        # Book state and the actual cache ages make the historical rows useful
+        # for calibration: distinguish a real live-book observation from a
+        # merely cached market-metadata snapshot.
+        c1 = next(r for r in got if r[1] == "c1")
+        assert c1[14:18] == (0.02, "two_sided", 12.0, 3.0)
 
     @pytest.mark.asyncio
     async def test_empty_log_is_noop(self, tmp_db):

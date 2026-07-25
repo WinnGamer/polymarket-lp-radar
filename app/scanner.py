@@ -628,12 +628,15 @@ def estimate_daily(pool: float, competition: float | None, min_size: float) -> f
 
 
 # ---------------------------------------------------------------------------
-# Market cache — fetched once per alert cycle, shared across all users
+# Detector cache — shared inside one process.  Metadata and books have
+# independent TTLs: the former is a large, slow sweep; the latter is the live
+# component of the displayed price, spread and competition.
 # ---------------------------------------------------------------------------
 
 _cached_markets: list[Market] = []
 _cache_competition: dict[str, float | None] = {}  # token_id -> competition
-_cache_ts: float = 0.0
+_cache_ts: float = 0.0  # market metadata fetch time (monotonic)
+_book_cache_ts: float = 0.0
 _cache_lock: asyncio.Lock | None = None
 
 # Overlay cache (pool / volume / competitiveness) — refreshed on its OWN slow TTL
@@ -664,7 +667,25 @@ async def _get_overlay(pm: Polymarket) -> dict[str, dict]:
 # Pre-rated opportunity list — built once per cache generation, shared across
 # all users in the same alert tick. See scan_rated() / filter_opportunities().
 _rated_opps: list["Opportunity"] = []
-_rated_opps_gen: float = -1.0  # _cache_ts value when _rated_opps was built
+_rated_opps_gen: tuple[float, float] | None = None
+
+
+def _cache_generation() -> tuple[float, float]:
+    """Version of the two cache components used to build rated opportunities."""
+    return _cache_ts, _book_cache_ts
+
+
+def cache_ages() -> dict[str, float | None]:
+    """Return detector cache ages for persisted research snapshots.
+
+    This is observability only.  In particular, it is not exposed to the paid
+    quoter and cannot make an order-placement decision from cached data.
+    """
+    now = time.monotonic()
+    return {
+        "market": None if _cache_ts <= 0 else max(0.0, now - _cache_ts),
+        "book": None if _book_cache_ts <= 0 else max(0.0, now - _book_cache_ts),
+    }
 
 
 def _get_lock() -> asyncio.Lock:
@@ -674,13 +695,26 @@ def _get_lock() -> asyncio.Lock:
     return _cache_lock
 
 
+async def _refresh_books(pm: Polymarket) -> None:
+    """Refresh only the bounded live-book pass for cached market metadata."""
+    global _cache_competition, _book_cache_ts, _rated_opps_gen
+
+    # Do not let a previously measured book masquerade as current after its
+    # 30-second TTL.  scan() can still measure extra filtered candidates in the
+    # same generation, but all old competition values are discarded first.
+    _cache_competition = await _gather_competition(
+        pm, _cached_markets[: config.MAX_BOOKS_PER_SCAN])
+    _book_cache_ts = time.monotonic()
+    _rated_opps_gen = None
+
+
 async def _refresh_cache(pm: Polymarket) -> None:
-    """Fetch all reward markets and their orderbook competition scores.
+    """Fetch all reward markets, then take a fresh bounded orderbook pass.
 
     Results are stored in module-level cache so multiple users in the same
     alert cycle share a single API sweep rather than each triggering one.
     """
-    global _cached_markets, _cache_competition, _cache_ts, _rated_opps_gen
+    global _cached_markets, _cache_ts, _rated_opps_gen
 
     markets = await pm.fetch_reward_markets()
 
@@ -698,12 +732,10 @@ async def _refresh_cache(pm: Polymarket) -> None:
     # hits the most promising markets first — sponsored markets included.
     markets.sort(key=lambda m: m.effective_pool, reverse=True)
 
-    comp = await _gather_competition(pm, markets[: config.MAX_BOOKS_PER_SCAN])
-
     _cached_markets = markets
-    _cache_competition = comp
     _cache_ts = time.monotonic()
-    _rated_opps_gen = -1.0  # invalidate pre-rated cache on every market refresh
+    _rated_opps_gen = None
+    await _refresh_books(pm)
 
 
 async def _gather_competition(
@@ -744,14 +776,22 @@ async def _gather_competition(
 async def get_cached_markets(
     pm: Polymarket, max_age: float | None = None
 ) -> tuple[list[Market], dict[str, float | None]]:
-    """Return (markets, competition_map), refreshing if the cache is older than
-    ``max_age`` seconds. Defaults to the normal scan-interval staleness window."""
-    if max_age is None:
-        max_age = config.SCAN_INTERVAL_SEC * 0.9
+    """Return cached markets with metadata and live-book TTLs enforced.
+
+    ``max_age`` is an optional stricter book age for an interactive scan.  It
+    never causes an unnecessary full metadata sweep; a cold metadata cache
+    always fetches, of course.
+    """
+    book_max_age = config.BOOK_CACHE_TTL_SEC
+    if max_age is not None:
+        book_max_age = min(book_max_age, max_age)
     lock = _get_lock()
     async with lock:
-        if time.monotonic() - _cache_ts > max_age:
+        now = time.monotonic()
+        if not _cached_markets or now - _cache_ts > config.MARKET_CACHE_TTL_SEC:
             await _refresh_cache(pm)
+        elif now - _book_cache_ts > book_max_age:
+            await _refresh_books(pm)
     return _cached_markets, _cache_competition
 
 
@@ -820,10 +860,11 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
 
     lock = _get_lock()
     async with lock:
-        if _rated_opps_gen == _cache_ts and _rated_opps:
+        generation = _cache_generation()
+        if _rated_opps_gen == generation and _rated_opps:
             return _rated_opps
 
-        snap_ts = _cache_ts
+        snap_generation = generation
         markets_snap = list(_cached_markets)
         # comp_map is mutated in place by _gather_competition; take reference.
 
@@ -860,9 +901,9 @@ async def scan_rated(pm: Polymarket) -> list[Opportunity]:
         opps.sort(key=lambda o: o.rating, reverse=True)
 
     async with lock:
-        if _cache_ts == snap_ts:  # no concurrent refresh happened
+        if _cache_generation() == snap_generation:  # no refresh happened
             _rated_opps = opps
-            _rated_opps_gen = snap_ts
+            _rated_opps_gen = snap_generation
 
     return opps
 
@@ -937,8 +978,8 @@ async def scan(pm: Polymarket, f: Filters, *,
                max_age: float | None = None) -> list[Opportunity]:
     """Return opportunities matching *f*, using the shared market cache.
 
-    ``max_age`` controls how stale the cache may be before a refresh; defaults
-    to the normal staleness window (see get_cached_markets).
+    ``max_age`` optionally tightens the accepted orderbook age; market metadata
+    continues to follow ``MARKET_CACHE_TTL_SEC`` (see get_cached_markets).
     """
     markets, comp_map = await get_cached_markets(pm, max_age)
 
@@ -1042,8 +1083,8 @@ def dedupe_by_event(opps: list[Opportunity]) -> list[Opportunity]:
 async def scan_fresh(pm: Polymarket, f: Filters) -> list[Opportunity]:
     """Like scan() but biased toward fresh data (used by the /scan button).
 
-    Refreshes the shared cache unless it's younger than SCAN_FRESH_MIN_AGE_SEC,
-    so rapid re-scans and many concurrent users don't each force a full
-    ~7k-market sweep. A sub-30s-old result is indistinguishable to the user.
+    Refreshes the live book unless it is younger than SCAN_FRESH_MIN_AGE_SEC.
+    Market metadata keeps its separate 1-3 minute TTL, so rapid re-scans do
+    not each force a full ~7k-market sweep.
     """
     return await scan(pm, f, max_age=config.SCAN_FRESH_MIN_AGE_SEC)

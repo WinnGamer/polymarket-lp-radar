@@ -21,15 +21,21 @@ MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
 PHASE2_BOT_ENABLED = os.environ.get("PHASE2_BOT_ENABLED", "").lower() in {
     "1", "true", "yes",
 }
-SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # 3 min default
+SCAN_INTERVAL_SEC = int(os.environ.get("SCAN_INTERVAL_SEC", "180"))  # alert-job cadence
+# Detector cache policy.  Market metadata changes relatively slowly, while the
+# price/competition derived from an orderbook must be much fresher.  These are
+# deliberately detector-only values: an active Phase 2 farm must use its live
+# WebSocket/authoritative REST checks, never this cache.
+MARKET_CACHE_TTL_SEC = int(os.environ.get("MARKET_CACHE_TTL_SEC", "120"))
+BOOK_CACHE_TTL_SEC = int(os.environ.get("BOOK_CACHE_TTL_SEC", "30"))
 # How often the alert job wakes up. It ticks frequently but only acts for a
 # user once their own ``alert_interval_sec`` has elapsed (per-user digest
 # cadence), so a short tick just gives the per-user intervals fine granularity
 # without re-sweeping markets (the heavy market/book fetches stay cached).
 ALERT_JOB_TICK_SEC = int(os.environ.get("ALERT_JOB_TICK_SEC", "60"))
-# A manual /scan ("Scan again") reuses the shared cache if it's younger than
-# this, instead of forcing a full market sweep. Keeps rapid re-scans and many
-# users from each triggering a fresh ~7k-market fetch; 20s is imperceptible.
+# A manual /scan ("Scan again") accepts a book snapshot this old.  It does not
+# force a full market-metadata sweep: that has its own 1-3 minute TTL above.
+# Keeps rapid re-scans cheap while a user still receives a near-live book.
 SCAN_FRESH_MIN_AGE_SEC = int(os.environ.get("SCAN_FRESH_MIN_AGE_SEC", "20"))
 # Re-alert the same market only after the pool changes by this fraction, or after cooldown.
 ALERT_COOLDOWN_SEC = int(os.environ.get("ALERT_COOLDOWN_SEC", "21600"))  # 6h

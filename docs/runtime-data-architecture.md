@@ -1,0 +1,58 @@
+# Runtime data, cache and calibration
+
+This document separates the detector's convenient read cache from the data
+that is safe to use while real money is at risk.
+
+## Detector cache (current)
+
+The in-process detector cache is shared by Telegram scans and alert cycles:
+
+| Data | Default TTL | Source | Purpose |
+| --- | ---: | --- | --- |
+| Reward-market metadata | 120 seconds | CLOB sampling markets | market list, reward rules, static metadata |
+| Rewards overlay | 900 seconds | CLOB rewards endpoints | sponsor/native pool, volume and Polymarket competitiveness |
+| Orderbooks | 30 seconds | batched CLOB `POST /books` | live display price, spread and competition |
+| Interactive Scan orderbook | 20 seconds maximum | batched CLOB `POST /books` | refresh a user's visible cards without repeating the full sweep |
+| Event title/slug | 1 hour | Gamma | presentation only |
+
+The values are configured through `MARKET_CACHE_TTL_SEC`, `OVERLAY_TTL_SEC`,
+`BOOK_CACHE_TTL_SEC`, `SCAN_FRESH_MIN_AGE_SEC`, and `EVENT_INFO_TTL_SEC`.
+
+The cache is deliberately process-local for now.  A restart loses it safely:
+the next detector scan fetches public data again.  It is never persisted as a
+source of truth for trading.
+
+## Active Phase 2 farm
+
+An active farm must not decide to quote, reprice, cancel, or interpret fills
+from the detector cache.  It uses the authenticated User WebSocket, Market
+WebSocket (including `tick_size_change`), heartbeat, and authoritative REST
+reconciliation.  If that live path is unavailable or contradictory, it stops
+fail-closed.
+
+## Calibration history
+
+The existing SQLite `scan_log` is the research record for the rating model. It
+keeps the top rated markets at `LOG_INTERVAL_SEC` (one hour by default), with
+the formula version, pool, competition, estimated daily payout, price, volume,
+and reward budget.  It now also records:
+
+- measured book spread and book state;
+- market-metadata cache age;
+- orderbook cache age.
+
+This lets a later calibration compare estimates with observed sessions without
+silently treating a stale book as a live observation.  Retention is controlled
+by `LOG_RETENTION_DAYS` (30 days by default).
+
+## Next stages
+
+1. Add Redis as an optional shared cache, using TTLs no longer than the values
+   above and graceful fallback to the current local cache when Redis is down.
+2. Persist Phase 2 session outcome rows: observed reward earnings, filled
+   quantity, fees, inventory exposure, and estimate-vs-actual error.  Rating
+   constants remain versioned and are changed only after an explicit review;
+   the live strategy never self-tunes.
+3. Add operational cache metrics (hit/miss, source latency, stale fallback)
+   and an admin-only status view.
+

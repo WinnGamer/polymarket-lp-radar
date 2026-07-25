@@ -856,6 +856,48 @@ async def test_scan_fresh_reuses_recent_cache():
 
 
 @pytest.mark.asyncio
+async def test_stale_book_refresh_does_not_repeat_market_sweep(monkeypatch):
+    """Books age out in seconds; the full rewards-market list does not."""
+    import app.scanner as sc
+
+    market = make_market(pool=88.0, price=0.5)
+    sc._cached_markets = [market]
+    sc._cache_competition = {market.token_id_yes: 5.0}
+    sc._cache_ts = time.monotonic()  # market metadata remains fresh
+    sc._book_cache_ts = 0.0          # but its live book is stale
+    monkeypatch.setattr(config, "MARKET_CACHE_TTL_SEC", 120)
+    monkeypatch.setattr(config, "BOOK_CACHE_TTL_SEC", 30)
+
+    pm = _make_pm(comp=7.0)
+    markets, comp = await sc.get_cached_markets(pm)
+
+    pm.fetch_reward_markets.assert_not_called()
+    pm.get_books.assert_awaited_once()
+    assert markets == [market]
+    assert comp[market.token_id_yes] == 7.0
+
+
+@pytest.mark.asyncio
+async def test_manual_scan_can_require_fresher_book_than_default_cache(monkeypatch):
+    """A tap after 20s refreshes the book without the expensive metadata call."""
+    import app.scanner as sc
+
+    market = make_market(pool=88.0, price=0.5)
+    sc._cached_markets = [market]
+    sc._cache_competition = {market.token_id_yes: 5.0}
+    sc._cache_ts = time.monotonic()
+    sc._book_cache_ts = time.monotonic() - 25.0
+    monkeypatch.setattr(config, "MARKET_CACHE_TTL_SEC", 120)
+    monkeypatch.setattr(config, "BOOK_CACHE_TTL_SEC", 30)
+
+    pm = _make_pm(comp=7.0)
+    await sc.get_cached_markets(pm, max_age=20)
+
+    pm.fetch_reward_markets.assert_not_called()
+    pm.get_books.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_scan_books_displayed_market_not_just_top_pool(monkeypatch):
     """Regression: we book competition by POOL but display by RATING. A
     high-rated but mid-pool market must still get its book measured (not left
