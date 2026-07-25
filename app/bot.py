@@ -699,14 +699,14 @@ def _enrich_head(top_n: int) -> int:
 
 
 def _farmable(o: Opportunity, filters) -> bool:
-    """Owner farm gate: honour the user's discovery filters plus hard limits."""
+    """Owner farm gate: honour user filters plus non-negotiable safety limits."""
     from phase2.limits import MAX_FARM_CAPITAL_USD, MAX_FARM_SHARES
 
     # A YES+NO pair costs at most approximately ``min_size`` pUSD at quoted
     # prices below $1 combined.  Keep a separate server-owned capital ceiling;
     # the Telegram filter narrows discovery but can never widen this limit.
     max_size = min(float(filters.max_min_shares), MAX_FARM_SHARES)
-    return (o.rating >= max(52.0, float(filters.min_rating))
+    return (o.rating >= float(filters.min_rating)
             and o.est_daily >= max(config.MIN_PAYOUT_PER_DAY,
                                    float(filters.min_expected_payout))
             and 0 < o.min_size <= max_size
@@ -1052,7 +1052,7 @@ async def _build_farm_spec(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int,
         opportunity.condition_id, tokens["YES"], tokens["NO"],
         opportunity.question, min_size, min_size,
         bool(market.get("neg_risk")),
-        min_rating=max(52.0, float(filters.min_rating)),
+        min_rating=float(filters.min_rating),
         min_expected_daily=max(
             config.MIN_PAYOUT_PER_DAY,
             float(filters.min_expected_payout)),

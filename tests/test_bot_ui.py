@@ -329,6 +329,13 @@ class TestKeyboards:
         assert any(button.callback_data == "paid:select:1"
                    for row in board.inline_keyboard for button in row)
 
+    def test_owner_farm_button_uses_the_selected_rating_floor(self):
+        opp = Opportunity(condition_id="c", question="farm", slug="farm", pool=100,
+                          max_spread=4, min_size=20, price=.5, competition=1,
+                          est_daily=10, rating=40)
+        assert _farmable(opp, Filters(max_min_shares=20, min_rating=38))
+        assert not _farmable(opp, Filters(max_min_shares=20, min_rating=52))
+
     def test_enrich_head_scales_with_top_n(self):
         assert _enrich_head(5) == DEDUPE_HEAD          # small N keeps the floor
         assert _enrich_head(20) == 40                  # large N widens the pool
