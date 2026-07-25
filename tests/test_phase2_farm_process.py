@@ -113,3 +113,11 @@ def test_reads_final_safe_cleanup_action_without_exposing_child_output():
         b"\"safe_cleanup\":false}\n")
     assert action == "KILL_MARKET_WS_RECONNECT"
     assert safe is False
+
+
+def test_reads_early_fail_closed_reason_before_final_session_json():
+    action, safe = _reported_quoter_result(
+        b"Traceback\nRuntimeError: fail-closed: auto-farm requires zero "
+        b"pre-existing open orders because the CLOB heartbeat is account-wide\n")
+    assert action.startswith("fail-closed: auto-farm requires zero pre-existing")
+    assert safe is False

@@ -88,7 +88,8 @@ def _reported_quoter_result(output: bytes) -> tuple[str, bool]:
     Keeping its action code in the owner status turns a generic fail-closed exit
     into an actionable reason without exposing credentials or signed orders.
     """
-    for line in reversed(output.decode("utf-8", "replace").splitlines()):
+    lines = output.decode("utf-8", "replace").splitlines()
+    for line in reversed(lines):
         try:
             value = json.loads(line)
         except json.JSONDecodeError:
@@ -98,6 +99,14 @@ def _reported_quoter_result(output: bytes) -> tuple[str, bool]:
                     else ""), True
         if isinstance(value, dict) and isinstance(value.get("action"), str):
             return value["action"], False
+    # Early safety failures happen before owner_quoter can emit its final JSON.
+    # Surface only the fixed fail-closed diagnostic, never arbitrary child output
+    # that could contain SDK request context.
+    for line in reversed(lines):
+        marker = "fail-closed:"
+        offset = line.find(marker)
+        if offset >= 0:
+            return line[offset:offset + 300], False
     return "", False
 
 
