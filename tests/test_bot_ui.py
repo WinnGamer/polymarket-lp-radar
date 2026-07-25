@@ -7,7 +7,7 @@ from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
                      _scan_actions_kb, _board_actions_kb, _enrich_head, _paid_kb, _farmable,
-                     _owner_panel_text, DEDUPE_HEAD)
+                     _owner_panel_text, _main_text, DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
 
@@ -204,6 +204,10 @@ class TestKeyboards:
             Filters(), paid_owner=True).inline_keyboard for b in row]
         assert "menu:paid" not in normal
         assert "menu:paid" in owner
+
+    def test_owner_menu_uses_personal_auto_farm_copy(self):
+        assert "Auto-farm" in _main_text(paid_owner=True)
+        assert "Read-only" in _main_text(paid_owner=False)
 
     def test_paid_panel_exposes_only_scan_or_guarded_stop(self):
         paused = type("Status", (), {"active": False})()

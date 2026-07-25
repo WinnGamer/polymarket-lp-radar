@@ -61,6 +61,21 @@ MAIN_TEXT = (
     "Pick an option below 👇"
 )
 
+OWNER_MAIN_TEXT = (
+    "📡 <b>LP Radar</b> — your Polymarket LP workspace.\n\n"
+    "Scan reward markets, tune the filters and receive alerts. When a market "
+    "is worth farming, open <b>⚙️ Auto-farm</b>, confirm the plan, and the bot "
+    "maintains it only while the safety and profitability checks pass.\n\n"
+    "Use <b>📊 Farm stats</b> inside Auto-farm to view your current reward-pool "
+    "share and confirmed daily earnings.\n\n"
+    "Choose an action below 👇"
+)
+
+
+def _main_text(*, paid_owner: bool) -> str:
+    """Show the private workspace copy only to the configured owner."""
+    return OWNER_MAIN_TEXT if paid_owner else MAIN_TEXT
+
 INVITE_ONLY_TEXT = (
     "🔒 <b>LP Radar is invite-only.</b>\n\n"
     "Enter your invite code:\n"
@@ -383,7 +398,7 @@ def _main_menu_kb(f, *, paid_owner: bool = False) -> InlineKeyboardMarkup:
     ]
     if paid_owner:
         rows.insert(-1, [InlineKeyboardButton(
-            "⚙️ Phase 2 · owner", callback_data="menu:paid")])
+            "⚙️ Auto-farm", callback_data="menu:paid")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -528,7 +543,8 @@ async def _show_main(update: Update, f) -> None:
     chat_id = update.effective_chat.id
     paid_owner = _is_paid_owner(chat_id)
     await _send_or_edit(
-        update, MAIN_TEXT, _main_menu_kb(f, paid_owner=paid_owner))
+        update, _main_text(paid_owner=paid_owner),
+        _main_menu_kb(f, paid_owner=paid_owner))
 
 
 async def _show_filters(update: Update, f) -> None:
@@ -718,7 +734,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await db.upsert_user(chat_id)
             f = await db.get_filters(chat_id)
             await update.effective_message.reply_text(
-                "✅ <b>Access granted!</b> Welcome to LP Radar.\n\n" + MAIN_TEXT,
+                "✅ <b>Access granted!</b> Welcome to LP Radar.\n\n" +
+                _main_text(paid_owner=_is_paid_owner(chat_id)),
                 reply_markup=_main_menu_kb(
                     f, paid_owner=_is_paid_owner(chat_id)),
                 parse_mode=ParseMode.HTML)
@@ -746,7 +763,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await db.upsert_user(chat_id)
     f = await db.get_filters(chat_id)
     await update.effective_message.reply_text(
-        MAIN_TEXT, reply_markup=_main_menu_kb(
+        _main_text(paid_owner=_is_paid_owner(chat_id)), reply_markup=_main_menu_kb(
             f, paid_owner=_is_paid_owner(chat_id)),
         parse_mode=ParseMode.HTML)
 
