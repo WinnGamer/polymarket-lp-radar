@@ -1,12 +1,13 @@
 """Tests for the inline-keyboard UI helpers in bot.py."""
 import time
+from types import SimpleNamespace
 
 from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
                      _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
                      _filters_kb, _alerts_kb,
                      _alerts_text, _interval_label, _FILTER_SCREEN,
                      _scan_actions_kb, _board_actions_kb, _enrich_head, _paid_kb, _farmable,
-                     DEDUPE_HEAD)
+                     _owner_panel_text, DEDUPE_HEAD)
 from app.config import Filters, TERM_ORDER, PRESETS
 from app.scanner import Opportunity, dedupe_by_event
 
@@ -338,6 +339,16 @@ class TestKeyboards:
         for key in TERM_ORDER:
             assert any(key in (b.callback_data or "")
                        for row in kb.inline_keyboard for b in row)
+
+
+class TestOwnerFarmPanel:
+    def test_terminal_status_is_rendered_as_paused_not_running(self):
+        status = SimpleNamespace(state="PAUSED", question="market", rating=39.8,
+                                 expected_daily=3.05,
+                                 reason="base safety floor")
+        text = _owner_panel_text(status)
+        assert "State: <b>PAUSED</b>" in text
+        assert "RUNNING" not in text
 
 
 class TestHelpText:

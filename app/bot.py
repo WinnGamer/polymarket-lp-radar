@@ -850,6 +850,9 @@ def _paid_kb(row: dict | None, *, confirm: str = "") -> InlineKeyboardMarkup:
 async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_paid_owner(update.effective_chat.id):
         return
+    if update.callback_query is not None and update.callback_query.message is not None:
+        ctx.application.bot_data["phase2_owner_panel"] = (
+            update.effective_chat.id, update.callback_query.message.message_id)
     try:
         manager = _paid_manager(ctx)
         row = manager.store.get_session_signer(config.ADMIN_CHAT_ID)
@@ -968,8 +971,35 @@ async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
             f"Last rating: <b>{status.rating:g}</b>\n"
             f"Last estimate: <b>${status.expected_daily:g}/day</b>",
             parse_mode=ParseMode.HTML)
+        panel = ctx.application.bot_data.get("phase2_owner_panel")
+        if panel is not None:
+            chat_id, message_id = panel
+            if chat_id == config.ADMIN_CHAT_ID:
+                try:
+                    await ctx.bot.edit_message_text(
+                        _owner_panel_text(status), chat_id=chat_id,
+                        message_id=message_id, reply_markup=_paid_kb(status),
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True)
+                except BadRequest as exc:
+                    if "not modified" not in str(exc).lower():
+                        log.info("owner farm panel was not editable: %s", exc)
     except Exception:  # noqa: BLE001
         log.exception("Phase 2 farm completion notification failed")
+
+
+def _owner_panel_text(status) -> str:
+    """Stable Phase 2 status body used for a direct panel refresh."""
+    market = html.escape(status.question) if status.question else "not selected"
+    return (
+        "<b>Phase 2 · owner farm</b>\n\n"
+        f"State: <b>{html.escape(status.state)}</b>\n"
+        f"Market: <b>{market}</b>\n"
+        f"Rating: <b>{status.rating:g}</b> · expected "
+        f"<b>${status.expected_daily:g}/day</b>\n"
+        f"Reason: <b>{html.escape(status.reason or 'ready')}</b>\n\n"
+        "The farm has stopped when State is PAUSED or ERROR; no orders remain "
+        "after successful reconciliation.")
 
 
 def _paid_kb(status=None, *, confirm: str = "", nonce: str = "") -> InlineKeyboardMarkup:
