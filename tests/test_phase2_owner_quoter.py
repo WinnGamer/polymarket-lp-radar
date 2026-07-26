@@ -5,6 +5,7 @@ import pytest
 
 from phase2.owner_quoter import (CycleResult, OwnerInventoryGate, OwnerQuoteCycle,
                                  OwnerQuoteSession, PublicPlanSource,
+                                 _safe_exception_label,
                                  assert_no_preexisting_open_orders,
                                  signed_order_hash,
                                  validate_post_results)
@@ -28,6 +29,16 @@ def prepared():
         {"order_id": "no-hash", "token_id": "2", "outcome": "NO",
          "side": "BUY", "price": .46, "size": 20, "signed": object()},
     )
+
+
+def test_http_failure_diagnostic_keeps_only_the_status_code():
+    import httpx
+
+    request = httpx.Request("POST", "https://api.turnkey.com/private")
+    response = httpx.Response(429, request=request, text="sensitive body")
+    error = httpx.HTTPStatusError("too many requests", request=request,
+                                  response=response)
+    assert _safe_exception_label(error) == "HTTP_429"
 
 
 class OpenOrdersClient:

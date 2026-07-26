@@ -33,6 +33,15 @@ class _OperatorStop(Exception):
     """Internal control flow: stop before posting without converting to KILL."""
 
 
+def _safe_exception_label(exc: Exception) -> str:
+    """Return a diagnostic that cannot contain signing or request material."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int) and 100 <= status_code <= 599:
+        return f"HTTP_{status_code}"
+    return type(exc).__name__
+
+
 def assert_no_preexisting_open_orders(client: Any) -> None:
     """Keep the account-wide heartbeat from taking ownership of manual orders."""
     orders = client.get_open_orders()
@@ -466,7 +475,7 @@ class OwnerQuoteCycle:
                 # exception class are enough to diagnose a retryable failure
                 # without disclosing a signed order or credential.
                 action = (f"KILL_QUOTE_CYCLE_FAILED:{failure_stage}:"
-                          f"{type(exc).__name__}")
+                          f"{_safe_exception_label(exc)}")
         finally:
             stop.set()
             if active:
