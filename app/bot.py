@@ -1022,13 +1022,22 @@ def _reward_telemetry(ctx: ContextTypes.DEFAULT_TYPE):
     """Lazy, read-only reward client using the existing owner CLOB auth."""
     service = ctx.application.bot_data.get("phase2_reward_telemetry")
     if service is None:
+        import argparse
+        import os
+
         from phase2.owner_spike import OwnerSpikeConfig, _client
         from phase2.rewards import RewardTelemetryClient
         from phase2.store import Phase2Store
-        import os
+
         store = Phase2Store(os.environ["PHASE2_DATABASE_URL"])
         store.create_schema()
-        service = RewardTelemetryClient(_client(OwnerSpikeConfig.from_env()), store)
+        # Reward telemetry is read-only, but uses the same authenticated CLOB
+        # client configuration as the owner quoter.  ``from_env`` also needs
+        # the command-mode fields that are irrelevant to this request.
+        spike_args = argparse.Namespace(
+            mode="auth", token_id="", price=.01, size=1.0, neg_risk=False)
+        service = RewardTelemetryClient(
+            _client(OwnerSpikeConfig.from_env(spike_args)), store)
         ctx.application.bot_data["phase2_reward_telemetry"] = service
     return service
 

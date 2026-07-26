@@ -388,6 +388,7 @@ class OwnerQuoteCycle:
         if external_stop is not None:
             tasks.append(asyncio.create_task(
                 operator_stop(), name="owner-operator-stop"))
+        failure_stage = "SAFETY_READY"
         try:
             ready = asyncio.gather(
                 market_ready.wait(), user_ready.wait(), heartbeat_ready.wait())
@@ -413,11 +414,14 @@ class OwnerQuoteCycle:
                     raise _OperatorStop
                 raise RuntimeError("fail-closed: safety channel stopped before post")
 
+            failure_stage = "PREPARE"
             prepared = await asyncio.to_thread(self.gateway.prepare, plan, ticks)
             intents = tuple({key: value for key, value in item.items() if key != "signed"}
                             for item in prepared)
+            failure_stage = "PERSIST_INTENTS"
             await asyncio.to_thread(
                 self.store.register_signed_intents, plan.condition_id, intents)
+            failure_stage = "POST"
             responses = await asyncio.to_thread(self.gateway.post, prepared)
             acknowledged: list[dict[str, Any]] = []
             for intent, response in zip(prepared, responses, strict=True):
@@ -432,10 +436,13 @@ class OwnerQuoteCycle:
                     "order_id": returned_id,
                 })
             if acknowledged:
+                failure_stage = "PERSIST_ACKNOWLEDGED"
                 await asyncio.to_thread(
                     self.store.register_signed_intents, plan.condition_id,
                     tuple(acknowledged))
+            failure_stage = "VALIDATE_POST"
             active = validate_post_results(prepared, responses)
+            failure_stage = "PERSIST_LIVE"
             for order_id in active:
                 await asyncio.to_thread(self.store.mark_post_result, order_id, "LIVE")
             tasks.extend((
@@ -443,6 +450,7 @@ class OwnerQuoteCycle:
                 asyncio.create_task(reprice_monitor(), name="owner-reprice-check"),
             ))
             try:
+                failure_stage = "HOLD"
                 await asyncio.wait_for(stop.wait(), timeout=hold_sec)
             except asyncio.TimeoutError:
                 if scoring != len(active):
@@ -451,9 +459,14 @@ class OwnerQuoteCycle:
             pass
         except asyncio.TimeoutError:
             action = "KILL_SAFETY_CHANNEL_TIMEOUT"
-        except Exception:
+        except Exception as exc:
             if not action.startswith("KILL_"):
-                action = "KILL_QUOTE_CYCLE_FAILED"
+                # The child output is intentionally not exposed because an SDK
+                # exception can include request context.  A fixed stage and
+                # exception class are enough to diagnose a retryable failure
+                # without disclosing a signed order or credential.
+                action = (f"KILL_QUOTE_CYCLE_FAILED:{failure_stage}:"
+                          f"{type(exc).__name__}")
         finally:
             stop.set()
             if active:

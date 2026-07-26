@@ -215,7 +215,7 @@ async def test_partial_batch_post_cancels_the_single_accepted_leg():
         gateway=Gateway(sequence, responses(False)), store=store,
         canceller=canceller,
     ).run(PLAN, {"YES": .01, "NO": .01}, .01)
-    assert result.action == "KILL_QUOTE_CYCLE_FAILED"
+    assert result.action.startswith("KILL_QUOTE_CYCLE_FAILED:VALIDATE_POST:")
     assert result.posted == 1
     assert canceller.calls == [{"yes-hash"}]
 
@@ -230,7 +230,7 @@ async def test_hash_mismatch_registers_and_cancels_returned_exchange_id():
     result = await cycle(
         gateway=Gateway(sequence, bad), store=store, canceller=canceller,
     ).run(PLAN, {"YES": .01, "NO": .01}, .01)
-    assert result.action == "KILL_QUOTE_CYCLE_FAILED"
+    assert result.action.startswith("KILL_QUOTE_CYCLE_FAILED:VALIDATE_POST:")
     assert "returned-other" in store.ids
     assert canceller.calls == [{"yes-hash", "returned-other"}]
 
