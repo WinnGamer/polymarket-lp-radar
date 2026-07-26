@@ -153,6 +153,9 @@ class TestOppCard:
 
 
 class TestPresets:
+    def test_min_shares_filter_can_target_twenty_share_markets(self):
+        assert LADDERS["max_min_shares"][0] == 20
+
     def test_low_bankroll_is_minimal_footprint(self):
         p = PRESETS["low-bankroll"]
         assert p.max_min_shares == 50          # minimal qualifying size (the real capital lever)
