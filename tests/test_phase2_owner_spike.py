@@ -4,6 +4,7 @@ import pytest
 
 from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
+                                _local_owner_key_from_env,
                                 assert_geoblock_allowed, assert_market_routing,
                                 cancel_order_by_id, cancel_spike_order, _client)
 
@@ -46,6 +47,33 @@ def test_auth_accepts_well_formed_owner_config():
 
 def test_turnkey_auth_does_not_require_local_owner_key():
     auth_cfg(private_key="", signer_backend="turnkey").validate()
+
+
+def test_local_owner_key_reads_only_a_private_absolute_file(tmp_path, monkeypatch):
+    key_file = tmp_path / "owner.key"
+    key_file.write_text("0x" + "1" * 64, encoding="utf-8")
+    if __import__("os").name != "nt":
+        key_file.chmod(0o600)
+    monkeypatch.delenv("PHASE2_OWNER_PRIVATE_KEY", raising=False)
+    monkeypatch.setenv("PHASE2_OWNER_PRIVATE_KEY_FILE", str(key_file))
+    assert _local_owner_key_from_env() == "0x" + "1" * 64
+
+
+def test_local_owner_key_rejects_env_and_file_together(tmp_path, monkeypatch):
+    key_file = tmp_path / "owner.key"
+    key_file.write_text("0x" + "1" * 64, encoding="utf-8")
+    if __import__("os").name != "nt":
+        key_file.chmod(0o600)
+    monkeypatch.setenv("PHASE2_OWNER_PRIVATE_KEY", "0x" + "2" * 64)
+    monkeypatch.setenv("PHASE2_OWNER_PRIVATE_KEY_FILE", str(key_file))
+    with pytest.raises(ValueError, match="exactly one"):
+        _local_owner_key_from_env()
+
+
+def test_local_owner_key_must_match_configured_eoa():
+    value = auth_cfg(owner_eoa="0x" + "2" * 40)
+    with pytest.raises(ValueError, match="does not match"):
+        value.validate()
 
 
 def test_safe_wallet_selects_signature_type_two():

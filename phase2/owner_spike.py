@@ -4,8 +4,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import stat
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 
 LIVE_CONFIRMATION = "I_ACCEPT_REAL_MONEY_RISK"
@@ -15,6 +17,29 @@ DEFAULT_HARD_MAX_SHARES = 20.0
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _PRIVATE_KEY = re.compile(r"^(0x)?[0-9a-fA-F]{64}$")
 _BYTES32 = re.compile(r"^0x[0-9a-fA-F]{64}$")
+
+
+def _local_owner_key_from_env() -> str:
+    """Load a local owner key from one source without logging its value.
+
+    The file form keeps a high-value key out of Docker inspect output and
+    ordinary environment dumps.  It remains a custodial local signer: root on
+    the host can still read it, so it is intentionally opt-in.
+    """
+    inline = os.getenv("PHASE2_OWNER_PRIVATE_KEY", "").strip()
+    path_value = os.getenv("PHASE2_OWNER_PRIVATE_KEY_FILE", "").strip()
+    if inline and path_value:
+        raise ValueError(
+            "set exactly one of PHASE2_OWNER_PRIVATE_KEY or "
+            "PHASE2_OWNER_PRIVATE_KEY_FILE")
+    if not path_value:
+        return inline
+    path = Path(path_value)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("PHASE2_OWNER_PRIVATE_KEY_FILE must be an absolute regular file")
+    if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("PHASE2_OWNER_PRIVATE_KEY_FILE must have mode 600")
+    return path.read_text(encoding="utf-8").strip()
 
 
 @dataclass(frozen=True)
@@ -36,6 +61,7 @@ class OwnerSpikeConfig:
     neg_risk: bool = False
     signer_backend: str = "local"
     wallet_kind: str = "deposit"
+    owner_eoa: str = ""
 
     @property
     def signature_type(self) -> int:
@@ -51,7 +77,7 @@ class OwnerSpikeConfig:
             mode=args.mode,
             host=os.getenv("PHASE2_CLOB_HOST", "https://clob.polymarket.com"),
             chain_id=int(os.getenv("PHASE2_CHAIN_ID", "137")),
-            private_key=os.getenv("PHASE2_OWNER_PRIVATE_KEY", ""),
+            private_key=_local_owner_key_from_env(),
             api_key=os.getenv("PHASE2_CLOB_API_KEY", ""),
             api_secret=os.getenv("PHASE2_CLOB_SECRET", ""),
             api_passphrase=os.getenv("PHASE2_CLOB_PASSPHRASE", ""),
@@ -67,6 +93,7 @@ class OwnerSpikeConfig:
             in {"1", "true", "yes"},
             signer_backend=os.getenv("PHASE2_SIGNER_BACKEND", "local").lower(),
             wallet_kind=os.getenv("PHASE2_WALLET_KIND", "deposit").lower(),
+            owner_eoa=os.getenv("PHASE2_OWNER_EOA", "").strip(),
         )
 
     def validate(self) -> None:
@@ -97,6 +124,15 @@ class OwnerSpikeConfig:
         if (self.signer_backend == "local"
                 and not _PRIVATE_KEY.fullmatch(self.private_key)):
             raise ValueError("PHASE2_OWNER_PRIVATE_KEY has an invalid format")
+        if self.signer_backend == "local" and self.owner_eoa:
+            if not _ADDRESS.fullmatch(self.owner_eoa):
+                raise ValueError("PHASE2_OWNER_EOA must be a Polygon address")
+            from eth_account import Account
+
+            actual = Account.from_key(self.private_key).address
+            if actual.lower() != self.owner_eoa.lower():
+                raise ValueError(
+                    "fail-closed: local owner key does not match PHASE2_OWNER_EOA")
         if not _ADDRESS.fullmatch(self.deposit_wallet):
             raise ValueError("PHASE2_DEPOSIT_WALLET/funder must be a Polygon address")
         if self.builder_code and not _BYTES32.fullmatch(self.builder_code):

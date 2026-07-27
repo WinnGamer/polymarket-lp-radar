@@ -17,6 +17,10 @@ services:
     volumes:
       - lpradar-paid-bot-data:/data
       - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
+      # Optional local owner signer.  The host file is intentionally absent
+      # from Git and mounted read-only; Turnkey remains the active backend
+      # until PHASE2_SIGNER_BACKEND is explicitly changed to "local".
+      - /etc/lp-radar-paid/secrets/owner-eoa.key:/run/secrets/owner-eoa.key:ro
       - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.public:/run/secrets/turnkey-api.public:ro
       - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.private:/run/secrets/turnkey-api.private:ro
     healthcheck:
