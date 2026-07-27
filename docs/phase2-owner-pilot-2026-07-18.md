@@ -3,26 +3,27 @@
 This is the operational record of the owner-only Phase 2 work completed on
 2026-07-18. It contains no API keys, private keys, or Turnkey credentials.
 
-## Decisions in force
+## Active decisions (2026-07-27)
 
 - Production is on the Hetzner Helsinki server. The former DigitalOcean bot is
   disabled and retained only as rollback; do not run both at once.
 - The Free detector remains read-only. Phase 2 remains owner-only; general-user
   auto-farming is disabled.
-- The selected owner pilot signer is hosted in Turnkey. It is a custodial
-  capability while active, so it is limited by explicit policies and small
-  capital. Builder credentials and CLOB L2 credentials are not an order signer.
-- The main Polymarket Safe and the isolated 26 pUSD Deposit Wallet are different
-  accounts. Only the isolated wallet was used for the live quote test.
-- A Deposit Wallet session signer is not order-only: it can sign arbitrary
-  wallet batches while authorized. The public relayer rejected the required
-  `authorizeSessionSigner` self-call, so this path is paused and must not be
-  re-enabled without a documented supported Polymarket flow.
+- The active signer is the owner's local file-backed EOA signer on Helsinki,
+  bound to the owner's one-of-one Polymarket Safe. This is an explicit
+  owner-only custodial decision; Builder and CLOB L2 credentials are not order
+  signers.
+- The key is held only in a root-owned `0600` host file, mounted read-only into
+  the container. It is not in Git, Telegram, SQLite, `.env`, or Docker
+  environment variables.
+- The historical 26 pUSD Deposit Wallet and Turnkey/session-signer experiments
+  are not production paths. Do not re-enable them without a new documented
+  decision and a separate security review.
 
-## Operational update (2026-07-25)
+## Historical operational update (2026-07-25)
 
 The owner-only main-account Safe path is now the active Phase 2 pilot path.
-It uses the owner's EOA through Turnkey to sign bounded V2 CLOB limit orders
+It used the owner's EOA through Turnkey to sign bounded V2 CLOB limit orders
 for the owner's Polymarket Safe; it is not a shared project wallet. The bot
 starts only after an explicit Telegram confirmation of a scanner result,
 maintains the required live connections/heartbeat, and fail-closes on a quote,
@@ -99,11 +100,8 @@ the bot must display this restriction before starting a farm.
 
 ## Security follow-up
 
-- Delete any temporary Turnkey policy created for one-time import, credential
-  bootstrap, or the exact 26 pUSD withdrawal as soon as its operation is
-  confirmed.
-- Permanent Turnkey order policies must remain restricted to the intended
-  exchange, wallet, chain, order type, and amount cap.
+- Revoke/delete any remaining temporary Turnkey policy, import flow, and
+  credential-bootstrap artifact. Turnkey is no longer the production signer.
 - Never put secrets in Git, Telegram messages, screenshots, logs, or project
   documentation.
 
@@ -135,9 +133,8 @@ position rather than accepting an undisclosed loss.
 
 1. Add a dedicated farm wallet/account flow before allowing personal manual
    orders to coexist with auto-farming.
-2. Add an explicit Telegram warning and preflight explaining the heartbeat
-   constraint.
-3. Verify main-account Safe onboarding independently, with a new temporary
-   import policy, read-only preflight, and a tiny isolated live test.
-4. Keep general-user auto-farming disabled until the signer, wallet isolation,
-   cancellation, recovery, and incident-revocation paths are tested end to end.
+2. Continue collecting farm outcomes, fills, and confirmed rewards for rating
+   calibration before changing scoring constants.
+3. Keep general-user auto-farming disabled until a separately designed signer,
+   wallet isolation, cancellation, recovery, and incident-revocation path is
+   tested end to end.

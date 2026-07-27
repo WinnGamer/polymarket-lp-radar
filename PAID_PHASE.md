@@ -30,10 +30,16 @@ Phase 1 (Free MVP detector) is already live — don't touch its read-only paths.
 
 ---
 
-## Wallet type for winngamer
+## Wallet types for winngamer
 
-winngamer created CLOB API keys via the **Builders tab** → wallet type is **Deposit Wallet (POLY_1271, signatureType=3)**.
-This is the new-API-user path; existing Proxy/Safe wallets use types 0–2.
+**Active owner-only path (2026-07-27):** main Polymarket Safe,
+`signatureType=2`, with the Safe as maker/funder and the local Helsinki EOA as
+signer. The historical 26 pUSD test path used a Deposit Wallet
+(`POLY_1271`, `signatureType=3`) and is not the active production wallet.
+
+**Historical Builder account note:** winngamer created CLOB API keys via the
+**Builders tab** for a **Deposit Wallet (POLY_1271, signatureType=3)**. This is
+the new-API-user path; existing Proxy/Safe wallets use types 0–2.
 
 Key facts about deposit wallets:
 - Per-user ERC-1967 proxy deployed by factory

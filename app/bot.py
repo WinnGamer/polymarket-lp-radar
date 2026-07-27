@@ -218,7 +218,9 @@ HELP_TEXT = (
     "Open <b>⚙️ Auto-farm</b>, choose a market from a fresh Scan and confirm the "
     "plan. The bot posts two post-only orders, maintains them, and stops after "
     "two consecutive checks below the profitability floor, on an error, or when "
-    "you press Stop.\n\n"
+    "you press Stop. If a bot order fills and Polymarket confirms it, the bot "
+    "cancels the other leg and posts a separate post-only sell at the exact fill "
+    "price; it never automatically sells below that price.\n\n"
     "<b>Important:</b> do not place manual orders on this account while auto-farm "
     "is active. Polymarket's heartbeat applies to the whole trading account. The "
     "bot cancels only its recorded order IDs, but an expired platform heartbeat "
@@ -994,7 +996,7 @@ async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def _farm_controller(ctx: ContextTypes.DEFAULT_TYPE):
-    """Lazily construct the owner-only Turnkey farm process controller."""
+    """Lazily construct the owner-only local-signer farm process controller."""
     controller = ctx.application.bot_data.get("phase2_farm_controller")
     if controller is not None:
         return controller
@@ -1085,14 +1087,27 @@ async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
         if status.condition_id != condition_id:
             return
         icon = "✅" if status.state == "PAUSED" else "❌"
+        reason = status.reason or "ready"
+        if reason == "PULL_BREAK_EVEN_EXIT_FILLED":
+            outcome = ("A confirmed bot fill was sold with a post-only order at "
+                       "the same fill price.")
+        elif reason == "PULL_BREAK_EVEN_EXIT_TIMEOUT":
+            outcome = ("The break-even sell did not fill within 10 minutes and "
+                       "was cancelled. The remaining position needs your review.")
+        elif reason.startswith("KILL_BREAK_EVEN_EXIT_"):
+            outcome = ("The break-even exit could not be verified or posted. "
+                       "The remaining position needs your review.")
+        else:
+            outcome = ""
         await ctx.bot.send_message(
             config.ADMIN_CHAT_ID,
             f"{icon} <b>Phase 2 farm stopped</b>\n\n"
             f"Market: <b>{html.escape(status.question)}</b>\n"
             f"State: <b>{html.escape(status.state)}</b>\n"
-            f"Reason: <b>{html.escape(status.reason)}</b>\n"
+            f"Reason: <b>{html.escape(reason)}</b>\n"
             f"Last rating: <b>{status.rating:g}</b>\n"
-            f"Last estimate: <b>${status.expected_daily:g}/day</b>",
+            f"Last estimate: <b>${status.expected_daily:g}/day</b>"
+            + (f"\n\n{html.escape(outcome)}" if outcome else ""),
             parse_mode=ParseMode.HTML)
         panel = ctx.application.bot_data.get("phase2_owner_panel")
         if panel is not None:
@@ -1121,8 +1136,8 @@ def _owner_panel_text(status) -> str:
         f"Rating: <b>{status.rating:g}</b> · expected "
         f"<b>${status.expected_daily:g}/day</b>\n"
         f"Reason: <b>{html.escape(status.reason or 'ready')}</b>\n\n"
-        "The farm has stopped when State is PAUSED or ERROR; no orders remain "
-        "after successful reconciliation.")
+        "The farm has stopped when State is PAUSED or ERROR. Check the final "
+        "message for any remaining filled position or break-even exit result.")
 
 
 def _paid_kb(status=None, *, confirm: str = "", nonce: str = "") -> InlineKeyboardMarkup:
@@ -1218,10 +1233,12 @@ async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             f"Rating: <b>{status.rating:g}</b> · expected "
             f"<b>${status.expected_daily:g}/day</b>\n"
             f"Reason: <b>{html.escape(status.reason or 'ready')}</b>\n\n"
-            "The Turnkey signer is limited to bounded Polymarket LP orders. "
-            "A farm starts only after confirming a market from Scan. The bot "
-            "stops after two consecutive below-floor profitability checks and "
-            "requests cancellation plus reconciliation.")
+            "The Helsinki server holds the owner-only local signer for bounded "
+            "Polymarket LP orders. A farm starts only after confirming a market "
+            "from Scan. The bot stops after two consecutive below-floor "
+            "profitability checks and requests cancellation plus reconciliation. "
+            "A confirmed fill gets a post-only break-even exit; it is never "
+            "repriced below its fill price.")
         await _send_or_edit(update, text, _paid_kb(status))
     except Exception as exc:  # noqa: BLE001
         log.exception("Phase 2 owner panel failed")
@@ -1393,7 +1410,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await _show_paid(update, ctx)
         return
 
-    # Current Turnkey owner-farm callbacks. Consume every paid:* callback here
+    # Current owner-farm callbacks. Consume every paid:* callback here
     # so stale buttons from the retired hosted-session experiment fail closed.
     if data.startswith("paid:"):
         if not _is_paid_owner(chat_id):
@@ -1426,7 +1443,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     f"expected <b>${spec.min_expected_daily:g}/day</b>\n\n"
                     "The bot will place two post-only orders, maintain heartbeat, "
                     "reprice when required, and stop after two consecutive "
-                    "below-floor checks. Fills and losses are still possible.",
+                    "below-floor checks. A confirmed fill gets a post-only sell "
+                    "at its exact fill price; fills and losses are still possible.",
                     _paid_kb(confirm="farm", nonce=nonce))
                 return
             if data.startswith("paid:farm:yes:"):

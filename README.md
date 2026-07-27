@@ -16,7 +16,9 @@
 file-backed local Safe signer and finite two-sided quote mechanics. The owner can
 confirm a matching market from Scan and the bot farms it only while the
 profitability floor remains met; it stops fail-closed and reconciles its own
-recorded order IDs. General-user farming and the AI tier remain disabled.
+recorded order IDs. A confirmed bot-owned fill receives a post-only break-even
+SELL at the exact fill price; it is never automatically repriced below that
+price. General-user farming and the AI tier remain disabled.
 
 The detector is protected against unnecessary public API traffic: market and
 reward data use TTL caches (Redis is optional), orderbooks are batched, and a

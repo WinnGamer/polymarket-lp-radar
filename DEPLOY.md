@@ -195,24 +195,29 @@ git pull && docker compose -f docker-compose.paid.yml up -d --build
 ```
 
 Detector state persists in `lpradar-paid-bot-data`; Phase 2 state is bind-mounted
-from `/var/lib/lp-radar-paid`. `/paid` is owner-only and authorizing a hosted
-session signer does not itself start trading.
+from `/var/lib/lp-radar-paid`. `/paid` is owner-only. It never starts a trade
+without a fresh Telegram confirmation of a scanner result.
 
-## Owner-only Turnkey import
+## Active owner-only local signer
 
-The raw owner key must only be entered into Turnkey's official import iframe.
-The onboarding service binds to server loopback and is reachable through an
-SSH tunnel; it never exposes port 3000 publicly. Create
-`/etc/lp-radar-paid/turnkey-onboarding.env` as `root:lpradar` mode `0640`, then:
+The active production signer is a local EOA key for the owner's one-of-one
+Polymarket Safe. This is an explicit custodial owner-pilot decision: host-root
+access can use the key. It is **not** a general-user onboarding design.
+
+Keep the key only in `/etc/lp-radar-paid/secrets/owner-eoa.key`, owned by root
+with mode `0600`. It is mounted read-only into the bot as
+`/run/secrets/owner-eoa.key`. It must never be committed, added to `.env`, sent
+through Telegram, or printed to a terminal/log.
+
+The server environment must use:
 
 ```bash
-docker compose -f docker-compose.paid.yml --profile onboarding \
-  up -d --build turnkey-onboarding
-ssh -N -L 3000:127.0.0.1:3000 lpradar@89.167.72.44
+PHASE2_SIGNER_BACKEND=local
+PHASE2_OWNER_PRIVATE_KEY_FILE=/run/secrets/owner-eoa.key
+PHASE2_OWNER_EOA=<owner EOA address>
 ```
 
-Open `http://localhost:3000/?token=<OWNER_IMPORT_TOKEN>`. After the returned
-Ethereum address is verified against `EXPECTED_OWNER_EOA`, save only the
-returned Turnkey private-key ID, stop the onboarding container, rotate/remove
-`OWNER_IMPORT_TOKEN`, and delete the temporary Turnkey import policy. Never add
-an export-private-key policy.
+The process rejects a non-`0600` file and verifies that the key derives exactly
+`PHASE2_OWNER_EOA` before it creates a CLOB client. After any signer change, run
+the read-only CLOB preflight before starting a farm. The legacy Turnkey import
+and hosted-session flow are retired; do not enable them for production.
