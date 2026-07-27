@@ -1108,7 +1108,10 @@ async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
             f"Last rating: <b>{status.rating:g}</b>\n"
             f"Last estimate: <b>${status.expected_daily:g}/day</b>"
             + (f"\n\n{html.escape(outcome)}" if outcome else ""),
-            parse_mode=ParseMode.HTML)
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🗑 Delete", callback_data="phase2:del")
+            ]]))
         panel = ctx.application.bot_data.get("phase2_owner_panel")
         if panel is not None:
             chat_id, message_id = panel
@@ -1396,6 +1399,17 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if data == "admin:del":
         await q.answer()
         if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
+            try:
+                await q.message.delete()
+            except BadRequest:
+                pass
+        return
+
+    # Phase 2 status notifications are ephemeral.  They are sent only to the
+    # configured owner, who may dismiss them without affecting farm state.
+    if data == "phase2:del":
+        await q.answer("Dismissed")
+        if _is_paid_owner(chat_id):
             try:
                 await q.message.delete()
             except BadRequest:
