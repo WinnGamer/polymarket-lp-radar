@@ -34,6 +34,7 @@ class RecoveryResult:
     snapshots: int
     cancel_attempts: int
     canceled_requested: int
+    snapshot: Any | None = None
 
 
 class ClobCancellationAdapter:
@@ -134,22 +135,23 @@ class RecoveryController:
                 if clean_streak >= 2:
                     _copy_state(candidate, state)
                     return RecoveryResult(action, False, snapshots,
-                                          cancel_attempts, canceled_requested)
+                                          cancel_attempts, canceled_requested,
+                                          snapshot)
                 await self._pause(deadline)
                 continue
             if action != "HOLD":
                 _copy_state(candidate, state)
                 return RecoveryResult(action, False, snapshots, cancel_attempts,
-                                      canceled_requested)
+                                      canceled_requested, snapshot)
             if safe_resume and clean_streak >= 2:
                 _copy_state(candidate, state)
                 return RecoveryResult("HOLD", True, snapshots, cancel_attempts,
-                                      canceled_requested)
+                                      canceled_requested, snapshot)
             await self._pause(deadline)
 
         state.action = "KILL_RECOVERY_TIMEOUT"
         return RecoveryResult(state.action, False, snapshots, cancel_attempts,
-                              canceled_requested)
+                              canceled_requested, None)
 
     async def _record_wait(self, state: UserRiskState, snapshot: Any,
                            action: str) -> None:
@@ -163,7 +165,7 @@ class RecoveryController:
         state.action = action
         await self._record_wait(state, snapshot, action)
         return RecoveryResult(action, False, snapshots, cancel_attempts,
-                              canceled_requested)
+                              canceled_requested, snapshot)
 
     async def _pause(self, deadline: float) -> None:
         remaining = deadline - time.monotonic()

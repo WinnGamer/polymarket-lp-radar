@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from phase2.owner_quoter import (CycleResult, OwnerInventoryGate, OwnerQuoteCycle,
+from phase2.owner_quoter import (CycleResult, LiveOrderGateway, OwnerInventoryGate, OwnerQuoteCycle,
                                  OwnerQuoteSession, PublicPlanSource,
                                  _safe_exception_label,
                                  assert_no_preexisting_open_orders,
@@ -13,6 +13,7 @@ from phase2.quoter import BookTop, QuoteLeg, QuotePlan
 from phase2.recovery import RecoveryResult
 from phase2.user_ws import UserCredentials
 from phase2.user_ws import UserEvent
+from phase2.user_ws import FillRecord
 
 
 CONDITION = "0x" + "a" * 64
@@ -185,6 +186,28 @@ def test_v2_signed_order_hash_is_deterministic_and_bytes32():
     second = signed_order_hash(client, signed, False)
     assert first == second
     assert first.startswith("0x") and len(first) == 66
+
+
+def test_break_even_exit_is_a_post_only_sell_at_the_confirmed_buy_price(monkeypatch):
+    captured = []
+
+    class Client:
+        def create_order(self, args, options):
+            captured.append((args, options))
+            return object()
+
+    monkeypatch.setattr("phase2.owner_quoter.signed_order_hash",
+                        lambda *_args: "exit-hash")
+    fill = FillRecord("trade", "buy-hash", CONDITION, "2", "NO", "BUY", 20, .65)
+    prepared = LiveOrderGateway(Client(), neg_risk=True).prepare_break_even_exit(
+        (fill,), {"NO": .01})
+    assert prepared == ({"order_id": "exit-hash", "token_id": "2", "outcome": "NO",
+                         "side": "SELL", "price": .65, "size": 20,
+                         "signed": prepared[0]["signed"]},)
+    assert captured[0][0].price == .65
+    assert captured[0][0].size == 20
+    assert captured[0][0].side == "SELL"
+    assert captured[0][1].neg_risk is True
 
 
 def test_public_reprice_guard_uses_full_book_tops_not_tick_map():

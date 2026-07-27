@@ -122,6 +122,15 @@ host-root access can use the main Safe owner key. The order and cancellation
 limits remain enforced by the bot, but they are not a replacement for custody
 isolation. General-user auto-farming remains disabled.
 
+## Confirmed-fill break-even exit
+
+For owner farms, a confirmed bot-owned BUY fill triggers a separate post-only
+SELL for exactly the filled token amount at the exact confirmed purchase price.
+The bot never reprices this exit below break-even. It keeps that exit alive
+with the account heartbeat for up to ten minutes by default; if it cannot
+verify a fill or the time expires, it cancels the exit and reports the remaining
+position rather than accepting an undisclosed loss.
+
 ## Next implementation gates
 
 1. Add a dedicated farm wallet/account flow before allowing personal manual

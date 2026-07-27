@@ -799,6 +799,15 @@ account while a farm session is running. General-user auto-farming must use a
 dedicated farming wallet/account before it can coexist with personal manual
 orders. See `docs/phase2-owner-pilot-2026-07-18.md` for the full record.
 
+Confirmed fill handling: when a bot-owned BUY fill is confirmed by REST
+reconciliation, the farm does not reprice. It cancels the remaining farm legs,
+then posts a separate post-only **SELL** for the same token, size, and exact
+confirmed purchase price. The order is persisted and kept alive with a
+heartbeat for at most `PHASE2_BREAK_EVEN_EXIT_HOLD_SEC` (default 600 seconds).
+It never sells below that price. A rejected, unverified, or timed-out exit is
+cancelled fail-closed and leaves the position visible to the owner for a manual
+decision; it must never silently sell at a worse price.
+
 Main-account Safe path (implemented fail-closed on 2026-07-18): the owner's
 connected EVM signer `0xc469...B5bD5` is publicly confirmed as the sole owner
 of Polymarket Safe/funder `0x2c4c...d057`. This account is not the test Deposit
