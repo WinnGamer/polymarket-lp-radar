@@ -13,7 +13,7 @@
 ## Status
 
 **Live.** The Free detector runs 24/7 on Helsinki. Phase 2 has an owner-only,
-Turnkey-backed Safe signer and finite two-sided quote mechanics. The owner can
+file-backed local Safe signer and finite two-sided quote mechanics. The owner can
 confirm a matching market from Scan and the bot farms it only while the
 profitability floor remains met; it stops fail-closed and reconciles its own
 recorded order IDs. General-user farming and the AI tier remain disabled.
@@ -24,7 +24,7 @@ shared REST token bucket respects Polymarket `429 Retry-After` responses.
 Active farming uses its WebSocket and authenticated reconciliation path rather
 than detector cache data.
 
-The owner-pilot decisions, live verification record, wallet/Turnkey constraints,
+The owner-pilot decisions, live verification record, local-signer custody constraints,
 withdrawal audit, and manual-order safety rule are recorded in
 [`docs/phase2-owner-pilot-2026-07-18.md`](docs/phase2-owner-pilot-2026-07-18.md).
 

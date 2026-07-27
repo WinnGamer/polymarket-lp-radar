@@ -10,7 +10,7 @@
 
 Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
 
-> **CURRENT STATUS 2026-07-25:** the Turnkey-backed owner-only Safe pilot is
+> **CURRENT STATUS 2026-07-27:** the file-backed local owner-only Safe pilot is
 > live on Helsinki. It can run one explicitly confirmed LP farm with bounded
 > V2 limit orders, live WebSocket monitoring, ID-scoped cancellation,
 > reconciliation, and reward telemetry. It is not general-user auto-farming:
@@ -732,7 +732,7 @@ Implemented foundation (authorization path currently blocked):
   bot and signer stay on one host. Migration completed 2026-07-18; DigitalOcean
   polling is stopped and CI now deploys only to Helsinki.
 
-Owner-only isolated-wallet update (2026-07-18): the generated test owner was
+Owner-only isolated-wallet update (2026-07-18, historical): the generated test owner was
 imported into Turnkey and the raw CLOB order-signing path now selects
 `PHASE2_SIGNER_BACKEND=turnkey`. Two policies allow only policy-visible EIP-712
 POLY_1271 orders for the fixed test Deposit Wallet, the standard or neg-risk V2
@@ -803,26 +803,27 @@ Main-account Safe path (implemented fail-closed on 2026-07-18): the owner's
 connected EVM signer `0xc469...B5bD5` is publicly confirmed as the sole owner
 of Polymarket Safe/funder `0x2c4c...d057`. This account is not the test Deposit
 Wallet: it uses `PHASE2_WALLET_KIND=safe`, `signatureType=2`, Safe as
-`maker`/funder, and the EOA as `signer`. `TurnkeySafeSigner` submits the complete
-V2 Order EIP-712 payload to Turnkey, rejects any maker/signer/type/exchange/
-chain/amount mismatch before signing, and refuses raw hashes or market orders.
-Both the onboarding API and Python CLOB client read `getOwners()` and
-`getThreshold()` from Polygon and require an exact 1/1 owner binding before an
-import channel or authenticated client can proceed. A wrong imported key is
-immediately submitted for deletion and never becomes the configured signer.
+`maker`/funder, and the EOA as `signer`. As of 2026-07-27 the production path
+uses `PHASE2_SIGNER_BACKEND=local`: the owner EOA key is held only in a
+root-owned `0600` file on Helsinki and mounted read-only at
+`/run/secrets/owner-eoa.key`. The process refuses to start if the file is not
+an absolute regular file with mode `0600`, or if the derived EOA differs from
+`PHASE2_OWNER_EOA`. A read-only authenticated CLOB collateral preflight passed
+before the switch. The key is never committed, placed in Telegram, SQLite,
+`.env`, or a container environment variable.
 
-Safe onboarding remains PAUSED until a temporary Turnkey import policy is
-created for the main EOA and the HTTPS/one-time-token route is exposed. The
-current production signer and 26 pUSD test wallet are not switched by merely
-deploying this code.
+This is deliberately custodial: anyone with host-root access can use the
+owner's one-of-one Safe owner key. General-user onboarding must not reuse this
+design. The legacy Turnkey/one-time-import path is retained only as historical
+reference and must not be treated as the active production signer.
 
 For every later user, funds and rewards remain in that user's own Deposit Wallet.
 There is no shared project bankroll. Each user needs an isolated signer grant,
 encrypted record, CLOB credentials, balance cap, positions, and kill switch.
 
-General-user Phase 2 remains disabled until this selected architecture is fully
-tested end to end. Owner-only testing on the isolated 26 pUSD wallet remains the
-only live signing path.
+General-user Phase 2 remains disabled until a separately designed, tested
+architecture exists. The only live signing path is the explicitly opted-in
+owner main-account local signer.
 
 ### Historical Variant B — invalidated
 

@@ -107,6 +107,21 @@ the bot must display this restriction before starting a farm.
 - Never put secrets in Git, Telegram messages, screenshots, logs, or project
   documentation.
 
+## Operational update (2026-07-27): local owner signer
+
+The owner explicitly replaced Turnkey signing with a local file-backed EOA
+signer on Helsinki after Turnkey returned persistent HTTP 429 quota errors.
+The key is stored only in a root-owned `0600` host file and mounted read-only
+inside the bot container. It is not in Git, Telegram, SQLite, `.env`, or the
+Docker environment. Before the switch, the bot verified that the local key
+derives the configured owner EOA and completed an authenticated read-only CLOB
+collateral preflight.
+
+This is an explicit custodial choice for the owner-only pilot: a compromise of
+host-root access can use the main Safe owner key. The order and cancellation
+limits remain enforced by the bot, but they are not a replacement for custody
+isolation. General-user auto-farming remains disabled.
+
 ## Next implementation gates
 
 1. Add a dedicated farm wallet/account flow before allowing personal manual
