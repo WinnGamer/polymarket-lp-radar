@@ -227,7 +227,13 @@ class OwnerFarmController:
             output, _ = await communicate
             reported_action, reported_safe = _reported_quoter_result(output)
             clean = process.returncode == 0 and reported_safe
-            reason = self._stop_reason or (
+            # A confirmed fill changes the user's inventory.  Its terminal
+            # handling must take precedence over the economic monitor's
+            # generic stop reason, otherwise Telegram can say only "below
+            # floor" while hiding that a break-even exit was attempted.
+            inventory_exit = reported_action.startswith((
+                "PULL_BREAK_EVEN_EXIT_", "KILL_BREAK_EVEN_EXIT_"))
+            reason = (reported_action if inventory_exit else self._stop_reason) or (
                 "session ended cleanly" if clean else
                 (reported_action or "quoter exited fail-closed"))
             if not clean:

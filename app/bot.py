@@ -1092,11 +1092,13 @@ async def _notify_farm_end(ctx: ContextTypes.DEFAULT_TYPE, controller,
             outcome = ("A confirmed bot fill was sold with a post-only order at "
                        "the same fill price.")
         elif reason == "PULL_BREAK_EVEN_EXIT_TIMEOUT":
-            outcome = ("The break-even sell did not fill within 10 minutes and "
-                       "was cancelled. The remaining position needs your review.")
+            outcome = ("A confirmed bot BUY filled. Its post-only SELL at the "
+                       "same price did not fill within 10 minutes and was "
+                       "cancelled. The remaining position needs your review.")
         elif reason.startswith("KILL_BREAK_EVEN_EXIT_"):
-            outcome = ("The break-even exit could not be verified or posted. "
-                       "The remaining position needs your review.")
+            outcome = ("A confirmed bot BUY filled, but its break-even SELL "
+                       "could not be verified or posted. The remaining position "
+                       "needs your review.")
         else:
             outcome = ""
         await ctx.bot.send_message(

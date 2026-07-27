@@ -88,6 +88,33 @@ async def test_two_bad_profitability_checks_stop_farm():
 
 
 @pytest.mark.asyncio
+async def test_confirmed_fill_exit_reason_overrides_generic_profitability_stop():
+    process = Process(
+        b'{"action":"PULL_BREAK_EVEN_EXIT_TIMEOUT","safe_cleanup":false}\n')
+    values = [
+        FarmMetrics(True, 60, 3),
+        FarmMetrics(False, 40, .5, "below average"),
+        FarmMetrics(False, 40, .5, "below average"),
+    ]
+
+    async def metrics(_condition):
+        return values.pop(0) if values else FarmMetrics(False, 0, 0)
+
+    async def spawn(*_args, **_kwargs):
+        return process
+
+    controller = OwnerFarmController(
+        metrics, check_interval_sec=.001, bad_checks_to_stop=2,
+        spawner=spawn)
+    await controller.start(SPEC)
+    for _ in range(100):
+        if controller.status().state == "ERROR":
+            break
+        await asyncio.sleep(.002)
+    assert controller.status().reason == "PULL_BREAK_EVEN_EXIT_TIMEOUT"
+
+
+@pytest.mark.asyncio
 async def test_start_fails_closed_below_profit_floor():
     async def metrics(_condition):
         return FarmMetrics(True, 51, 10, "rating too low")
