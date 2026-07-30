@@ -60,6 +60,26 @@ def test_event_ledger_survives_restart_and_confirmed_is_idempotent(store):
         assert conn.execute(select(func.count()).select_from(fills)).scalar_one() == 1
 
 
+def test_confirmed_fills_since_excludes_pending_trade(store):
+    state = UserRiskState()
+    order = order_event()
+    apply_user_event(state, order)
+    store.record_event(order, state)
+
+    pending = trade_event(status="MATCHED", trade_id="pending")
+    apply_user_event(state, pending, now=100)
+    store.record_event(pending, state)
+    assert store.confirmed_fills_since(CONDITION, 1) == []
+
+    confirmed = trade_event(status="CONFIRMED", trade_id="confirmed")
+    apply_user_event(state, confirmed, now=101)
+    store.record_event(confirmed, state)
+    rows = store.confirmed_fills_since(CONDITION, 1)
+    assert [(row["trade_id"], row["side"], float(row["size"])) for row in rows] == [
+        ("confirmed", "BUY", 5.0)
+    ]
+
+
 def test_failed_event_transaction_rolls_back_completely(store, monkeypatch):
     state = UserRiskState()
     order = order_event()

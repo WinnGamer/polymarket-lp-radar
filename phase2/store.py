@@ -428,6 +428,37 @@ class Phase2Store:
                                                      fill.token_id, fill.outcome,
                                                      state, "user_ws", now)
 
+    def confirmed_fills_since(self, condition_id: str, since: float) -> list[dict[str, Any]]:
+        """Return confirmed fills recorded after a farm session began.
+
+        The Telegram process uses this read-only ledger query for notifications.
+        A fill is considered confirmed only when its parent trade was applied;
+        pending trade lifecycle messages must never notify the operator as a
+        completed execution.
+        """
+        if not condition_id or since <= 0:
+            raise ValueError("condition_id and positive since timestamp are required")
+        statement = (
+            select(
+                fills.c.trade_id, fills.c.order_id, fills.c.condition_id,
+                fills.c.outcome, fills.c.side, fills.c.size, fills.c.price,
+                fills.c.updated_at,
+            )
+            .join(trades, and_(
+                trades.c.trade_id == fills.c.trade_id,
+                trades.c.condition_id == fills.c.condition_id,
+            ))
+            .where(and_(
+                fills.c.condition_id == condition_id,
+                fills.c.updated_at >= since,
+                trades.c.status == "CONFIRMED",
+                trades.c.applied.is_(True),
+            ))
+            .order_by(fills.c.updated_at.asc())
+        )
+        with self.engine.begin() as conn:
+            return [dict(row) for row in conn.execute(statement).mappings().all()]
+
     def register_signed_intents(self, condition_id: str,
                                 intents: tuple[dict[str, Any], ...]) -> None:
         """Persist deterministic order hashes before any network POST."""

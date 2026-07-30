@@ -1225,6 +1225,67 @@ async def _collect_farm_reward_telemetry(ctx: ContextTypes.DEFAULT_TYPE,
         log.exception("Phase 2 reward telemetry task failed")
 
 
+def _phase2_store(ctx: ContextTypes.DEFAULT_TYPE):
+    """Return the durable Phase 2 ledger without exposing signer material."""
+    store = ctx.application.bot_data.get("phase2_store")
+    if store is None:
+        import os
+
+        from phase2.store import Phase2Store
+
+        store = Phase2Store(os.environ["PHASE2_DATABASE_URL"])
+        store.create_schema()
+        ctx.application.bot_data["phase2_store"] = store
+    return store
+
+
+async def _notify_farm_fills(ctx: ContextTypes.DEFAULT_TYPE, controller,
+                             condition_id: str, question: str,
+                             started_at: float) -> None:
+    """Notify the owner once for every confirmed fill of the active farm.
+
+    The child quoter writes its signed-order ledger before it trades.  This
+    parent-side observer reads only confirmed ledger rows, so it neither places
+    nor cancels orders and cannot mistake a pending fill for an execution.
+    """
+    seen: set[tuple[str, str]] = set()
+    try:
+        while True:
+            rows = await asyncio.to_thread(
+                _phase2_store(ctx).confirmed_fills_since, condition_id, started_at)
+            for row in rows:
+                key = (str(row["trade_id"]), str(row["order_id"]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                side = str(row["side"]).upper()
+                action = (
+                    "Safety cleanup has started. The bot will attempt a post-only "
+                    f"SELL at <b>${float(row['price']):g}</b> and will not sell below "
+                    "this purchase price."
+                    if side == "BUY" else
+                    "This is a confirmed exit fill for a bot order."
+                )
+                await ctx.bot.send_message(
+                    config.ADMIN_CHAT_ID,
+                    "✅ <b>Phase 2 order filled</b>\n\n"
+                    f"Market: <b>{html.escape(question)}</b>\n"
+                    f"Fill: <b>{html.escape(side)} {float(row['size']):g} "
+                    f"{html.escape(str(row['outcome']).upper())} @ "
+                    f"${float(row['price']):g}</b>\n\n{action}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("🗑 Delete", callback_data="phase2:del")
+                    ]]),
+                )
+            if not controller.status().active:
+                return
+            await asyncio.sleep(2)
+    except Exception:
+        # Notification outages must never affect the real-money quoter.
+        log.exception("Phase 2 fill notification task failed")
+
+
 async def _show_paid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_paid_owner(update.effective_chat.id):
         return
@@ -1472,10 +1533,16 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await q.answer("Starting guarded farm…")
                 await q.edit_message_text(
                     "⏳ Starting safety channels and final profitability check…")
+                farm_started_at = time.time()
                 status = await controller.start(pending[1])
                 ctx.application.create_task(
                     _collect_farm_reward_telemetry(ctx, controller, status.condition_id),
                     name="phase2-reward-telemetry")
+                ctx.application.create_task(
+                    _notify_farm_fills(
+                        ctx, controller, status.condition_id,
+                        pending[1].question, farm_started_at),
+                    name="phase2-fill-notification")
                 ctx.application.create_task(
                     _notify_farm_end(ctx, controller, status.condition_id),
                     name="phase2-farm-notification")
