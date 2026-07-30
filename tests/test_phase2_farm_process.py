@@ -134,6 +134,23 @@ async def test_start_names_expected_daily_floor():
         await controller.start(SPEC)
 
 
+@pytest.mark.asyncio
+async def test_preflight_names_one_sided_book_without_child_output():
+    process = Process(b"RuntimeError: fail-closed: two-sided order book required\n")
+    process.returncode = 1
+    process.done.set()
+
+    async def spawn(*_args, **_kwargs):
+        return process
+
+    async def metrics(_condition):
+        return FarmMetrics(True, 60, 3)
+
+    controller = OwnerFarmController(metrics, spawner=spawn)
+    with pytest.raises(RuntimeError, match="two-sided order book is required"):
+        await controller.preflight(SPEC)
+
+
 def test_reads_final_safe_cleanup_action_without_exposing_child_output():
     action, safe = _reported_quoter_result(
         b"traceback line\n{\"action\":\"KILL_MARKET_WS_RECONNECT\","

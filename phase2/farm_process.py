@@ -144,6 +144,13 @@ class OwnerFarmController:
         output, _ = await proc.communicate()
         text = output.decode("utf-8", "replace")[-2000:]
         if proc.returncode != 0 or "READY_NO_SIGNING" not in text:
+            # Only expose fixed, non-sensitive readiness facts.  Child output
+            # may include transport context, signed payload material, or SDK
+            # diagnostics, so it must not be sent into Telegram wholesale.
+            if "fail-closed: two-sided order book required" in text:
+                raise RuntimeError(
+                    "farm preflight: a two-sided order book is required; "
+                    "wait until both bids and asks are present")
             raise RuntimeError("farm paper preflight failed")
         return text
 

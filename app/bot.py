@@ -710,6 +710,10 @@ def _farmable(o: Opportunity, filters) -> bool:
     # competition, or any other discovery filter.
     if not filter_opportunities([o], filters):
         return False
+    # A one-sided book cannot produce the required paired LP quote.  Do not
+    # advertise Farm for a market the paper preflight is guaranteed to reject.
+    if o.book_state in {"ask_only", "bid_only", "empty"}:
+        return False
 
     # A YES+NO pair costs at most approximately ``min_size`` pUSD at quoted
     # prices below $1 combined.  Keep a separate server-owned capital ceiling;
