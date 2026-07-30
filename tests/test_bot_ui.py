@@ -332,15 +332,15 @@ class TestKeyboards:
         assert any(button.callback_data == "paid:select:1"
                    for row in board.inline_keyboard for button in row)
 
-    def test_owner_farm_button_hides_known_one_sided_book(self):
+    def test_owner_farm_button_keeps_owner_choice_for_one_sided_book(self):
         opp = Opportunity(condition_id="c", question="farm", slug="farm", pool=100,
                           max_spread=4, min_size=20, price=.5, competition=1,
                           est_daily=10, rating=70, book_state="ask_only")
         filters = Filters(max_min_shares=20, min_rating=52)
-        assert not _farmable(opp, filters)
+        assert _farmable(opp, filters)
         kb = _scan_actions_kb([opp], paid_owner=True, filters=filters)
-        assert not any((button.callback_data or "").startswith("paid:select:")
-                       for row in kb.inline_keyboard for button in row)
+        assert any((button.callback_data or "").startswith("paid:select:")
+                   for row in kb.inline_keyboard for button in row)
 
     def test_owner_farm_button_uses_the_selected_rating_floor(self):
         opp = Opportunity(condition_id="c", question="farm", slug="farm", pool=100,
