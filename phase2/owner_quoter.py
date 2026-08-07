@@ -263,8 +263,16 @@ class OwnerQuoteCycle:
 
     @staticmethod
     def _confirmed_owned_buy_fills(snapshot: Any, state: UserRiskState,
-                                   order_ids: set[str]) -> tuple[Any, ...]:
-        """Extract only this cycle's confirmed BUY fills from a REST snapshot."""
+                                   order_ids: set[str], *,
+                                   baseline_positions: dict[str, float] | None = None
+                                   ) -> tuple[Any, ...]:
+        """Extract only this cycle's fills, backed by an observed inventory delta.
+
+        CLOB trade rows can aggregate multiple makers.  An order ID in such a
+        row is necessary but not sufficient proof that this farm acquired
+        inventory.  Before a break-even exit is allowed, the Data API position
+        must also have increased by the exact confirmed bot-fill quantity.
+        """
         if snapshot is None:
             return ()
         result: list[Any] = []
@@ -279,6 +287,21 @@ class OwnerQuoteCycle:
                         and fill.side == "BUY"):
                     seen.add(key)
                     result.append(fill)
+        if not result or baseline_positions is None:
+            return tuple(result)
+
+        current_positions = {
+            str(row.get("asset") or ""): float(row.get("size") or 0)
+            for row in snapshot.positions
+        }
+        required_by_token: dict[str, float] = {}
+        for fill in result:
+            required_by_token[fill.token_id] = (
+                required_by_token.get(fill.token_id, 0) + fill.size)
+        for token_id, required in required_by_token.items():
+            delta = current_positions.get(token_id, 0) - baseline_positions.get(token_id, 0)
+            if delta + 1e-9 < required:
+                return ()
         return tuple(result)
 
     async def _hold_break_even_exit(self, exit_ids: set[str],
@@ -416,6 +439,11 @@ class OwnerQuoteCycle:
                             "PULL_MERGE_CONFIRMED_RECONCILE", 0, 0, False,
                             0, "FLAT_PENDING_RECONCILIATION")
             return CycleResult(initial.action, 0, 0, False, 0, inventory_state)
+
+        baseline_positions = {
+            str(row.get("asset") or ""): float(row.get("size") or 0)
+            for row in (initial.snapshot.positions if initial.snapshot is not None else ())
+        }
 
         stop = asyncio.Event()
         market_ready = asyncio.Event()
@@ -657,7 +685,8 @@ class OwnerQuoteCycle:
         # The exit holds its own heartbeat and never reprices below break-even.
         await asyncio.to_thread(self.store.hydrate_state, cleanup_state, condition_ids)
         confirmed_fills = self._confirmed_owned_buy_fills(
-            cleanup.snapshot, cleanup_state, active)
+            cleanup.snapshot, cleanup_state, active,
+            baseline_positions=baseline_positions)
         if confirmed_fills:
             exit_action, exit_canceled = await self._place_break_even_exit(
                 plan, ticks, active, cleanup.snapshot)

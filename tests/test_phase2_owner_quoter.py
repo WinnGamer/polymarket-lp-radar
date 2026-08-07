@@ -11,7 +11,7 @@ from phase2.owner_quoter import (CycleResult, LiveOrderGateway, OwnerInventoryGa
                                  validate_post_results)
 from phase2.quoter import BookTop, QuoteLeg, QuotePlan
 from phase2.recovery import RecoveryResult
-from phase2.user_ws import UserCredentials
+from phase2.user_ws import UserCredentials, UserRiskState
 from phase2.user_ws import UserEvent
 from phase2.user_ws import FillRecord
 
@@ -30,6 +30,30 @@ def prepared():
         {"order_id": "no-hash", "token_id": "2", "outcome": "NO",
          "side": "BUY", "price": .46, "size": 20, "signed": object()},
     )
+
+
+def test_confirmed_fill_requires_a_matching_post_farm_position_increase():
+    """A maker ID inside an aggregate trade alone must not trigger an exit."""
+    order_id = "bot-buy"
+    state = UserRiskState()
+    state.orders[order_id] = SimpleNamespace(
+        token_id="1", outcome="YES", side="BUY", price=.53)
+    trade = {
+        "id": "aggregate-trade", "market": CONDITION, "status": "CONFIRMED",
+        "maker_orders": [{"order_id": order_id, "asset_id": "1",
+                          "outcome": "YES", "side": "BUY",
+                          "matched_amount": "20", "price": ".53"}],
+    }
+    no_delta = SimpleNamespace(trades=(trade,), positions=())
+    increased = SimpleNamespace(
+        trades=(trade,), positions=({"asset": "1", "size": 20},))
+
+    assert OwnerQuoteCycle._confirmed_owned_buy_fills(
+        no_delta, state, {order_id}, baseline_positions={}) == ()
+    fills = OwnerQuoteCycle._confirmed_owned_buy_fills(
+        increased, state, {order_id}, baseline_positions={})
+    assert [(fill.order_id, fill.size, fill.price) for fill in fills] == [
+        (order_id, 20, .53)]
 
 
 def test_http_failure_diagnostic_keeps_only_the_status_code():
