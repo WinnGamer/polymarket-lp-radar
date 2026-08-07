@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 
 import httpx
 import pytest
@@ -35,6 +36,10 @@ def config(tmp_path, private_value="1", owner=OWNER, *, wallet=WALLET,
     prefix = "02" if public.y % 2 == 0 else "03"
     public_path.write_text(prefix + f"{public.x:064x}")
     private_path.write_text(private_value.zfill(64))
+    # The production signer refuses group/world-readable key material.  Make
+    # the temporary fixture obey the same rule on Linux CI (Windows ignores it).
+    if os.name != "nt":
+        private_path.chmod(0o600)
     return TurnkeySignerConfig(
         "org", "user", str(public_path), str(private_path), "private-key-id",
         owner, wallet, wallet_kind=wallet_kind,
