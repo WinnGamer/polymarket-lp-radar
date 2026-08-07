@@ -212,12 +212,11 @@ through Telegram, or printed to a terminal/log.
 The server environment must use:
 
 ```bash
-PHASE2_SIGNER_BACKEND=local
 PHASE2_OWNER_PRIVATE_KEY_FILE=/run/secrets/owner-eoa.key
 PHASE2_OWNER_EOA=<owner EOA address>
 ```
 
 The process rejects a non-`0600` file and verifies that the key derives exactly
 `PHASE2_OWNER_EOA` before it creates a CLOB client. After any signer change, run
-the read-only CLOB preflight before starting a farm. The legacy Turnkey import
-and hosted-session flow are retired; do not enable them for production.
+the read-only CLOB preflight before starting a farm. Legacy hosted-signing and
+session-import flows are retired and unavailable in production.

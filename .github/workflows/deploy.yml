@@ -21,26 +21,6 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
-  turnkey-onboarding:
-    # This owner-only onboarding UI is not part of the production bot image.
-    # Keep its audit/type/build checks visible without blocking an urgent
-    # detector or farm safety fix after the Python test gate is green.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: turnkey-onboarding/package-lock.json
-      - name: Verify Turnkey onboarding
-        working-directory: turnkey-onboarding
-        run: |
-          npm ci
-          npm audit --audit-level=moderate
-          npm run typecheck
-          npm run build
-
   deploy:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

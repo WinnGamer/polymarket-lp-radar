@@ -829,8 +829,8 @@ before the switch. The key is never committed, placed in Telegram, SQLite,
 
 This is deliberately custodial: anyone with host-root access can use the
 owner's one-of-one Safe owner key. General-user onboarding must not reuse this
-design. The legacy Turnkey/one-time-import path is retained only as historical
-reference and must not be treated as the active production signer.
+design. The legacy Turnkey/one-time-import implementation was removed after
+the migration and is not an available production signer.
 
 For every later user, funds and rewards remain in that user's own Deposit Wallet.
 There is no shared project bankroll. Each user needs an isolated signer grant,

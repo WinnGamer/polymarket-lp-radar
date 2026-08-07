@@ -17,12 +17,9 @@ services:
     volumes:
       - lpradar-paid-bot-data:/data
       - /var/lib/lp-radar-paid:/var/lib/lp-radar-paid
-      # Optional local owner signer.  The host file is intentionally absent
-      # from Git and mounted read-only; Turnkey remains the active backend
-      # until PHASE2_SIGNER_BACKEND is explicitly changed to "local".
+      # The only production signer: local owner EOA, absent from Git and
+      # mounted read-only.  No hosted signing backend is configured.
       - /etc/lp-radar-paid/secrets/owner-eoa.key:/run/secrets/owner-eoa.key:ro
-      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.public:/run/secrets/turnkey-api.public:ro
-      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.private:/run/secrets/turnkey-api.private:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import os,time,sys; p='/data/heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 180 else 1)"]
       interval: 60s
@@ -41,23 +38,6 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-
-  turnkey-onboarding:
-    profiles: ["onboarding"]
-    build:
-      context: .
-      dockerfile: Dockerfile.turnkey-onboarding
-    restart: "no"
-    env_file:
-      - /etc/lp-radar-paid/turnkey-onboarding.env
-    ports:
-      - "127.0.0.1:3000:3000"
-    volumes:
-      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.public:/run/secrets/turnkey-api.public:ro
-      - /home/lpradar/.config/turnkey/keys/helsinki-production-v2.private:/run/secrets/turnkey-api.private:ro
-    read_only: true
-    tmpfs:
-      - /tmp
 
 volumes:
   lpradar-paid-bot-data:

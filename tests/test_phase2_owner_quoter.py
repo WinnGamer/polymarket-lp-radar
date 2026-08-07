@@ -59,7 +59,7 @@ def test_confirmed_fill_requires_a_matching_post_farm_position_increase():
 def test_http_failure_diagnostic_keeps_only_the_status_code():
     import httpx
 
-    request = httpx.Request("POST", "https://api.turnkey.com/private")
+    request = httpx.Request("POST", "https://example.invalid/private")
     response = httpx.Response(429, request=request, text="sensitive body")
     error = httpx.HTTPStatusError("too many requests", request=request,
                                   response=response)
