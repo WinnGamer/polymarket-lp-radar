@@ -2,14 +2,29 @@
 import time
 from types import SimpleNamespace
 
-from app.bot import (LADDERS, _step_filter, _opp_block, _opps_message,
-                     _filters_text, _fmt_ttc, _main_menu_kb, _term_kb,
-                     _filters_kb, _alerts_kb,
-                     _alerts_text, _interval_label, _FILTER_SCREEN,
-                     _scan_actions_kb, _board_actions_kb, _enrich_head, _paid_kb, _farmable,
-                     _owner_panel_text, _main_text, DEDUPE_HEAD)
-from app.config import Filters, TERM_ORDER, PRESETS
+from app.config import PRESETS, TERM_ORDER, Filters
 from app.scanner import Opportunity, dedupe_by_event
+from app.telegram.filters import (
+    _FILTER_SCREEN,
+    LADDERS,
+    _alerts_kb,
+    _alerts_text,
+    _filters_kb,
+    _filters_text,
+    _interval_label,
+    _step_filter,
+    _term_kb,
+)
+from app.telegram.keyboards import _owner_panel_text, _paid_kb
+from app.telegram.main_screen import _main_menu_kb
+from app.telegram.messages import _fmt_ttc, _main_text, _opp_block, _opps_message
+from app.telegram.scanner import (
+    DEDUPE_HEAD,
+    _board_actions_kb,
+    _enrich_head,
+    _farmable,
+    _scan_actions_kb,
+)
 
 
 class TestStepFilter:
@@ -262,7 +277,7 @@ class TestKeyboards:
         assert not any((c or "").startswith("f:alert_interval_sec") for c in cbs)
 
     def test_max_competition_ladder_and_label(self):
-        from app.bot import _comp_filter_label
+        from app.telegram.filters import _comp_filter_label
         assert LADDERS["max_competition"] == [0, 1, 2, 3, 4, 5]
         assert _comp_filter_label(0) == "off"
         assert _comp_filter_label(1) == "None only"
@@ -390,7 +405,7 @@ class TestHelpText:
         # HELP is one message edited in place, so leaving Help doesn't strand a
         # second page. Telegram rejects >4096 UTF-16 units (emoji count as 2),
         # so it must stay comfortably under that cap.
-        from app.bot import HELP_TEXT
+        from app.telegram.messages import HELP_TEXT
         u16 = len(HELP_TEXT.encode("utf-16-le")) // 2
         assert u16 < 4096, f"HELP is {u16} UTF-16 units, over Telegram's 4096 cap"
         assert "Auto-farm" in HELP_TEXT

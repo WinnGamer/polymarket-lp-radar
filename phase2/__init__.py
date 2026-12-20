@@ -1,1 +1,1 @@
-"""Isolated Phase 2 experiments; never imported by the Phase 1 bot."""
+"""Owner-only trading, reconciliation and paper simulation."""

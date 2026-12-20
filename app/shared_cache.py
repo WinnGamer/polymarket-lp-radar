@@ -45,7 +45,7 @@ class SharedCache:
 
     def _warn_unavailable(self) -> None:
         if not self._unavailable_logged:
-            log.warning("shared Redis cache unavailable; using local cache")
+            log.warning("redis_unavailable")
             self._unavailable_logged = True
 
     async def get(self, key: str) -> dict[str, Any] | None:

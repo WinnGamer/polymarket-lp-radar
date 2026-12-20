@@ -2,7 +2,7 @@
 
 Run against the live CLOB API (read-only). Prints request count + wall time for
 both approaches over the same set of real reward markets, so the win from
-batching is measurable ("было/стало").
+batching is measurable ("before/after").
 
     python3.12 -m scripts.bench_books [N]
 

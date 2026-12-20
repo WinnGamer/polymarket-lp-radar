@@ -8,7 +8,7 @@ import httpx
 
 from app import config
 from app.polymarket import Market, Polymarket
-from app.scanner import _gather_competition
+from app.scanner.cache import _gather_competition
 
 
 # ---------------------------------------------------------------------------

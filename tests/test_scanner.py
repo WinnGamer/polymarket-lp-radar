@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app import config
 from app.config import Filters
 from app.polymarket import Market
-from app import config
 from app.scanner import (
     Opportunity,
     build_sibling_counts,
@@ -22,7 +22,6 @@ from app.scanner import (
     scan_fresh,
     volume_quality,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -490,8 +489,8 @@ class TestBookSpreadGuard:
         assert book_spread_quality(None) == 1.0        # one-sided/unmeasured
 
     def test_quality_floor_when_grossly_wide(self):
-        from app.scanner import book_spread_quality
         from app import config
+        from app.scanner import book_spread_quality
         assert book_spread_quality(0.74) == config.BOOK_SPREAD_MAX_PENALTY  # 74¢
 
     def test_quality_ramps_between(self):
@@ -641,6 +640,7 @@ class TestVolumeGuard:
         # we stop (later markets are all above the threshold → guard gives full
         # credit regardless), so we never paginate the whole huge list.
         import types
+
         from app import config
         from app.polymarket import Polymarket
         monkeypatch.setattr(config, "VOLUME_FULL_USD", 1000.0)
@@ -759,7 +759,7 @@ def _make_pm(markets=None, comp=None):
 async def test_overlay_cache_reuses_within_ttl(monkeypatch):
     # The overlay is slow (sorted /multi ~2.8s/page), so it's cached on its own
     # TTL and reused across the frequent market refreshes instead of re-fetched.
-    import app.scanner as sc
+    import app.scanner.cache as sc
     sc._cached_overlay = {}
     sc._cache_overlay_ts = 0.0
     monkeypatch.setattr(config, "OVERLAY_TTL_SEC", 900)
@@ -783,7 +783,7 @@ async def test_overlay_cache_reuses_within_ttl(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_returns_empty_when_no_markets():
-    import app.scanner as sc
+    import app.scanner.cache as sc
     sc._cached_markets = []
     sc._cache_competition = {}
     sc._cache_ts = time.monotonic()  # mark fresh
@@ -793,7 +793,7 @@ async def test_scan_returns_empty_when_no_markets():
 
 @pytest.mark.asyncio
 async def test_scan_fresh_forces_refresh():
-    import app.scanner as sc
+    import app.scanner.cache as sc
     m = make_market(pool=100.0, price=0.5)
     pm = _make_pm(markets=[m], comp=10.0)
 
@@ -807,7 +807,7 @@ async def test_scan_fresh_forces_refresh():
 @pytest.mark.asyncio
 async def test_book_pass_replaces_stale_snapshot_price_with_live_midpoint():
     """The rating/display price must follow the two-sided live book."""
-    import app.scanner as sc
+    import app.scanner.cache as sc
 
     market = make_market(price=0.595, token_id_yes="tok_yes")
     book = {
@@ -826,7 +826,7 @@ async def test_book_pass_replaces_stale_snapshot_price_with_live_midpoint():
 
 @pytest.mark.asyncio
 async def test_book_pass_keeps_snapshot_price_for_one_sided_book():
-    import app.scanner as sc
+    import app.scanner.cache as sc
 
     market = make_market(price=0.41, token_id_yes="tok_yes")
     book = {"bids": [{"price": "0.40", "size": "20"}], "asks": []}
@@ -842,7 +842,7 @@ async def test_book_pass_keeps_snapshot_price_for_one_sided_book():
 async def test_scan_fresh_reuses_recent_cache():
     # A manual re-scan within SCAN_FRESH_MIN_AGE_SEC must NOT trigger a full
     # market re-fetch — it reuses the warm cache.
-    import app.scanner as sc
+    import app.scanner.cache as sc
     m = make_market(pool=88.0, price=0.5)
     sc._cached_markets = [m]
     sc._cache_competition = {"tok_yes": 5.0}
@@ -858,7 +858,7 @@ async def test_scan_fresh_reuses_recent_cache():
 @pytest.mark.asyncio
 async def test_stale_book_refresh_does_not_repeat_market_sweep(monkeypatch):
     """Books age out in seconds; the full rewards-market list does not."""
-    import app.scanner as sc
+    import app.scanner.cache as sc
 
     market = make_market(pool=88.0, price=0.5)
     sc._cached_markets = [market]
@@ -880,7 +880,7 @@ async def test_stale_book_refresh_does_not_repeat_market_sweep(monkeypatch):
 @pytest.mark.asyncio
 async def test_manual_scan_can_require_fresher_book_than_default_cache(monkeypatch):
     """A tap after 20s refreshes the book without the expensive metadata call."""
-    import app.scanner as sc
+    import app.scanner.cache as sc
 
     market = make_market(pool=88.0, price=0.5)
     sc._cached_markets = [market]
@@ -900,8 +900,9 @@ async def test_manual_scan_can_require_fresher_book_than_default_cache(monkeypat
 @pytest.mark.asyncio
 async def test_cold_process_restores_public_metadata_from_shared_cache(monkeypatch):
     """Restart recovery still takes a fresh book before using cached metadata."""
-    import app.scanner as sc
     from dataclasses import asdict
+
+    import app.scanner.cache as sc
 
     market = make_market(pool=88.0, price=0.5)
 
@@ -939,7 +940,7 @@ async def test_scan_books_displayed_market_not_just_top_pool(monkeypatch):
     floor) outranks-by-pool a smaller far-dated market that rates higher. With
     the book cap at 1, the first (pool-ordered) pass only books the fat one; the
     far-dated market must be picked up by the rating-ordered second pass."""
-    import app.scanner as sc
+    import app.scanner.cache as sc
     from app import config
 
     monkeypatch.setattr(config, "MAX_BOOKS_PER_SCAN", 1)
@@ -964,7 +965,7 @@ async def test_scan_books_displayed_market_not_just_top_pool(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_uses_cache_when_fresh():
-    import app.scanner as sc
+    import app.scanner.cache as sc
     m = make_market(pool=77.0, price=0.5)
     sc._cached_markets = [m]
     sc._cache_competition = {"tok_yes": 5.0}
@@ -981,7 +982,7 @@ async def test_scan_uses_cache_when_fresh():
 # LP Rating
 # ---------------------------------------------------------------------------
 
-from app.scanner import compute_rating, rating_tier, _horizon_weight  # noqa: E402
+from app.scanner.rating import _horizon_weight, rating_tier  # noqa: E402
 
 
 class TestHorizonWeight:

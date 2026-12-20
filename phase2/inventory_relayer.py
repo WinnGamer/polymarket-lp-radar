@@ -10,7 +10,7 @@ from eth_abi import encode
 from eth_utils import is_address, keccak, to_checksum_address
 from py_builder_relayer_client.models import TransactionType
 
-from .ctf import (CTF, MAX_UINT256, PUSD, build_merge_proposal,
+from .ctf import (CTF, PUSD, build_merge_proposal,
                   ctf_adapter, shares_to_raw)
 from .relayer_payload import build_signed_batch, parse_nonce_response
 from .relayer_submit import ARM_PREFIX, confirm_submission, submit_armed_batch

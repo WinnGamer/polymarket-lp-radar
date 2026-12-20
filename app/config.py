@@ -14,8 +14,7 @@ DB_PATH = os.environ.get("DB_PATH", "lpradar.db")
 # busy_timeout makes a connection that DOES hit a lock retry for this many ms
 # before raising, instead of failing immediately.
 DB_BUSY_TIMEOUT_MS = int(os.environ.get("DB_BUSY_TIMEOUT_MS", "5000"))
-ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID", "0"))
-MAX_USERS: int = int(os.environ.get("MAX_USERS", "50"))
+ADMIN_CHAT_ID: int = int(os.environ.get("ADMIN_CHAT_ID") or "0")
 # Owner-only Phase 2 control panel. The default is deliberately off so the
 # read-only detector image never imports or loads signing dependencies/secrets.
 PHASE2_BOT_ENABLED = os.environ.get("PHASE2_BOT_ENABLED", "").lower() in {

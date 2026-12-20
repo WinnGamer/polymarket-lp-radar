@@ -306,10 +306,10 @@ def apply_reconciliation(state: UserRiskState, snapshot: ReconciliationSnapshot,
     if not allowed:
         raise RuntimeError("fail-closed: empty reconciliation scope")
 
-    for collection, field in ((snapshot.orders, "market"),
+    for collection, scope_field in ((snapshot.orders, "market"),
                               (snapshot.trades, "market"),
                               (snapshot.positions, "conditionId")):
-        if any(str(row.get(field) or "") not in allowed for row in collection):
+        if any(str(row.get(scope_field) or "") not in allowed for row in collection):
             raise RuntimeError("fail-closed: reconciliation escaped market scope")
 
     pending = [row for row in snapshot.trades

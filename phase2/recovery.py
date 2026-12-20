@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass, fields
 from typing import Any
@@ -69,6 +70,20 @@ class RecoveryController:
 
     async def run(self, state: UserRiskState,
                   condition_ids: tuple[str, ...]) -> RecoveryResult:
+        log = logging.getLogger("lpradar.recovery")
+        log.info("recovery_started")
+        try:
+            result = await self._reconcile(state, condition_ids)
+        except Exception:
+            log.exception("recovery_failed")
+            raise
+        log.info("recovery_completed" if result.safe_resume else "recovery_blocked",
+                 extra={"action": result.action, "snapshots": result.snapshots, "attempts": result.cancel_attempts,
+                        "canceled": result.canceled_requested})
+        return result
+
+    async def _reconcile(self, state: UserRiskState,
+                         condition_ids: tuple[str, ...]) -> RecoveryResult:
         deadline = time.monotonic() + self.policy.timeout_sec
         known = await asyncio.to_thread(self.store.known_order_ids, condition_ids)
         known_applied_trades = set(state.applied_trades)
