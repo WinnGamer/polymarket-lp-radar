@@ -1,4 +1,3 @@
-from argparse import Namespace
 
 import pytest
 
@@ -6,7 +5,7 @@ from phase2.owner_spike import (DEFAULT_HARD_CAP_USD, DEFAULT_HARD_MAX_SHARES,
                                 LIVE_CONFIRMATION, OwnerSpikeConfig,
                                 _local_owner_key_from_env,
                                 assert_geoblock_allowed, assert_market_routing,
-                                cancel_order_by_id, cancel_spike_order, _client)
+                                cancel_order_by_id, cancel_spike_order)
 
 
 def cfg(**changes):

@@ -5,7 +5,8 @@ import asyncio
 import time
 from unittest.mock import MagicMock
 
-from app import bot, config
+from app import config
+from app.telegram import jobs as bot
 
 
 class TestHeartbeat:

@@ -3,7 +3,7 @@ import signal
 
 import pytest
 
-from phase2.farm_process import (
+from phase2.trading.controller import (
     FarmMetrics, FarmSpec, OwnerFarmController, _reported_quoter_result,
 )
 

@@ -151,7 +151,7 @@ class LiveUnwindGateway:
     def prepare(self, plan: UnwindPlan) -> dict[str, Any]:
         from py_clob_client_v2.clob_types import OrderArgsV2, PartialCreateOrderOptions
         from py_clob_client_v2.order_builder.constants import SELL
-        from .owner_quoter import signed_order_hash
+        from .trading.execution import signed_order_hash
 
         signed = self.client.create_order(
             OrderArgsV2(token_id=plan.token_id, price=plan.price,

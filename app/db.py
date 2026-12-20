@@ -85,14 +85,6 @@ async def init() -> None:
                 sig TEXT
             )"""
         )
-        await db.execute(
-            """CREATE TABLE IF NOT EXISTS invite_codes (
-                code TEXT PRIMARY KEY,
-                created_at INTEGER NOT NULL,
-                used_by_chat_id INTEGER,
-                used_at INTEGER
-            )"""
-        )
         # Rating instrumentation: one row per market per periodic snapshot, so
         # the rating formula can later be validated/tuned against real data.
         await db.execute(
@@ -200,11 +192,12 @@ async def set_term(chat_id: int, term: str) -> None:
             "UPDATE filters SET term = ? WHERE chat_id = ?", (term, chat_id))
         await db.commit()
 
-
-async def enabled_users() -> list[int]:
+async def alerts_enabled(chat_id: int) -> bool:
+    """Never enumerate historical invitees during owner alert delivery."""
     async with _connect() as db:
-        cur = await db.execute("SELECT chat_id FROM filters WHERE enabled = 1")
-        return [r[0] for r in await cur.fetchall()]
+        cursor = await db.execute(
+            "SELECT 1 FROM filters WHERE chat_id = ? AND enabled = 1", (chat_id,))
+        return await cursor.fetchone() is not None
 
 
 def _is_alertable(pool: float, row: tuple | None, now: int) -> bool:
@@ -287,114 +280,6 @@ async def set_alert_state(chat_id: int, msg_id: int | None,
             (chat_id, msg_id, last_ts, sig),
         )
         await db.commit()
-
-
-# --- invite-code access control -----------------------------------------
-
-async def is_user_allowed(chat_id: int) -> bool:
-    """True if the user has access (admin or used a valid invite code)."""
-    if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
-        return True
-    async with _connect() as db:
-        cur = await db.execute(
-            "SELECT 1 FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
-        return await cur.fetchone() is not None
-
-
-async def create_invite_codes(codes: list[str]) -> None:
-    now = int(time.time())
-    async with _connect() as db:
-        await db.executemany(
-            "INSERT OR IGNORE INTO invite_codes (code, created_at) VALUES (?, ?)",
-            [(c, now) for c in codes],
-        )
-        await db.commit()
-
-
-async def use_invite_code(code: str, chat_id: int) -> str:
-    """Try to claim a code. Returns: 'ok' | 'already_member' | 'invalid' | 'used' | 'full'."""
-    if config.ADMIN_CHAT_ID and chat_id == config.ADMIN_CHAT_ID:
-        return "already_member"
-    async with _connect() as db:
-        cur = await db.execute(
-            "SELECT 1 FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
-        if await cur.fetchone():
-            return "already_member"
-        cur = await db.execute(
-            "SELECT used_by_chat_id FROM invite_codes WHERE code = ?", (code,))
-        row = await cur.fetchone()
-        if row is None:
-            return "invalid"
-        if row[0] is not None:
-            return "used"
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM invite_codes WHERE used_by_chat_id IS NOT NULL")
-        if (await cur.fetchone())[0] >= config.MAX_USERS:
-            return "full"
-        await db.execute(
-            "UPDATE invite_codes SET used_by_chat_id = ?, used_at = ? WHERE code = ?",
-            (chat_id, int(time.time()), code),
-        )
-        await db.commit()
-        return "ok"
-
-
-async def count_allowed_users() -> int:
-    async with _connect() as db:
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM invite_codes WHERE used_by_chat_id IS NOT NULL")
-        return (await cur.fetchone())[0]
-
-
-async def revoke_by_code(code: str) -> int | None:
-    """Delete the code and return the chat_id it was used by (or None).
-
-    Also disables alerts (``filters.enabled = 0``) for that chat_id, in the
-    same transaction, so a revoked user's background board immediately stops
-    — otherwise they'd keep receiving ``alert_job()`` pushes (which only
-    reads ``enabled_users()``/``filters``, never re-checks invite access)
-    even though bot commands are already locked out via ``is_user_allowed``.
-    """
-    async with _connect() as db:
-        cur = await db.execute(
-            "SELECT used_by_chat_id FROM invite_codes WHERE code = ?", (code,))
-        row = await cur.fetchone()
-        if row is None:
-            return None
-        chat_id = row[0]
-        await db.execute("DELETE FROM invite_codes WHERE code = ?", (code,))
-        if chat_id is not None:
-            await db.execute(
-                "UPDATE filters SET enabled = 0 WHERE chat_id = ?", (chat_id,))
-        await db.commit()
-        return chat_id
-
-
-async def revoke_by_chat_id(chat_id: int) -> bool:
-    """Remove all codes claimed by this user and disable their alerts.
-
-    Returns True if any invite code was removed. Both statements run in one
-    transaction — see ``revoke_by_code`` for why ``filters.enabled`` must be
-    cleared alongside the invite-code delete.
-    """
-    async with _connect() as db:
-        cur = await db.execute(
-            "DELETE FROM invite_codes WHERE used_by_chat_id = ?", (chat_id,))
-        removed = cur.rowcount > 0
-        await db.execute(
-            "UPDATE filters SET enabled = 0 WHERE chat_id = ?", (chat_id,))
-        await db.commit()
-        return removed
-
-
-async def list_invite_codes() -> list[tuple]:
-    """Return all codes: (code, created_at, used_by_chat_id, used_at)."""
-    async with _connect() as db:
-        cur = await db.execute(
-            "SELECT code, created_at, used_by_chat_id, used_at "
-            "FROM invite_codes ORDER BY created_at DESC")
-        return await cur.fetchall()
-
 
 # --- rating instrumentation (scan_log) -----------------------------------
 

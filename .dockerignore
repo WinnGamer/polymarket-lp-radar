@@ -1,5 +1,4 @@
-# The image only COPYs `app/` + requirements.txt — everything else is build
-# context noise. Keep it out so builds are faster and smaller.
+# Keep secrets, old experiments and local artifacts out of both images.
 .git
 .github
 .gitignore
@@ -21,3 +20,17 @@ scripts/
 Dockerfile
 docker-compose.yml
 pyproject.toml
+
+
+.env.*
+logs/
+.ruff_cache/
+phase2/session_signer.py
+phase2/session_clob.py
+
+**/*.key
+**/*.pem
+**/*.p12
+**/*.env
+**/.env*
+**/secrets/

@@ -1,6 +1,6 @@
 # PHASE2_BUILD_PLAN.md — Step-by-step plan for Phase 2 (auto-quoter) and Phase 3 (AI)
 
-> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](../../README.md#status) and [owner pilot record](../phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
 Implementation sequence once the owner approves Phase 2. This plan draws
 strictly on the imported Polymarket documentation. Each item cites its

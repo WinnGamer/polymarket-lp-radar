@@ -7,3 +7,19 @@ data/
 **/node_modules/
 **/.next/
 *.tsbuildinfo
+
+
+logs/
+*.log
+*.log.[0-9]*
+.ruff_cache/
+
+# Local runtime configuration and signer material
+.env.*
+!.env.example
+!.env.phase2.example
+*.env
+*.key
+*.pem
+*.p12
+secrets/

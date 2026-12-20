@@ -11,6 +11,7 @@ COPY phase2 ./phase2
 RUN mkdir -p /data /var/lib/lp-radar-paid
 ENV DB_PATH=/data/lpradar.db
 ENV HEARTBEAT_FILE=/data/heartbeat
+ENV LP_LOG_DIR=/data/logs
 ENV PHASE2_BOT_ENABLED=1
 ENV PHASE2_DATABASE_URL=sqlite+pysqlite:////var/lib/lp-radar-paid/phase2.db
 

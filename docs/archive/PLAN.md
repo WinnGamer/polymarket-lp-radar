@@ -1,6 +1,6 @@
 # Polymarket LP Rewards Bot — Plan and Roadmap
 
-> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](../../README.md#status) and [owner pilot record](../phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
 _June 16, 2026_
 

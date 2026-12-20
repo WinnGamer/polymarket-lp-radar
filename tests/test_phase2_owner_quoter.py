@@ -3,18 +3,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from phase2.owner_quoter import (CycleResult, LiveOrderGateway, OwnerInventoryGate, OwnerQuoteCycle,
-                                 OwnerQuoteSession, PublicPlanSource,
-                                 _safe_exception_label,
-                                 assert_no_preexisting_open_orders,
-                                 signed_order_hash,
-                                 validate_post_results)
 from phase2.quoter import BookTop, QuoteLeg, QuotePlan
 from phase2.recovery import RecoveryResult
-from phase2.user_ws import UserCredentials, UserRiskState
-from phase2.user_ws import UserEvent
-from phase2.user_ws import FillRecord
-
+from phase2.trading.execution import (
+    LiveOrderGateway,
+    _safe_exception_label,
+    assert_no_preexisting_open_orders,
+    signed_order_hash,
+    validate_post_results,
+)
+from phase2.trading.exit_manager import ExitManager
+from phase2.trading.inventory import OwnerInventoryGate
+from phase2.trading.models import CycleResult
+from phase2.trading.quoter import OwnerQuoteCycle
+from phase2.trading.session import OwnerQuoteSession, PublicPlanSource
+from phase2.user_ws import FillRecord, UserCredentials, UserEvent, UserRiskState
 
 CONDITION = "0x" + "a" * 64
 PLAN = QuotePlan(CONDITION, (
@@ -48,9 +51,9 @@ def test_confirmed_fill_requires_a_matching_post_farm_position_increase():
     increased = SimpleNamespace(
         trades=(trade,), positions=({"asset": "1", "size": 20},))
 
-    assert OwnerQuoteCycle._confirmed_owned_buy_fills(
+    assert ExitManager.confirmed_owned_buy_fills(
         no_delta, state, {order_id}, baseline_positions={}) == ()
-    fills = OwnerQuoteCycle._confirmed_owned_buy_fills(
+    fills = ExitManager.confirmed_owned_buy_fills(
         increased, state, {order_id}, baseline_positions={})
     assert [(fill.order_id, fill.size, fill.price) for fill in fills] == [
         (order_id, 20, .53)]
@@ -193,7 +196,7 @@ def test_post_results_require_exact_hash_and_two_live_legs():
 
 def test_v2_signed_order_hash_is_deterministic_and_bytes32():
     from py_clob_client_v2 import ClobClient, SignatureTypeV2
-    from py_clob_client_v2.clob_types import (CreateOrderOptions, OrderArgsV2)
+    from py_clob_client_v2.clob_types import CreateOrderOptions, OrderArgsV2
     from py_clob_client_v2.order_builder.constants import BUY
 
     client = ClobClient(
@@ -220,7 +223,7 @@ def test_break_even_exit_is_a_post_only_sell_at_the_confirmed_buy_price(monkeypa
             captured.append((args, options))
             return object()
 
-    monkeypatch.setattr("phase2.owner_quoter.signed_order_hash",
+    monkeypatch.setattr("phase2.trading.execution.signed_order_hash",
                         lambda *_args: "exit-hash")
     fill = FillRecord("trade", "buy-hash", CONDITION, "2", "NO", "BUY", 20, .65)
     prepared = LiveOrderGateway(Client(), neg_risk=True).prepare_break_even_exit(

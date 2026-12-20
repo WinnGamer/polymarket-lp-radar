@@ -1,6 +1,6 @@
 # PAID_PHASE_FEASIBILITY.md
 
-> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](../../README.md#status) and [owner pilot record](../phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
 > **SECURITY CORRECTION 2026-07-16** — reviewing the official SDK disproved
 > the “Key model and onboarding — DECIDED” section below. L2 credentials

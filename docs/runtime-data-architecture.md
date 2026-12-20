@@ -37,8 +37,7 @@ wait seconds, and received 429s without adding noise to the Telegram UI.
 
 ## Active Phase 2 farm
 
-An active farm must not decide to quote, reprice, cancel, or interpret fills
-from the detector cache.  It uses the authenticated User WebSocket, Market
+The parent profitability monitor uses detector ratings to request stops. The worker verifies order placement, repricing, cancellation and fills through its own live path. It uses the authenticated User WebSocket, Market
 WebSocket (including `tick_size_change`), heartbeat, and authoritative REST
 reconciliation.  If that live path is unavailable or contradictory, it stops
 fail-closed.

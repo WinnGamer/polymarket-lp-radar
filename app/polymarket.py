@@ -7,7 +7,6 @@ with each market's reward config, token prices and slug inline.
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,7 +17,6 @@ import httpx
 from . import config
 from .categories import categorize
 
-log = logging.getLogger("lpradar.polymarket")
 
 # Status codes worth retrying (rate-limit + transient server errors).
 _RETRY_STATUS = {429, 500, 502, 503, 504}
