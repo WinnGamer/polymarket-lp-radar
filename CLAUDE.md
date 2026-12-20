@@ -4,13 +4,13 @@ Context for any AI coding agent (Claude Code, etc.) picking up this repo. Read t
 
 ## What this project is
 
-**polymarket-lp-radar** — a 24/7 detector + (later) auto-farmer for Polymarket **Liquidity Provider (LP) rewards**, controlled through a **Telegram bot**.
+**polymarket-lp-radar** — a 24/7 detector and owner-only auto-farmer for Polymarket **Liquidity Provider (LP) rewards**, controlled through a **Telegram bot**.
 
 Two product tiers:
 - **Free (detector/alerts):** continuously scans ALL Polymarket markets that have an active LP reward pool, applies the user's filters, and sends Telegram alerts when a market is worth providing liquidity on. The user places limit orders manually. **No wallet keys touched — read-only public API.**
 - **Paid (auto + AI):** the bot itself posts/repositions two-sided resting limit orders near the midpoint to farm rewards, with a risk manager, plus an **AI advisor** (user supplies their own LLM API key) that recommends what/where to quote.
 
-Full spec, scoring math, architecture, and roadmap live in **`PLAN.md`** (written in Russian — the project owner is Russian-speaking). Read it.
+See **`PLAN.md`** for the original specification, scoring math, architecture and roadmap. For the implemented owner-only auto-farm, start with [README](README.md#status) and the [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md). Historical plans and checklists below may predate the implementation.
 
 ## Current status (as of 2026-06-16)
 
@@ -50,14 +50,14 @@ Python core: `py-clob-client-v2` + Gamma REST, `python-telegram-bot` v21+, FastA
 
 - **Detector stays read-only.** Never add wallet/key handling to the Free path.
 - **Paid tier is market-making with real adverse-selection risk.** Reward pool != profit. Build it cautiously, test on tiny capital first.
-- **Key model is DECIDED — Вариант Б, CLOB API keys** (PLAN.md §9, `PAID_PHASE.md` §"Key model"). The user's **private key never reaches our server**; the whole quoter cycle (place/cancel/reposition) runs on L2 CLOB API keys alone.
+- **Option B (CLOB API keys alone) was disproved.** L2 credentials authenticate requests. Each new order needs a separate signature. See `PLAN.md` §9 and the correction in `PAID_PHASE.md`. The owner pilot uses a file-backed local signer. Never collect private keys from Telegram users.
 - **Confirmed via live UI walkthrough (2026-07-08, fresh test account — see `PAID_PHASE.md` §"Onboarding — confirmed live").** Settings → Builders → Create Builder Profile (any name, instant, self-service, no approval) → "Enable Trading" modal with exactly 3 one-time wallet-signed steps: **Deploy Wallet** → **Enable Trading** ("Sign a message to **generate your API keys**" — one signature, one-time) → **Approve Tokens** (WALLET-batch approval, covers all future trades on all markets — approvals are NOT per-market). All three are done by the USER in their own wallet; none touch our server. Only AFTER this does the **API keys → Create New** button appear, producing the key/secret/passphrase the user pastes into `/wallet`. The modal never mentions withdrawal (a completely separate bridge.polymarket.com flow) — trading rights and withdrawal rights are architecturally distinct. Per-market: no repeat approval ever needed (ERC-1155 `setApprovalForAll` + ERC-20 allowance cover the shared CTF contract for all markets at once).
 - One-time setup (fund deposit wallet, create Builder Profile + API keys via the 3-step modal above) is done by the user on polymarket.com. merge/redeem is out of the quoter loop — Polymarket's own **"Auto-redeem wins" toggle** (Settings → Trading, confirmed available on a fresh account too, "one-time approval, always on") lets the user automate it entirely without our bot's involvement; recommend enabling it during `/wallet` onboarding. Store API keys encrypted (Fernet/KMS), never logged. **Never store or accept the raw private key.**
 - Owner hosts the 24/7 process themselves (VPS). Code is built here; deployment is theirs.
 
 ## Open questions for the owner (PLAN.md §11)
 
-Start capital for paid tests; risk limits (max per market / total exposure / stop-loss / kill-switch); monetization (Telegram Stars / crypto / Stripe). (Key model is already decided — Вариант Б, see above.)
+Start capital for paid tests; risk limits (max per market / total exposure / stop-loss / kill-switch); monetization (Telegram Stars / crypto / Stripe). (Option B is superseded, see above.)
 
 ## Polymarket API map (3 separate APIs)
 
@@ -86,7 +86,7 @@ Auth docs: https://docs.polymarket.com/api-reference/authentication — only nee
 ## Owner's Polymarket account (for the PAID phase only)
 
 - Owner has a Polymarket Builder profile (builder name: winngamer) with a Builder code and CLOB API keys already created in the Builders tab.
-- These are NOT needed for the detector. When the PAID phase starts, each user provides their own CLOB API creds (key/secret/passphrase) created on polymarket.com — never the raw private key (key model = Вариант Б, see Hard rules above). Do not hardcode or commit any keys.
+- These are NOT needed for the detector. The historical Option B onboarding proposed CLOB credentials (key/secret/passphrase) from polymarket.com. These alone cannot sign new orders. Never request a user’s raw private key. Do not hardcode or commit any keys.
 
 ## Confirmed: Polymarket's own Rewards UI column model (mirror these as the detector's filters)
 

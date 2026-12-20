@@ -1,12 +1,12 @@
 # PAID_PHASE.md
 
-> **SECURITY CORRECTION 2026-07-16:** L2 CLOB/Builder credentials НЕ заменяют
-> order signer. Утверждения ниже в разделе «Key model — DECIDED» и walkthrough,
-> что весь quoter работает только на `key/secret/passphrase`, устарели и не
-> должны использоваться для реализации. Новый ордер требует owner/private-key
-> signer либо поддерживаемый session signer. Текущий разрешённый этап — только
-> owner-only spike на отдельном малом кошельке; пользовательская модель ключей
-> снова открыта.
+> **SECURITY CORRECTION 2026-07-16** — L2 CLOB/Builder credentials cannot replace
+> an order signer. The “Key model — DECIDED” section and walkthrough below
+> incorrectly claim the quoter can run entirely on `key/secret/passphrase`.
+> Do not implement that design. Each new order requires an owner/private-key
+> signer or a supported session signer. At this checkpoint only an owner-only
+> spike on a separate low-balance wallet was authorized. The key model for
+> general users was reopened.
 
 Reference for any AI agent implementing Phase 2 (auto-quoter) and Phase 3 (AI advisor).
 
@@ -671,7 +671,7 @@ creds = temp.create_or_derive_api_key()  # idempotent for default nonce
 
 ## Key model — REOPENED (session signer is not order-only)
 
-> **SECURITY CORRECTION 2026-07-18:** the earlier Variant B text below is
+> **SECURITY CORRECTION 2026-07-18:** the earlier Option B text below is
 > historical and MUST NOT be implemented. L2 CLOB credentials authenticate API
 > requests but cannot create a new order signature. The Deposit Wallet session
 > signer discovered in the deployed contract is time-limited and revocable, but
@@ -840,7 +840,7 @@ General-user Phase 2 remains disabled until a separately designed, tested
 architecture exists. The only live signing path is the explicitly opted-in
 owner main-account local signer.
 
-### Historical Variant B — invalidated
+### Historical Option B — invalidated
 
 The user's **private key never reaches our server**. The whole quoter cycle
 (place / cancel / reposition orders 24/7) runs on L2 API keys alone. The private
@@ -856,7 +856,7 @@ them encrypted (Fernet/KMS), never logged. **Merge/redeem** (cashing out winning
 tokens post-resolution) is NOT part of reward farming and not in the quoter loop
 — the user does it themselves when they want (or via Polymarket's own
 **"Auto-redeem wins"** toggle, see below), so no server-side private key for
-auto-redeem is required. This keeps us cleanly in Вариант Б.
+auto-redeem is required. This keeps us cleanly in Option B.
 
 ## Onboarding — confirmed live (2026-07-08, fresh test account walkthrough)
 

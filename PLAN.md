@@ -1,127 +1,129 @@
-# Polymarket LP Rewards Bot — План и Roadmap
+# Polymarket LP Rewards Bot — Plan and Roadmap
 
-_Дата: 16 июня 2026_
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
-## 0. Что мы строим
+_June 16, 2026_
 
-Telegram-бот для фарма **Liquidity Rewards** на Polymarket. Разрабатывается поэтапно:
+## 0. What we are building
 
-- **Сейчас (бета, Фаза 1):** детектор-алертер. Бот следит за рынками по фильтрам юзера и шлёт уведомление «на этом рынке можно заработать». Юзер сам идёт и руками выставляет лимитки. Read-only, никаких транзакций. Доступ — по инвайт-коду.
-- **Прод (после беты):** то же самое, но закрытый платный доступ по подписке.
-- **Фаза 2 (позже, отдельное решение):** авто-квотер. Бот сам выставляет и переставляет лимитные ордера рядом с midpoint. Плюс **AI-анализ рынка** (юзер даёт свой API-ключ к LLM). Это уже market-making с реальным риском adverse selection.
+A Telegram bot for farming **Liquidity Rewards** on Polymarket, developed in stages.
 
-Реалистичная цель Фазы 2: положительный net = rewards − убытки от исполнений − комиссии.
+- **Current beta (Phase 1)** — market scanner and alerts. The bot monitors markets matching each user's filters and flags earning opportunities. Users place their own limit orders manually. Read-only, no transactions. Access by invite code.
+- **Production (after beta)** — the same service with access limited to paying subscribers.
+- **Phase 2 (later, subject to a separate decision)** — automatic quoting. The bot places and adjusts limit orders near the midpoint. **AI market analysis** uses each user's own LLM API key. Market making carries real adverse selection risk.
+
+The realistic goal for Phase 2 is a positive net return = rewards − losses on fills − fees.
 
 ---
 
-## 1. Как работают LP Rewards (механика)
+## 1. How LP Rewards work
 
-- Награды начисляются за **resting limit orders** (НЕ за исполнение — это отдельная Maker Rebates программа).
-- Снимок книги делается **раз в минуту**, итого **10 080 сэмплов за эпоху** (неделя). Выплаты — ежедневно в полночь UTC, прямо на адрес maker'а.
-- Каждый рынок задаёт `max_spread` (v, в центах) и `min_size` (cutoff).
+- **Resting limit orders** earn rewards. Fills fall under the separate Maker Rebates program.
+- The book is sampled **once a minute**, giving **10,080 samples per epoch** (one week). Makers receive payouts directly at their addresses daily at midnight UTC.
+- Each market sets `max_spread` (v, in cents) and `min_size` (cutoff).
 
-### Формула скоринга
+### Scoring formula
 
-Очки за один ордер (квадратичное правило):
+Score for one order under the quadratic rule
 
 $$
 S(v, s) = \left(\frac{v - s}{v}\right)^2 \cdot b
 $$
 
-- `v` — max spread от midpoint (центы), задан рынком
-- `s` — спред твоего ордера от adjusted midpoint
-- `b` — in-game multiplier (для live-событий типа спорта)
+- `v` — market-defined maximum distance from the midpoint in cents
+- `s` — distance of your order from the adjusted midpoint
+- `b` — in-game multiplier for live events such as sports
 
-Чем ближе ордер к midpoint, тем выше очки (квадратично). На границе `max_spread` очки → 0.
+Scores increase quadratically as orders approach the midpoint. At the `max_spread` boundary the score approaches zero.
 
-### Двусторонность
+### Two-sided liquidity
 
-Считаются два «бока» книги: `Q_one` и `Q_two` (бид+аск с учётом комплемента YES/NO).
+The two book sides are `Q_one` and `Q_two` (bids and asks accounting for complementary YES/NO positions).
 
-- **midpoint в [0.10, 0.90]**: можно постить односторонне, но со штрафом ÷ c (c = 3.0):
+- **Midpoint in [0.10, 0.90]** — one-sided quotes qualify with a divisor of c (c = 3.0).
   `Q_min = max( min(Q_one, Q_two), max(Q_one/c, Q_two/c) )`
-- **midpoint в [0, 0.10) или (0.90, 1.0]**: только двусторонняя ликвидность засчитывается:
+- **Midpoint in [0, 0.10) or (0.90, 1.0]** — only two-sided liquidity counts.
   `Q_min = min(Q_one, Q_two)`
 
-Вывод: **двусторонние ордера дают до 3x** больше очков. На крайних вероятностях односторонка = 0.
+**Two-sided orders can score up to 3× as much.** At extreme probabilities one-sided quotes score zero.
 
-### Распределение наград
+### Reward allocation
 
-1. `Q_normal` = твой `Q_min` / сумма `Q_min` всех макеров в этом сэмпле.
-2. `Q_epoch` = сумма `Q_normal` по всем 10 080 сэмплам.
-3. `Q_final` = `Q_epoch` / сумма `Q_epoch` всех макеров → умножается на reward pool рынка.
+1. `Q_normal` = your `Q_min` / sum of all makers' `Q_min` in that sample.
+2. `Q_epoch` = sum of `Q_normal` across all 10,080 samples.
+3. `Q_final` = `Q_epoch` / sum of all makers' `Q_epoch`. Multiply this by the market's reward pool.
 
-Итог: награда **pro-rata** от твоей доли в общем скоринге рынка. Чем больше конкурентов и капитала в рынке — тем меньше твоя доля.
+Rewards are **proportional** to your share of the market's total score. More competitors and capital in the market reduce your share.
 
 ---
 
-## 2. Стадии продукта и монетизация
+## 2. Product stages and monetization
 
-| Функция | **Бета (сейчас)** | **Прод — Алерты** | **Фаза 2 — Авто** |
+| Feature | **Beta (current)** | **Production alerts** | **Phase 2 automation** |
 |---|---|---|---|
-| Сканирование рынков по фильтрам | ✅ | ✅ | ✅ |
-| Уведомления о возможностях | ✅ | ✅ | ✅ |
-| Доступ | инвайт-код (бесплатно) | платная подписка | платная подписка |
-| Авто-постинг ордеров | ❌ | ❌ | ✅ |
-| AI-анализ и рекомендации | ❌ | ❌ | ✅ (Фаза 3, свой API-ключ LLM) |
+| Filtered market scans | ✅ | ✅ | ✅ |
+| Opportunity alerts | ✅ | ✅ | ✅ |
+| Access | invite code (free) | paid subscription | paid subscription |
+| Automatic order placement | ❌ | ❌ | ✅ |
+| AI analysis and recommendations | ❌ | ❌ | ✅ (Phase 3, user's own LLM API key) |
 | Risk manager | ❌ | ❌ | ✅ |
-| Дашборд rewards/PnL | ❌ | ❌ | ✅ (решение: только вместе с авто-фармом, §6.1) |
-| Касается кошелька / ордеров | нет (read-only) | нет (read-only) | да (CLOB API ключи) |
+| Rewards/PnL dashboard | ❌ | ❌ | ✅ (only with auto-farming, §6.1) |
+| Wallet or order access | no (read-only) | no (read-only) | yes (CLOB API keys) |
 
-**Ключевое архитектурное следствие:** бета и прод-алерты не трогают приватный ключ вообще — только читают orderbook и шлют алерты. Фаза 2 требует CLOB API ключей (см. §9). Компоненты модульные: общий `Scanner` + `Notifier` уже живут, `Quoter` подключается в Фазе 2, `AI Advisor` — в Фазе 3 (см. §8 Roadmap).
+**Architectural implications** — beta and production alerts only read the order book and send notifications. They never handle private keys. Phase 2 requires CLOB API keys (see §9). The shared `Scanner` and `Notifier` modules are live. `Quoter` joins in Phase 2 and `AI Advisor` in Phase 3 (see §8).
 
-### Монетизация — принятая стратегия
+### Agreed monetization strategy
 
-**Решение: закрытый доступ с ограниченным числом мест.**
+**Access is private, with a limited number of seats.**
 
-- **Бета:** инвайт-коды, доступ бесплатный, ручной контроль.
-- **Прод:** платная подписка. Число мест ограничено намеренно: чем меньше пользователей с одинаковыми фильтрами конкурируют в одних рынках, тем выше доля награды каждого. Это сохраняет ценность алертов и предотвращает alpha decay (см. «Риски»).
-- Свободного (бесплатного) доступа не будет — это не воронка, а основная модель.
+- **Beta** — free invite codes, manually managed.
+- **Production** — paid subscription. Limiting seats reduces competition among users with identical filters in the same markets, preserving each user's reward share and the value of alerts while limiting alpha decay (see Risks).
+- There will be no open free tier. Restricted access is the core business model and serves no acquisition funnel.
 
-Варианты оплаты: Telegram Stars / крипто / Stripe.
+Payment options include Telegram Stars, crypto and Stripe.
 
 ---
 
-## 3. Фильтры рынков (в боте, обе версии)
+## 3. Market filters in both versions of the bot
 
-Юзер настраивает, какие рынки его интересуют. Сканер применяет фильтры к каждому рынку:
+Users choose which markets interest them. The scanner applies these filters to each market.
 
-| Фильтр | Что значит | Пример |
+| Filter | Meaning | Example |
 |---|---|---|
-| `min_shares` | мин. размер лимитки (shares), с которого начинается фарм / есть смысл заходить | ≥ 100 |
-| `min_lp_pool` | мин. суточный reward pool рынка | ≥ $1 |
-| `max_spread` | макс. допустимый `max_spread` рынка (узкий спред = жёстче конкуренция, но дешевле держать) | ≤ 3¢ |
-| `price_range` | диапазон цены акции/исхода — критично для риска капитала | 0.05–0.15 (low-bankroll) |
-| `min_reward_per_capital` | оценка доходности: pool × твоя_ожид_доля / нужный_капитал | настраиваемо |
-| `max_competition` ✅ (v2, label-based) | потолок конкуренции по ЛЕЙБЛУ карточки (off / None / Low / Mild / Medium / High), не в штуках. Старый штучный порог был убран как бессмысленный (карточка показывает лейбл, не число); новый сравнивает лейблы и прячет рынки крауднее выбранного + непомеренные n/a | ≤ Low |
-| (опц.) `min_rating` ✅ | скрыть рынки ниже тира качества (off/C/B/A/S = 0/38/52/66/80) | ≥ B (52) |
-| (опц.) `category` | тематика рынка (спорт, политика, крипто…) | спорт |
-| `term` ✅ | группа по сроку до закрытия (single-select): ⚡<6ч / 📅≤3д / 🗓3–14д / 📆2нед–2мес / ♾>2мес·без даты | medium |
-| (опц.) `min_hours_to_close` ✅ | жёсткий нижний порог времени до закрытия (0 = выкл) | ≥ 24ч |
-| `top_n` ✅ | сколько результатов показывать в топе (5/10/15/20) | 5 |
+| `min_shares` | Minimum limit order size in shares for farming to qualify or make sense | ≥ 100 |
+| `min_lp_pool` | Minimum daily market reward pool | ≥ $1 |
+| `max_spread` | Maximum acceptable market `max_spread` (a tighter spread means tougher competition but lower holding costs) | ≤ 3¢ |
+| `price_range` | Share or outcome price range, critical to capital risk | 0.05–0.15 (low-bankroll) |
+| `min_reward_per_capital` | Estimated yield = pool × expected share / required capital | configurable |
+| `max_competition` ✅ (v2, label-based) | Cap by card label (off / None / Low / Mild / Medium / High). The old count threshold was meaningless because cards show labels. The new filter hides markets above the chosen level and unmeasured n/a markets. | ≤ Low |
+| (optional) `min_rating` ✅ | Hide markets below the quality tier (off/C/B/A/S = 0/38/52/66/80) | ≥ B (52) |
+| (optional) `category` | Market topic (sports, politics, crypto…) | sports |
+| `term` ✅ | Time to close (single choice) ⚡<6h / 📅≤3d / 🗓3–14d / 📆2 weeks–2 months / ♾>2 months or undated | medium |
+| (optional) `min_hours_to_close` ✅ | Hard minimum time to close (0 = off) | ≥ 24h |
+| `top_n` ✅ | Number of top results to display (5/10/15/20) | 5 |
 
-> ✅ = реализовано и задеплоено в Free MVP. `term` — основной контроль срока; `min_hours_to_close` — тонкий жёсткий порог (по умолчанию выкл), настраивается степпером на экране Term (команда `/set` удалена — все ручки доступны кнопками). Плюс реализованы `min_expected_payout` (мин. реалистичный $/day) и `alert_interval_sec` (частота алерт-борда, экран Alerts). `top_n` — размер топа (работает в /scan и в алертах). Каждая карточка показывает время до закрытия (⏳/♾) и живой спред стакана (↔). Результаты скана несут кнопки 🔄 Scan again / 🎛 Filters / 🏠 Menu; «Scan again» обновляет топ на месте.
+> ✅ means implemented and deployed in the Free MVP. `term` is the primary time control. The Term screen stepper sets the precise `min_hours_to_close` floor (off by default). Buttons cover every setting, so `/set` was removed. Also implemented are `min_expected_payout` (minimum realistic $/day) and `alert_interval_sec` (board refresh interval on the Alerts screen). `top_n` sets the list size for /scan and alerts. Every card shows time to close (⏳/♾) and live book spread (↔). Results include 🔄 Scan again / 🎛 Filters / 🏠 Menu. Scan again refreshes the list in place.
 
-**Почему важна цена акции:** цена исхода — это про риск капитала (на 0.95 рынок гэпает к 0/1 на резолюции, выше adverse selection), поэтому `price_range` остаётся фильтром. Но в оценке *требуемого капитала* для рейтинга цена больше не используется: LP-награды требуют котировать **обе стороны** у середины (на крайних ценах — обязательно), а пара Yes+No всегда стоит $1 — значит двусторонняя котировка на `size` shares замораживает ≈`size` долларов независимо от цены. Старая формула `shares × price` занижала капитал на дешёвых исходах в разы и раздувала их рейтинг; теперь капитал ≈ `size`.
+**Why share price matters** — outcome price affects capital risk (at 0.95 the market gaps to 0/1 on resolution, with higher adverse selection), so `price_range` remains a filter. The rating no longer uses price to estimate *required capital*. LP rewards favor quoting **both sides** near the midpoint and require it at extreme prices. A Yes+No pair always costs $1, so quoting `size` shares on both sides locks roughly `size` dollars regardless of price. The old `shares × price` formula severely understated capital for cheap outcomes and inflated their ratings. Capital now approximates `size`.
 
-Профили фильтров сохраняются на юзера (можно несколько пресетов: «low-bankroll», «спорт live», «безопасный»).
+Each user can save multiple filter presets such as “low bankroll”, “live sports” and “safe”.
 
 ---
 
-## 4. Архитектура
+## 4. Architecture
 
 ```
-┌─────────────────┐      команды/статус       ┌──────────────────┐
+┌─────────────────┐      commands/status      ┌──────────────────┐
 │  Telegram Bot   │  <───────────────────────> │   Control API    │
-│   (интерфейс)   │                            │  (FastAPI)       │
+│   (interface)   │                            │  (FastAPI)       │
 └─────────────────┘                            └────────┬─────────┘
                                                         │
                               ┌─────────────────────────┼───────────────────────┐
                               │                         │                       │
                      ┌────────▼────────┐      ┌─────────▼────────┐    ┌─────────▼────────┐
                      │  Market Scanner │      │  Quoter (PAID)   │    │  AI Advisor      │
-                     │  + Notifier     │      │  + Risk Manager  │    │  (PAID, LLM ключ │
-                     │  (FREE+PAID)    │      │                  │    │   юзера)         │
+                     │  + Notifier     │      │  + Risk Manager  │    │  (PAID, user's   │
+                     │  (FREE+PAID)    │      │                  │    │   LLM key)       │
                      └────────┬────────┘      └────────┬─────────┘    └──────────────────┘
                               │                        │
                    ┌──────────▼────────────────────────▼──────────┐   ┌──────────────────┐
@@ -135,350 +137,348 @@ $$
                                 └────────────────────────┘
 ```
 
-### Компоненты
+### Components
 
-**A. Market Scanner + Notifier (все стадии)**
-- Раз в N минут тянет CLOB `/sampling-markets` (cursor-paginated, reward config inline), применяет фильтры юзера, оценивает конкуренцию (ликвидность уже в зоне `max_spread` через `/book`).
-- Если рынок проходит фильтр и раньше не алертился → шлёт уведомление в Telegram. Дедуп, чтобы не спамить.
-- ✅ Реализовано и задеплоено.
+**A. Market Scanner + Notifier (all stages)**
+- Every N minutes, fetch CLOB `/sampling-markets` (cursor pagination, inline reward configuration), apply user filters and estimate competition from liquidity already within `max_spread` via `/book`.
+- Send a Telegram notification when a market passes the filters for the first time. Deduplicate alerts to avoid spam.
+- ✅ Implemented and deployed.
 
-**B. Quoter + Risk Manager (Фаза 2)**
-- По WebSocket следит за orderbook, держит двусторонние лимитки внутри `max_spread`, переставляет при сдвиге midpoint.
-- Risk Manager: лимиты капитала на рынок/всего, контроль inventory (перекос YES/NO), стоп при просадке, kill-switch.
+**B. Quoter + Risk Manager (Phase 2)**
+- Monitor the order book via WebSocket, maintain two-sided limit orders within `max_spread` and reprice when the midpoint moves.
+- The Risk Manager enforces per-market and total capital limits, controls YES/NO inventory imbalance, stops on drawdown and provides a kill switch.
 
-Ключевые техники риск-менеджера (спроектированы, готовы к реализации):
+Key risk management techniques designed and ready for implementation
 
-- **Репрайсинг по midpoint.** Бот подписан на WebSocket (Market channel). При сдвиге мидпойнта отменяет старые котировки и выставляет новые вокруг нового mid. Цель: всегда оставаться внутри `max_spread` и собирать очки скоринга.
-- **Pull-on-signal (превентивный уход).** При резком всплеске объёма или крупном ордере в книге — бот снимает котировки целиком превентивно. Реагировать на конкретный входящий тейк невозможно: матчинг атомарный, нужно уходить заранее.
-- **Двусторонние котировки + inventory rebalance.** Стоим и на bid, и на ask около mid. Если перекосило (слишком много YES) — смещаем котировки, чтобы нас охотнее выкупали обратно. Цель: инвентарь близко к нулю.
-- **Два режима:** плавный дрейф книги → следуем репрайсингом; резкий скачок / информированный поток → уходим полностью.
+- **Midpoint repricing.** Subscribe to the WebSocket Market channel. When the midpoint shifts, cancel old quotes and place new ones around the updated midpoint to stay inside `max_spread` and keep earning points.
+- **Pull on signal.** Withdraw all quotes preemptively on a volume spike or a large order in the book. Matching is atomic, so the bot must withdraw before an incoming taker order hits.
+- **Two-sided quotes and inventory rebalancing.** Quote both bid and ask near mid. If inventory skews too far toward YES, shift quotes to encourage offsetting fills. Aim for near-zero inventory.
+- **Two modes.** Follow gradual book drift by repricing. Withdraw entirely on a sudden jump or informed flow.
 
-**C. AI Advisor (Фаза 3)**
+**C. AI Advisor (Phase 3)**
 
-Каждый юзер вводит свой собственный API-ключ LLM. Причины: владелец бота не платит за чужие запросы, нет риска выжечь общий лимит, юридически чище, юзер выбирает модель под свой бюджет.
+Each user supplies their own LLM API key. This keeps request costs off the bot owner's account, avoids exhausting a shared quota, simplifies legal arrangements and lets users select a model within budget.
 
-В боте — список провайдеров с инструкцией как получить ключ:
+The bot lists providers and explains how to obtain a key.
 - Claude (Anthropic) — console.anthropic.com
 - GPT-4o (OpenAI) — platform.openai.com
 - Gemini (Google) — aistudio.google.com
 
-Юзер выбирает провайдера, вводит ключ → ключ хранится зашифрованно, никогда не логируется.
+The user selects a provider and enters a key. Store it encrypted and never log it.
 
-На вход AI: вопрос рынка, текущая цена YES/NO, midpoint, объём, конкуренция, время до закрытия, категория, `book_spread` (реальный спред в стакане).
+AI inputs include the market question, current YES/NO prices, midpoint, volume, competition, time to close, category and `book_spread` (actual order book spread).
 
-**Два режима вывода** (юзер выбирает, оба на одном промпте):
-1. **Краткий анализ** — 2–4 предложения: что за событие, ключевые факторы, стоит ли стоять LP и на какой стороне, уровень уверенности.
-2. **Оценка справедливой цены самой ИИ** — после собственного анализа модель называет свою вероятность исхода в виде цены, напр. **`YES 60¢ / NO 40¢`**. Это НЕ рыночная цена (её мы и так знаем из API), а независимая оценка модели — юзер сравнивает её с рынком, чтобы понять, есть ли перекос (edge) и в какую сторону безопаснее квотить.
+**Two output modes** share one prompt. Users choose between them.
+1. **Brief analysis** — 2–4 sentences on the event, key factors, whether and on which side to provide liquidity, and confidence.
+2. **AI fair value estimate** — after its own analysis, the model expresses outcome probabilities as prices, e.g. **`YES 60¢ / NO 40¢`**. Users compare this independent estimate with market prices from the API to spot potential mispricing (edge) and assess which side may be safer to quote.
 
-**Заранее заготовленный промпт (обязателен).** Чтобы вывод был точным и парсимым, бот шлёт не сырой вопрос, а структурированный шаблон: (а) системная часть фиксирует роль («ты аналитик prediction-маркетов, отвечай только на основе данных и общих знаний, не выдумывай факты после даты обучения»), (б) блок данных рынка, (в) жёсткий формат ответа — сначала краткий анализ, затем ОБЯЗАТЕЛЬНО строка `FAIR: YES <n>¢ / NO <100-n>¢` и `CONFIDENCE: low|medium|high`, чтобы бот мог достать цифры регуляркой и показать их отдельной плашкой. Черновик шаблона:
+**A predefined prompt is required.** For precise, parseable output, use a structured template with (a) a system role specifying a prediction market analyst who relies only on supplied data and general knowledge and never invents post-training events, (b) market data and (c) a strict response format. Require brief analysis followed by `FAIR: YES <n>¢ / NO <100-n>¢` and `CONFIDENCE: low|medium|high` so the bot can extract figures by regex and display them separately. Draft template
 
 ```
-System: Ты аналитик рынков предсказаний Polymarket. Оцениваешь ТОЛЬКО
-вероятность исхода на основе предоставленных данных и общих знаний. Не
-выдумывай события после даты обучения. Если данных мало — так и скажи и
-снизь confidence.
+System: You analyze Polymarket prediction markets. Estimate ONLY
+the outcome probability using the supplied data and general knowledge.
+Never invent events after your training cutoff. If evidence is limited,
+say so and lower your confidence.
 
 User:
-Рынок: "{question}"
-Категория: {category}   Закрытие через: {time_to_close}
-Рыночная цена сейчас: YES {price_yes}¢ / NO {price_no}¢
-Спред в стакане: {book_spread}¢   Дневной пул наград: ${pool}
-Конкуренция в reward-зоне: {competition}
+Market: "{question}"
+Category: {category}   Time to close: {time_to_close}
+Current market price: YES {price_yes}¢ / NO {price_no}¢
+Book spread: {book_spread}¢   Daily reward pool: ${pool}
+Competition in the reward zone: {competition}
 
-Задача:
-1) Краткий анализ (2–4 предложения): ключевые факторы и стоит ли стоять LP.
-2) Твоя НЕЗАВИСИМАЯ оценка справедливой цены (не копируй рыночную).
+Task:
+1) Brief analysis (2–4 sentences) of key factors and whether to provide liquidity.
+2) Your INDEPENDENT fair price estimate (do not copy the market price).
 
-Ответь строго в формате:
-<анализ>
+Use exactly this format:
+<analysis>
 FAIR: YES <n>¢ / NO <100-n>¢
 CONFIDENCE: low|medium|high
 ```
 
-**Дисклеймер (важно).** Ответ и особенно оценка `FAIR:` зависят от выбранной модели, её даты обучения и знаний — разные ИИ дадут разные цифры. Бот показывает это как «мнение выбранной вами модели», не как факт. Ответственность за выбор модели и доверие к её оценке — на клиенте (это прямо написано в UI рядом с результатом). Мы только форматируем запрос и парсим ответ.
+**Important disclaimer.** Responses, especially `FAIR:`, depend on the chosen model, training cutoff and knowledge. Models will give different numbers. Label the result “your selected model's opinion”. State next to it that users are responsible for choosing the model and deciding how much to trust its estimates. We only format requests and parse responses.
 
-Команды: `/aikey` (привязать ключ), `/advice <market>` (краткий анализ), `/fair <market>` (только оценка справедливой цены YES/NO от ИИ).
+Commands include `/aikey` (link a key), `/advice <market>` (brief analysis) and `/fair <market>` (AI fair YES/NO prices only).
 
-**D. Polymarket интеграция**
-- `py-clob-client-v2` (Python). REST: создание/отмена ордеров, баланс, история наград. WS: real-time orderbook, статусы, fills.
-- L2 auth: API key/secret/passphrase, деривед от приватного ключа кошелька (только paid).
+**D. Polymarket integration**
+- `py-clob-client-v2` (Python). REST handles order creation and cancellation, balances and reward history. WS provides real-time order books, statuses and fills.
+- L2 authentication uses an API key/secret/passphrase derived from the wallet private key (paid only).
 
 **E. Telegram Bot + Control API**
-- Бот = UI, общается с Control API. API дёргает Scanner/Quoter/Advisor.
+- The bot provides the UI and talks to the Control API, which calls Scanner/Quoter/Advisor.
 
-**F. Хранилище**
-- PostgreSQL: юзеры, тарифы, профили фильтров, ордера, fills, rewards, PnL. Ключи/creds — зашифрованы (см. безопасность).
+**F. Storage**
+- PostgreSQL stores users, plans, filter profiles, orders, fills, rewards and PnL. Encrypt keys and credentials (see Security).
 
-**G. Инфраструктура**
-- VPS 24/7 (quoter и scanner живут постоянно). Docker compose: api + bot + scanner + quoter + postgres. Логи + алерты в Telegram.
-
----
-
-## 5. Стек (рекомендация)
-
-| Слой | Выбор | Почему |
-|---|---|---|
-| Слой | Сейчас (бета) | Фаза 2 |
-|---|---|---|
-| Язык ядра | **Python** | Python |
-| Telegram | `python-telegram-bot` v21+ | то же |
-| Control API | встроен в бот | FastAPI (отдельный процесс) |
-| БД | **SQLite** (простота деплоя) | **PostgreSQL** + SQLAlchemy |
-| Планировщик | APScheduler | APScheduler / Celery |
-| Шифрование секретов | — (нет ключей) | Fernet / KMS (CLOB API ключи юзеров) |
-| Деплой | Docker + VPS ✅ | Docker compose (api+bot+scanner+quoter+postgres) |
-| Кошелёк | не нужен | Polygon, USDC |
-
-(Альтернатива целиком на TS: `clob-client-v2` + `Telegraf`.)
+**G. Infrastructure**
+- A 24/7 VPS runs the quoter and scanner continuously. Docker Compose runs api + bot + scanner + quoter + postgres. Logs and alerts go to Telegram.
 
 ---
 
-## 6. Telegram-бот: команды
+## 5. Recommended stack
 
-| Команда | Тариф | Действие |
+| Layer | Current beta | Phase 2 |
 |---|---|---|
-| `/start <код>` | все | регистрация; в бете принимает инвайт-код |
-| `/filters` | все | настройка фильтров: min_shares, min_lp_pool, max_spread, price_range… |
-| `/presets` | все | сохранённые профили фильтров (low-bankroll / спорт / безопасный) |
-| `/scan` | все | показать рынки, проходящие фильтры прямо сейчас |
-| алерты | все | пуш «на рынке X можно заработать» при срабатывании фильтра |
-| `/admin invite` | admin | сгенерировать инвайт-код |
-| `/admin revoke <code>` | admin | отозвать код / доступ юзера |
-| — *Фаза 2* — | | |
-| `/wallet` | Ф2 | привязка CLOB API ключей (не приватный ключ — только ордера) |
-| `/aikey` | Ф3 | привязка API-ключа своей LLM |
-| `/farm add <market>` | Ф2 | начать авто-котировать рынок |
-| `/farm stop <market>` | Ф2 | остановить |
-| `/rewards` | Ф2 | накопленные награды по адресу кошелька (read-only Data API). Реализуется вместе с авто-фармом — показывать заработок имеет смысл, когда бот сам фармит |
-| `/earnings` | Ф2 | **live LP rewards за текущий день** — сколько уже набежало сегодня, разбивка по рынкам + % доли пула. Тоже вместе с авто-фармом |
-| `/advice <market>` | Ф3 | краткий AI-анализ рынка (стоит ли стоять LP, на какой стороне, уверенность) |
-| `/fair <market>` | Ф3 | независимая оценка справедливой цены YES/NO от ИИ (сравнить с рынком) — см. §5C |
-| `/positions` | Ф2 | позиции YES/NO, inventory-перекос |
-| `/pnl` | Ф2 | net = rewards − убытки от fills − комиссии |
-| `/panic` | Ф2 | kill-switch: отменить все ордера, остановить движок |
+| Core language | **Python** | Python |
+| Telegram | `python-telegram-bot` v21+ | same |
+| Control API | integrated into the bot | FastAPI (separate process) |
+| Database | **SQLite** (easy deployment) | **PostgreSQL** + SQLAlchemy |
+| Scheduler | APScheduler | APScheduler / Celery |
+| Secret encryption | — (no keys) | Fernet / KMS (users' CLOB API keys) |
+| Deployment | Docker + VPS ✅ | Docker Compose (api+bot+scanner+quoter+postgres) |
+| Wallet | unnecessary | Polygon, USDC |
 
-### 6.1 Дашборд заработка LP Rewards (`/rewards` + `/earnings`)
+(All-TypeScript alternative using `clob-client-v2` + `Telegraf`.)
 
-Зеркалит колонки **Earnings** и **Percent** из официальной вкладки Rewards на
-polymarket.com, но пушит их в Telegram. Технически нужен только **публичный
-адрес кошелька** юзера (НЕ приватный ключ, НЕ CLOB-creds) — всё read-only через
+---
+
+## 6. Telegram bot commands
+
+| Command | Plan | Action |
+|---|---|---|
+| `/start <code>` | all | Register with an invite code during beta |
+| `/filters` | all | Configure min_shares, min_lp_pool, max_spread, price_range… |
+| `/presets` | all | Saved filter profiles (low bankroll / sports / safe) |
+| `/scan` | all | Show markets currently passing the filters |
+| alerts | all | Push “Market X offers earning opportunities” when filters match |
+| `/admin invite` | admin | Generate an invite code |
+| `/admin revoke <code>` | admin | Revoke a code or user access |
+| — *Phase 2* — | | |
+| `/wallet` | P2 | Link CLOB API keys (orders only, no wallet private key) |
+| `/aikey` | P3 | Link your LLM API key |
+| `/farm add <market>` | P2 | Start auto-quoting a market |
+| `/farm stop <market>` | P2 | Stop quoting |
+| `/rewards` | P2 | Accumulated rewards by wallet address (read-only Data API). Ship with auto-farming, when bot earnings become relevant |
+| `/earnings` | P2 | **Live LP rewards today** by market and pool share %. Ship with auto-farming |
+| `/advice <market>` | P3 | Brief AI market analysis (whether to provide liquidity, side, confidence) |
+| `/fair <market>` | P3 | Independent AI estimate of fair YES/NO prices for comparison with the market (see §4C) |
+| `/positions` | P2 | YES/NO positions and inventory imbalance |
+| `/pnl` | P2 | Net = rewards − fill losses − fees |
+| `/panic` | P2 | Kill switch to cancel all orders and stop the engine |
+
+### 6.1 LP Rewards earnings dashboard (`/rewards` + `/earnings`)
+
+Mirror the **Earnings** and **Percent** columns from the official Rewards tab on
+polymarket.com in Telegram. Technically only the user's **public wallet
+address** is needed. No private key or CLOB credentials. All reads use the
 Data API.
 
-**Решение (продуктовое): дашборд заработка — часть Фазы 2, НЕ Фазы 1.** Хотя
-чисто технически его можно отдать и на бесплатном детекторе (нужен лишь адрес),
-показывать «сколько ты заработал» имеет смысл только когда бот сам фармит:
-адрес кошелька и так появляется на онбординге Фазы 2, а до авто-фарма у юзера
-обычно нет открытых LP-позиций, по которым эти цифры были бы ненулевыми. Поэтому
-`/rewards` и `/earnings` реализуются вместе с авто-квотером.
+**Product decision — ship the earnings dashboard in Phase 2.** Although
+the free detector could support it with just an address, earnings become
+meaningful when the bot farms automatically. Phase 2 onboarding already
+collects the wallet address. Before auto-farming, users typically have
+no open LP positions to generate nonzero figures. Therefore ship
+`/rewards` and `/earnings` with the auto-quoter.
 
-- **`/rewards`** — история выплат: суммарно за всё время + по дням.
-  Источник: `GET data-api.polymarket.com/rewards/user?user=<address>`.
-- **`/earnings`** — **накопленное за текущий день, обновляется в течение дня**
-  (Polymarket семплит книгу раз в минуту и пересчитывает счёт непрерывно — это
-  НЕ только финальная цифра в 00:00 UTC). Разбивка по рынкам + твой % доли пула.
-  Источник: `GET .../rewards/user/markets?user=<address>`. Пример вывода:
+- **`/rewards`** — payout history with all-time and daily totals.
+  Source — `GET data-api.polymarket.com/rewards/user?user=<address>`.
+- **`/earnings`** — **today's accrued rewards, updated throughout the day**
+  (Polymarket samples the book every minute and continually recalculates
+  scores before the final 00:00 UTC total). Show each market and your pool share.
+  Source — `GET .../rewards/user/markets?user=<address>`. Sample output
 
   ```
-  🏆 LP rewards сегодня (live)
-  Bitcoin Up/Down · $4.20 · 8.5% пула
-  ESP vs KSA       · $12.80 · 3.1% пула
+  🏆 LP rewards today (live)
+  Bitcoin Up/Down · $4.20 · 8.5% of pool
+  ESP vs KSA       · $12.80 · 3.1% of pool
   ──────────────
-  Итого за сегодня: $17.00
+  Today's total: $17.00
   ```
 
-- В Фазе 2 (авто-фарм) эту строку «Итого за сегодня» можно подмешивать в
-  alert-board / `/positions`, чтобы видеть набегающий заработок не выходя из чата.
+- Phase 2 (auto-farming) can add “Today's total” to the alert board
+  or `/positions` so users can track accrued earnings in chat.
 
-**Важно — два разных механизма, не путать:**
-- Эта **накопленная цифра = настоящие данные Polymarket** из API (точная).
-  Используется для УЖЕ открытых позиций.
-- Оценка по формуле `S(v,s)` (в `scanner.compute_rating`) — это **прогноз** для
-  детектора («если встанешь сюда, заработаешь ~$X/день») ДО входа в рынок. Для
-  открытых позиций она не нужна — берём реальную цифру из API.
+**Keep these two mechanisms separate.**
+- The **accrued amount comes directly from Polymarket** via the API.
+  Use this actual figure for existing positions.
+- The `S(v,s)` estimate in `scanner.compute_rating` is a **forecast** for
+  the detector before entry (“you could earn ~$X/day here”). For open
+  positions, use the actual API figure.
 
 ---
 
-## 7. Логика квотера (псевдокод, paid)
+## 7. Quoter logic (paid, pseudocode)
 
 ```
-для каждого целевого рынка:
-    подписаться на orderbook (WS)
+for each target market:
+    subscribe to order book (WS)
     on_book_update(book):
-        mid = adjusted_midpoint(book)        # игнор dust-ордеров
+        mid = adjusted_midpoint(book)        # ignore dust orders
         v   = market.max_spread
-        # (опц.) AI Advisor: стоит ли стоять здесь и на какой стороне
+        # (optional) AI Advisor suggests whether and on which side to quote
         target_spread = choose_spread(v, competition, inventory)
-        желаемые_ордера = {
+        desired_orders = {
             bid YES @ mid - target_spread, size = f(capital, inventory, price),
             ask YES @ mid + target_spread, size = f(capital, inventory, price),
         }
-        diff = желаемые_ордера vs открытые_ордера
-        отменить устаревшие, выставить новые (батчем)
+        diff = desired_orders vs open_orders
+        cancel stale orders and place new ones in batches
     risk_check():
-        если inventory_skew > limit: сместить котировки чтобы разгрузиться
-        если daily_loss > stop: panic()
+        if inventory_skew > limit: shift quotes to reduce inventory
+        if daily_loss > stop: panic()
 ```
 
-Free делает то же сканирование, но вместо постинга шлёт алерт.
+Free uses the same scan and sends alerts without placing orders.
 
-Ключевой трейдофф (paid): **ближе к midpoint = больше очков, но выше шанс исполнения** (adverse selection). Настройка `target_spread` и размеров — главный рычаг прибыльности.
-
----
-
-## 8. Roadmap (фазы)
-
-### Фаза 0 — Подготовка ✅ DONE
-- [x] Репозиторий (GitHub), Docker-скелет, SQLite, схема юзеров/фильтров.
-
-### Фаза 1 — Детектор-алертер (бета) ✅ DONE (2026-06-17)
-- [x] CLOB `/sampling-markets`: тянуть рынки и reward pools.
-- [x] Движок фильтров (min_shares, min_lp_pool, max_spread, price_range, term, top_n) + пресеты.
-- [x] Расчёт конкуренции (orderbook батч `POST /books`), скоринг и ранжирование.
-- [x] Telegram-бот: `/start`, `/filters`, `/presets`, `/scan`, алерты (self-updating board с дедупом), панельный UX.
-- [x] Деплой 24/7 перенесён на Hetzner Helsinki (combined paid-capable Docker), push-to-`main` авто-деплой; DigitalOcean выключен как rollback.
-- [x] **Рейтинг-движок доведён:** 5-компонентный blend + гейты/гварды (payout-floor $1, price-centrality, dislocated-book, zero-volume), event-dedup, двухпроходное измерение книги, `max_competition`-фильтр, overlay (sponsored-пул + `market_competitiveness` + `volume_24hr` — форматы эндпоинтов подтверждены живьём 2026-07-07).
-
-### Фаза 1.5 — Доступ и закрытие беты
-- [x] Инвайт-коды: таблица `invite_codes` в БД, `/start <код>`, `/admin invite|revoke|users`, `MAX_USERS`-кап. ✅ (в проде)
-- [x] Liveness-мониторинг: heartbeat-файл + Docker healthcheck (container → unhealthy при зависании). ✅
-- [x] Алерт админу при падении/зависании: стартовый пинг в боте (`🟢 online` при каждом запуске — неожиданный = был рестарт) + внешний watchdog `scripts/watchdog.sh` (cron на дроплете, шлёт 🔴 при протухшем heartbeat). ✅
-- [ ] Переход на платную подписку: биллинг (Telegram Stars / крипто / Stripe), автоматическая проверка при каждом запросе. **Отложено: делаем ТОЛЬКО когда авто-фарм (Фаза 2) полностью работает и стабилен** — платить есть за что, когда бот сам фармит. Модель — открытый вопрос §11.
-
-### Фаза 2 — Авто-квотер (начинаем только по отдельному решению)
-
-**Статус на 2026-07-27.** Owner-only pilot запущен на Helsinki: основной
-Polymarket Safe владельца подключён через локальный file-backed EOA signer на
-сервере. Это явное custodial-решение владельца, принятое после исчерпания квоты
-Turnkey; ключ не хранится в Git, Telegram, SQLite, `.env` или переменных
-окружения контейнера. Бот принимает явное
-подтверждение рынка из Scan, ставит ограниченные двухсторонние post-only
-ордера, ведёт heartbeat/WebSocket, отменяет только собственные записанные ID и
-останавливается fail-closed после двух подряд проверок ниже profitability floor.
-`Farm stats` сохраняет текущую долю reward pool и подтверждённый дневной доход
-Polymarket для последующей калибровки рейтинга. Это **не** готовая пользовательская
-Phase 2: onboarding signer, изоляция отдельного farm-аккаунта, отзыв доступа и
-recovery должны быть завершены и протестированы до открытия функции другим людям.
-
-> **Детальный исполняемый план стройки — `PHASE2_BUILD_PLAN.md`** (стадии
-> Stage 0→G: решения владельца → SPIKE-проверки → фундамент → paper-trading →
-> live minimal → risk manager → дашборды → Фаза 3). Каждый пункт со ссылкой на
-> источник в перенесённых доках Polymarket. Чеклист ниже — краткая выжимка.
-
-- [ ] `/wallet`: приём и зашифрованное хранение **CLOB API ключей** юзера (key/secret/passphrase). Не приватный ключ кошелька.
-- [ ] Quoter loop: двусторонние котировки на 1 рынке, малый размер (Post/cancel через `py-clob-client-v2`).
-- [ ] Risk manager v1: лимит капитала, kill-switch, `/panic`. Логи ордеров/fills. Техники — см. §4 компонент B.
-- [ ] Прогнать сутки на 1 рынке, замерить rewards vs fills.
-- [ ] Переход с SQLite на PostgreSQL.
-- [ ] Дашборд заработка: `/rewards` + `/earnings` (read-only Data API по адресу кошелька) + `/pnl` = net. См. §6.1 — реализуется вместе с авто-фармом.
-
-### Фаза 3 — AI Advisor + мультирынок (после Фазы 2)
-- [ ] `/aikey`: pluggable LLM-провайдер, шифрование ключа. `/advice` (краткий анализ) + `/fair` (независимая оценка цены YES/NO) — см. §5C, промпт-шаблон готов.
-- [ ] Мультирынок параллельно, аллокация капитала, inventory management.
-- [ ] Адаптивный `target_spread`. `/positions`.
-
-### Фаза 4 — Масштабирование
-- [ ] Мониторинг, авторестарт, дашборд. Масштабирование капитала по факту положительного net.
+The key paid tradeoff is that **quoting closer to the midpoint earns more points and increases fill probability** (adverse selection). Tuning `target_spread` and order size is the primary lever for profitability.
 
 ---
 
-## 9. Безопасность
+## 8. Phased roadmap
 
-### Бета и прод-алерты (сейчас)
-- Бот полностью read-only. Никаких ключей, никаких транзакций. Ответственность минимальная.
-- Инвайт-коды хранятся в БД в открытом виде (они не секретные сами по себе — как промокод).
+### Phase 0 — Preparation ✅ DONE
+- [x] GitHub repository, Docker scaffold, SQLite, user and filter schema.
 
-### Фаза 2 — модель ключей **ПЕРЕОТКРЫТА (2026-07-16)**
+### Phase 1 — Detector and alerts (beta) ✅ DONE (2026-06-17)
+- [x] Fetch markets and reward pools from CLOB `/sampling-markets`.
+- [x] Filter engine (min_shares, min_lp_pool, max_spread, price_range, term, top_n) and presets.
+- [x] Competition measurement (batched order books via `POST /books`), scoring and ranking.
+- [x] Telegram bot with `/start`, `/filters`, `/presets`, `/scan`, alerts (self-updating board with deduplication) and panel UI.
+- [x] Moved 24/7 deployment to Hetzner Helsinki (combined paid-capable Docker). Pushes to `main` deploy automatically. DigitalOcean is powered off and retained for rollback.
+- [x] **Rating engine refined** with a five-component blend, checks ($1 payout floor, price centrality, dislocated book, zero volume), event deduplication, two-pass book measurement, `max_competition` filter and overlay (sponsored pool + `market_competitiveness` + `volume_24hr`, endpoint formats verified live 2026-07-07).
 
-> Проверка официального `py-clob-client-v2` опровергла прежний вывод ниже:
-> CLOB/Builder `key/secret/passphrase` дают L2 HMAC-аутентификацию, но не
-> подписывают новый ордер. Для каждого нового ордера нужен owner/private-key
-> signer либо поддерживаемый session signer. Историческое описание «Варианта Б»
-> ниже не является действующим решением. Сейчас разрешён только owner-only тест
-> на отдельном малом кошельке; пользовательская Phase 2 остаётся закрытой до
-> проверки session signer, его scope и отзыва.
+### Phase 1.5 — Access and closed beta
+- [x] Invite codes in the `invite_codes` table, `/start <code>`, `/admin invite|revoke|users`, `MAX_USERS` cap. ✅ (production)
+- [x] Liveness via heartbeat file and Docker health check (container becomes unhealthy on a hang). ✅
+- [x] Admin crash/hang alerts via startup ping (`🟢 online` on every launch, unexpected ping implies restart) and external `scripts/watchdog.sh` (droplet cron sends 🔴 on stale heartbeat). ✅
+- [ ] Paid subscription billing (Telegram Stars / crypto / Stripe) with automatic verification on each request. **Deferred until Phase 2 auto-farming is fully functional and stable** so users can pay for active farming. Model still open (§11).
 
-> **ИТОГ ПРОВЕРКИ КОНТРАКТА (2026-07-18):** deployed Deposit Wallet действительно
-> поддерживает session signer со сроком действия и отзывом, но не ограничивает его
-> ордерами, рынками, token ID, ценой, размером или лимитом расходов. Активный session
-> signer может подписать произвольный внешний вызов Deposit Wallet, в том числе
-> `pUSD.transfer` и transfer методов CTF. Он не может вызвать сам Deposit Wallet и
-> поэтому не может назначить нового signer, сменить owner или обновить кошелёк, но
-> владение его приватным ключом всё равно является временным custodial-контролем над
-> всем балансом Deposit Wallet. Builder code, Builder/Relayer credentials и CLOB L2
-> credentials этого не исправляют и не заменяют EIP-712 signer нового ордера.
+### Phase 2 — Auto-quoter (requires a separate decision to start)
+
+**Status on 2026-07-27.** The owner-only pilot is running in Helsinki.
+The owner's primary Polymarket Safe uses a local file-backed EOA signer on
+the server. The owner explicitly chose custody after exhausting the Turnkey
+quota. The key stays out of Git, Telegram, SQLite, `.env` and container
+environment variables. The bot takes explicit confirmation of a market
+from Scan, places bounded two-sided post-only orders, maintains a heartbeat
+and WebSocket, cancels only its own recorded IDs and stops quoting after
+two consecutive checks below the profitability floor.
+`Farm stats` records current reward pool share and confirmed daily Polymarket
+earnings for future rating calibration. Before Phase 2 can open to other
+users, signer onboarding, dedicated farming account isolation, revocation
+and recovery must all be completed and tested.
+
+> **See `PHASE2_BUILD_PLAN.md` for the detailed implementation plan** covering
+> Stages 0→G from owner decisions through spikes, foundations, paper trading,
+> minimal live trading, risk management, dashboards and Phase 3. Each item cites
+> the imported Polymarket docs. The checklist below is a summary.
+
+- [ ] `/wallet` accepts and encrypts user **CLOB API credentials** (key/secret/passphrase). Never collect the wallet private key.
+- [ ] Quoter loop with small two-sided orders on one market (post/cancel via `py-clob-client-v2`).
+- [ ] Risk manager v1 with capital cap, kill switch, `/panic` and order/fill logs. See §4 component B.
+- [ ] Run one market for 24 hours and measure rewards against fills.
+- [ ] Migrate from SQLite to PostgreSQL.
+- [ ] Earnings dashboard with `/rewards` + `/earnings` (read-only Data API by wallet address) and `/pnl` for net earnings. Ship with auto-farming (§6.1).
+
+### Phase 3 — AI Advisor and multiple markets (after Phase 2)
+- [ ] `/aikey` with pluggable LLM providers and encrypted keys. `/advice` (brief analysis) + `/fair` (independent YES/NO valuation). See §4C for the prepared prompt.
+- [ ] Concurrent markets, capital allocation and inventory management.
+- [ ] Adaptive `target_spread` and `/positions`.
+
+### Phase 4 — Scaling
+- [ ] Monitoring, automatic restarts and dashboard. Scale capital once net results are positive.
+
+---
+
+## 9. Security
+
+### Beta and production alerts (current)
+- The bot is entirely read-only. No keys or transactions. Minimal liability.
+- Invite codes are stored in plaintext in the database. Like promo codes, they are not inherently secret.
+
+### Phase 2 — key model **REOPENED (2026-07-16)**
+
+> Reviewing the official `py-clob-client-v2` invalidated the earlier conclusion below.
+> CLOB/Builder `key/secret/passphrase` credentials provide L2 HMAC authentication
+> but cannot sign a new order. Each new order requires an owner/private-key
+> signer or a supported session signer. The historical Option B description
+> below is obsolete. Only an owner-only test on a separate low-balance wallet
+> is currently authorized. User access to Phase 2 stays closed pending
+> verification of the session signer, its scope and revocation.
+
+> **CONTRACT REVIEW RESULT (2026-07-18)** — the deployed Deposit Wallet supports
+> session signer expiry and revocation but lacks restrictions on orders,
+> markets, token IDs, price, size or spending. An active session signer can
+> sign arbitrary external calls from the Deposit Wallet, including
+> `pUSD.transfer` and CTF transfer methods. It cannot call the Deposit Wallet
+> itself, so it cannot appoint a signer, change owners or upgrade the wallet.
+> However, holding its private key still gives temporary custodial control
+> over the entire Deposit Wallet balance. Builder codes, Builder/Relayer and CLOB L2
+> credentials neither address this nor replace the EIP-712 signer for new orders.
 >
-> Рассмотренные модели:
-> 1. self-hosted remote policy signer у пользователя — предпочтительный non-custodial;
-> 2. конечные наборы точных pre-signed orders — безопаснее, но с ограниченным repricing;
-> 3. hosted time-limited session signer — только после явного принятия custodial-риска,
->    с отдельным малым кошельком на пользователя, коротким TTL, лимитом баланса,
->    отзывом, изоляцией ключей, incident response и legal review.
+> Models considered
+> 1. User-hosted remote policy signer — preferred non-custodial option.
+> 2. Finite sets of exact pre-signed orders — safer, with limited repricing.
+> 3. Hosted time-limited session signer — only with explicit acceptance of custody
+>    risk, a dedicated low-balance wallet per user, short TTL, balance cap,
+>    revocation, key isolation, incident response and legal review.
 >
-> **Решение owner 2026-07-18:** выбран вариант 3 для owner-account-first beta;
-> временный custodial-риск принят явно. Реализованы зашифрованный hosted session
-> signer, on-chain TTL/revoke, balance cap, owner-only `/paid` и read-only CLOB
-> preflight. Создание/авторизация signer не запускает торговлю. До подключения
-> lifecycle quoter, panic-cancel, watchdog и backups разрешён только owner-only
-> контур на отдельном малом кошельке. Для будущих пользователей каждый signer,
-> Deposit Wallet, CLOB credentials, позиции и лимиты должны быть изолированы;
-> общего кошелька/банка проекта нет.
+> **Owner decision on 2026-07-18** — option 3 for a beta starting with the owner's
+> account. Temporary custody risk explicitly accepted. Implemented an encrypted
+> hosted session signer, on-chain TTL/revocation, balance cap, owner-only `/paid`
+> and read-only CLOB preflight. Creating or authorizing a signer never starts
+> trading. Until the quoter lifecycle, panic cancellation, watchdog and backups
+> are integrated, only the owner may use a separate low-balance wallet.
+> Future users must each have isolated signers, Deposit Wallets, CLOB credentials,
+> positions and limits. There is no shared project wallet or bankroll.
 
-### Исторический «Вариант Б» — опровергнут, не реализовывать
+### Historical Option B — disproved, do not implement
 
-Юзер создаёт на сайте Polymarket (Builders tab) отдельные CLOB API credentials (key/secret/passphrase) и вводит их в бота. Это НЕ приватный ключ кошелька.
+Users create separate CLOB API credentials (key/secret/passphrase) on the Polymarket Builders tab and enter them in the bot. Their wallet private key stays separate.
 
-**Подтверждено живым UI (2026-07-08, тестовый аккаунт — детали в `PAID_PHASE.md` §"Onboarding — confirmed live"):** онбординг = Settings → Builders → Create Builder Profile (любое имя, мгновенно) → API keys → Create New → модалка «Enable Trading» с 3 разовыми подписями кошельком юзера (Deploy Wallet → «Sign a message to generate your API keys» → Approve Tokens) → появляются key/secret/passphrase. Апрув — один раз и сразу на все рынки (общий CTF-контракт), не по каждому новому рынку отдельно. Ничего из этого не касается нашего сервера.
+**Live UI verified on 2026-07-08 with a test account (see “Onboarding — confirmed live” in `PAID_PHASE.md`).** Go to Settings → Builders → Create Builder Profile (any name, instant) → API keys → Create New → “Enable Trading”. Users sign three times with their wallet (Deploy Wallet → “Sign a message to generate your API keys” → Approve Tokens). The key/secret/passphrase then appear. A single approval covers all markets via the shared CTF contract. Our server plays no role in this flow.
 
-**Почему это безопаснее полного custodial:**
-- CLOB API ключи умеют только размещать и отменять ордера — **вывести средства ими физически невозможно**.
-- Даже при утечке ключей деньги юзера в безопасности. Максимальный ущерб — нежелательные ордера, которые юзер отзовёт через Polymarket.
-- Юзер в любой момент отзывает ключи сам через Polymarket — без участия бота.
-- Ответственность владельца бота значительно ниже, чем при custodial хранении кошелька.
-- Обналичивание выигрыша тоже вне контура бота: юзер либо делает merge/redeem сам, либо один раз включает штатный тумблер Polymarket **Settings → Trading → «Auto-redeem wins»** (подтверждён на тестовом аккаунте) — дальше редимится автоматически без участия бота.
+**Original arguments for greater safety than full custody**
+- CLOB API keys can only place and cancel orders. **Withdrawals are impossible with them.**
+- Even if keys leak, user funds remain safe. The worst case is unwanted orders users can cancel via Polymarket.
+- Users can revoke keys directly on Polymarket at any time without the bot.
+- The bot owner bears significantly less liability than with wallet custody.
+- Users handle payouts themselves via merge/redeem or enable Polymarket's **Settings → Trading → “Auto-redeem wins”** toggle once (verified with a test account). Redemption then runs automatically without the bot.
 
-**Что хранится у нас:** CLOB API ключи юзера, зашифрованные (Fernet/KMS). **Никогда не логируются.**
+**Stored on our side** — user CLOB API keys encrypted with Fernet/KMS. **Never logged.**
 
-**Отброшенные варианты:**
-- Вариант А (приватный ключ кошелька) — можно вывести средства, максимальная ответственность. Не реализуем.
-- Вариант В (non-custodial, юзер подписывает сам) — не работает 24/7 автономно. Не подходит для авто-квотера.
+**Rejected options**
+- Option A (wallet private key) permits withdrawals and carries maximum liability. We will not implement it.
+- Option C (non-custodial, user signs manually) cannot operate autonomously 24/7 and is unsuitable for auto-quoting.
 
-### Общее
-- LLM-ключи юзеров (Фаза 2) — зашифрованы, не логируются.
-- Аудит логов, rate-limit, изоляция процессов по юзерам.
-
----
-
-## 10. Риски и честные оговорки
-
-- **Adverse selection** — главный убийца профита в paid. Ордера у midpoint исполняются на движении против тебя.
-- **Конкуренция с HFT** — «лёгкие» rewards выбиты; награда pro-rata, в популярных рынках доля мала.
-- **Reward pool ≠ профит** — вычесть убытки от fills и газ. Net может быть отрицательным.
-- **Хранение чужих средств/ключей** (paid, custodial) — главный нетехнический риск проекта.
-- **Operational** — API down, matching engine restart, обрыв WS → реконнекты и идемпотентность.
-- **Регуляторика/гео** — доступность Polymarket в юрисдикции юзеров и ToS по ботам/автоторговле.
-- **AI-рекомендации** — LLM может ошибаться; это советчик, не гарантия. Дисклеймер юзеру обязателен.
-- **Alpha decay.** Чем больше пользователей с одинаковыми фильтрами идут в одни рынки — тем ниже доля награды каждого. Решение принято: закрытый платный доступ с лимитом мест. Это главный механизм защиты ценности продукта.
+### General
+- Encrypt users' LLM keys (Phase 2) and never log them.
+- Audit logs, rate limiting and per-user process isolation.
 
 ---
 
-## 11. Открытые вопросы
+## 10. Risks and caveats
 
-Решённые вопросы: Free MVP ✅, деплой на Hetzner Helsinki ✅, инвайт-коды для
-беты ✅. **Модель signer для пользовательской Phase 2 снова открыта:** UI-флоу
-2026-07-08 подтвердил выпуск L2 credentials и approvals, но не делегирование
-подписи будущих ордеров. Owner-only spike выполняется первым; затем требуется
-подтвердить ограниченный и отзывной session signer.
-
-**Актуальные:**
-1. **Механика подписки:** Telegram Stars / крипто / Stripe — что предпочтительнее на старте прода?
-2. **Число мест:** сколько юзеров в бете и в проде? Это определяет насколько жёстко ограничиваем.
-3. **Фаза 2:** когда переходим — после какого количества активных подписчиков / по какому критерию?
-4. **Стартовый капитал для Фазы 2:** определяет размеры ордеров и число рынков для первых тестов.
-5. **Риск-лимиты Фазы 2:** макс. капитал на рынок, макс. суммарная экспозиция, стоп-лосс, kill-switch.
+- **Adverse selection** is the main threat to paid profitability. Orders near the midpoint fill as the market moves against you.
+- **HFT competition** has absorbed easy rewards. Proportional payouts leave small shares in popular markets.
+- **Reward pool ≠ profit** — deduct fill losses and gas. Net returns can be negative.
+- **Custody of other people's funds or keys** (paid, custodial) is the project's main nontechnical risk.
+- **Operations** — API outages, matching engine restarts and WS disconnects require reconnection and idempotency.
+- **Regulation and geography** — check Polymarket availability in user jurisdictions and terms on bots and automated trading.
+- **AI recommendations** can be wrong. Treat LLM output as advice without guarantees. A user disclaimer is required.
+- **Alpha decay.** As more users apply identical filters to the same markets, individual reward shares shrink. Limited paid seats are the agreed primary way to protect product value.
 
 ---
 
-## Источники
+## 11. Open questions
+
+Resolved items include Free MVP ✅, deployment to Hetzner Helsinki ✅ and beta
+invite codes ✅. **The signer model for user-facing Phase 2 is open again.**
+The 2026-07-08 UI flow confirmed L2 credential issuance and approvals without
+establishing delegated signing for future orders. Run the owner-only spike
+first, then verify a scoped and revocable session signer.
+
+**Outstanding decisions**
+1. **Subscription mechanism.** Which should launch first — Telegram Stars, crypto or Stripe?
+2. **Seat count.** How many users in beta and production? This determines how tightly to restrict access.
+3. **Phase 2.** What active subscriber count or other criterion triggers the transition?
+4. **Phase 2 starting capital.** This determines order sizes and the number of markets for initial tests.
+5. **Phase 2 risk limits.** Maximum capital per market, total exposure, stop-loss and kill switch.
+
+---
+
+## Sources
 
 - https://docs.polymarket.com/market-makers/liquidity-rewards
 - https://docs.polymarket.com/market-makers/overview

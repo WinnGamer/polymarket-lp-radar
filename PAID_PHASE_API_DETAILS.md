@@ -6,8 +6,8 @@ implementation reference for the Phase 2 quoter's real-time loop, rate limits,
 order rules, scoring and error handling. Source page is cited at each section.
 
 > Companion to `PAID_PHASE.md` (SDK setup, wallet, relayer, CTF, contracts) and
-> `PAID_PHASE_FEASIBILITY.md` (go/no-go + risk). Nothing here changes the key
-> model — still Вариант Б (CLOB API keys, no private key on our server).
+> `PAID_PHASE_FEASIBILITY.md` (go/no-go + risk). The original Option B assumed CLOB API
+> keys alone were sufficient. See the signing correction in `PAID_PHASE.md`.
 
 ---
 
@@ -230,7 +230,7 @@ Source: `/market-makers/trading`, `/api-reference/core/*`, balance-allowance
 
 ---
 
-## 7. Approvals / onboarding — confirms Вариант Б
+## 7. Approvals / onboarding — historical evidence for Option B (superseded)
 
 Source: `/trading/deposit-wallets`
 

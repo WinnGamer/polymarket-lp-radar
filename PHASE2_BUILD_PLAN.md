@@ -1,491 +1,493 @@
-# PHASE2_BUILD_PLAN.md — пошаговый план строительства Фазы 2 (авто-квотер) и Фазы 3 (AI)
+# PHASE2_BUILD_PLAN.md — Step-by-step plan for Phase 2 (auto-quoter) and Phase 3 (AI)
 
-Исполняемый план «что и в каком порядке программировать», когда владелец даёт
-go на Фазу 2. Составлен СТРОГО по нашим перенесённым докам Polymarket — каждый
-пункт ссылается на источник. Ничего не выдумано сверх доков; всё, что доки не
-покрывают, помечено как **SPIKE** (проверка на живом API до основной стройки).
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
-Источники (лежат в репо):
-- `PAID_PHASE.md` — SDK / кошелёк / релейер / CTF / контракты / ключи.
-- `PAID_PHASE_API_DETAILS.md` — WS-каналы, rate limits, tick grid, скоринг,
-  таксономия ошибок, рестарты движка, dual heartbeat. (= дамп docs.polymarket.com)
-- `PAID_PHASE_FEASIBILITY.md` — вердикт, риски, рекомендованный путь.
-- `docs/polymarket-api-facts.md` — проверенные живьём форматы reward-эндпоинтов.
-- `PLAN.md` §4 (архитектура), §7 (псевдокод квотера), §9 (ключи — Вариант Б).
+Implementation sequence once the owner approves Phase 2. This plan draws
+strictly on the imported Polymarket documentation. Each item cites its
+source. Anything the docs leave unanswered is marked **SPIKE** for
+verification against the live API before main development begins.
 
----
-
-## Нулевые принципы (нарушать нельзя)
-
-> **SECURITY CORRECTION 2026-07-16:** прежний вывод, что L2
-> `key/secret/passphrase` способны создавать новые ордера без signer, неверен.
-> L2 credentials подписывают HTTP-запрос, но каждый новый ордер отдельно требует
-> EIP-712/POLY_1271-подпись owner/session signer. До подтверждения безопасного
-> session signer пользовательский `/wallet` и мультиюзерный auto-quoter
-> заблокированы. Начат только owner-only тест на отдельном малом кошельке.
-
-1. **Детектор Фазы 1 не трогаем.** Quoter — отдельный процесс; read-only пути
-   остаются как есть (FEASIBILITY §Низкий риск: «модульность уже заложена»).
-2. **Owner-only spike:** отдельный тестовый signer + L2 credentials; жёсткий
-   лимит капитала и dry-run по умолчанию. Пользовательские приватные ключи
-   сервер не принимает. Production-модель — ограниченный session/remote signer,
-   только после отдельного live-spike и проверки отзыва/прав.
-3. **Порядок capital-safety:** paper-trade → 1 рынок на min_size → risk manager
-   → мультирынок (FEASIBILITY §Рекомендованный путь). Пропускать ступени нельзя.
-4. **Heavy work никогда не в одном loop с heartbeat** — урок Фазы 1
-   (concurrent_updates + вынос overlay из refresh-лока). Heartbeat-задачи
-   высокоприоритетны и изолированы (PAID_PHASE §Heartbeat).
+Sources in this repository
+- `PAID_PHASE.md` — SDK, wallet, relayer, CTF, contracts and keys.
+- `PAID_PHASE_API_DETAILS.md` — WS channels, rate limits, tick grid, scoring,
+  error taxonomy, engine restarts and dual heartbeat (docs.polymarket.com snapshot).
+- `PAID_PHASE_FEASIBILITY.md` — verdict, risks and recommended path.
+- `docs/polymarket-api-facts.md` — reward endpoint formats verified live.
+- `PLAN.md` §4 (architecture), §7 (quoter pseudocode), §9 (keys, historical Option B).
 
 ---
 
-## Кто что решает (чтобы не путаться)
+## Non-negotiable principles
 
-- **Только на владельце (блокируют старт кода):** стартовый капитал; риск-лимиты;
-  осознанное принятие экономического риска (первые тесты могут уйти в минус —
-  это by design); позже — модель монетизации; юридический дисклеймер перед
-  платным запуском.
-- **Dev-задачи (закрывает разработчик кодом/тестом, владельцу делать нечего):**
-  все SPIKE-и Stage A (S2 funder, S3 heartbeat-период, S4 oas), мультиюзер-
-  архитектура, neg-risk (в ранних фазах просто НЕ квотим neg-risk), обработка
-  fill'а и отключённого ключа.
-- **Уже решено/подтверждено:** модель ключей + онбординг (S1, живой UI); юзер
-  пополняет ОДИН Polymarket-баланс напрямую (Deposit → Card/крипта); капитал на
-  юзера = юзер сам задаёт бюджет, бот квотит `min_size`.
+> **SECURITY CORRECTION 2026-07-16** — the earlier claim that L2
+> `key/secret/passphrase` can create orders without a signer was wrong.
+> L2 credentials sign the HTTP request. Each order separately requires an
+> EIP-712/POLY_1271 signature from an owner or session signer. Until a safe
+> session signer is verified, user `/wallet` and multi-user auto-quoting
+> remain blocked. Only an owner test on a separate low-balance wallet has begun.
 
-## Stage 0 — Решения владельца (гейт всей фазы; не код)
+1. **Leave the Phase 1 detector intact.** Run the quoter separately and
+   preserve read-only paths (FEASIBILITY, Low risk, existing modularity).
+2. **Owner-only spike** with a separate test signer, L2 credentials, hard
+   capital cap and dry run by default. The server never accepts user private
+   keys. Production requires a scoped session or remote signer after a
+   separate live spike and verification of permissions and revocation.
+3. **Capital safety sequence** — paper trading → one market at min_size → risk manager
+   → multiple markets (FEASIBILITY, Recommended path). Never skip steps.
+4. **Keep heavy work off the heartbeat loop.** Apply the Phase 1 lesson
+   (concurrent_updates and moving overlay work outside the refresh lock).
+   Isolate and prioritize heartbeat tasks (PAID_PHASE §Heartbeat).
 
-Из PAID_PHASE §Open questions / FEASIBILITY §Блокеры:
-- [ ] **Стартовый капитал** (рекомендация дока: сумма, которую не жалко потерять целиком).
-- [ ] **Риск-лимиты:** макс. капитал на рынок / суммарная экспозиция / стоп-лосс / условия kill-switch.
-- [ ] **Принятие риска** — явное «ок» на возможный минус в первых тестах (by design).
-- [ ] **(позже) Монетизация** + **юридический дисклеймер** перед платным запуском.
+---
 
-## Stage A — SPIKE-проверки на живом API (3–5 дней; гейт архитектуры)
+## Decision ownership
 
-Маленькие одноразовые скрипты/проверки, ДО основной стройки. Каждый закрывает
-вопрос, на котором может развалиться дизайн. **Это dev-задачи, НЕ решения
-владельца** — их закрывает разработчик кодом/тестом при написании квотера,
-владельцу тут делать нечего (единственные решения владельца — в Stage 0).
+- **Owner only (required before coding)** — starting capital, risk limits,
+  explicit acceptance of economic risk (initial tests may lose money by
+  design), later the monetization model and a legal disclaimer before
+  paid launch.
+- **Developer tasks (resolve with code and tests, no owner action)** —
+  all Stage A spikes (S2 funder, S3 heartbeat interval, S4 oas), multi-user
+  architecture, negative risk (skip neg-risk markets in early phases),
+  handling fills and disabled keys.
+- **Previously decided or confirmed** — key model and onboarding (S1, live UI),
+  direct funding of ONE Polymarket balance (Deposit → Card/crypto),
+  a user-defined budget per account and quotes at `min_size`.
 
-- [ ] **S1 (КРИТИЧЕСКИЙ, ПЕРЕОТКРЫТ 2026-07-16). Подпись ордера.** UI-проверка
-  2026-07-08 доказала только создание L2/Builder credentials, но не возможность
-  создавать новые подписанные ордера без signer. Актуальный официальный
-  `py-clob-client-v2` требует signer и для L2 client initialization, и для
-  `create_order`; Deposit Wallet docs требуют owner либо session signer.
-  Следующий гейт: owner-only `auth` → минимальный `live` post-only+cancel, затем
-  отдельный spike session signer с проверкой scope/revoke. Историческое,
-  ошибочное обоснование ниже оставлено только для аудита:
-  Прошли онбординг на свежем тестовом аккаунте
-  (Settings → Builders → Create Builder Profile → «Enable Trading» модалка).
-  Модалка явно показывает **3 разовых шага**, каждый со своей подписью
-  кошельком: **Deploy Wallet** (деплой кошелька) → **Enable Trading** — «**Sign
-  a message to generate your API keys**» (ОДНА разовая подпись, порождающая
-  L2 key/secret/passphrase) → **Approve Tokens** (WALLET-batch апрув на
-  ВСЕ рынки разом — не по каждому рынку отдельно, ERC-1155
-  `setApprovalForAll` покрывает общий CTF-контракт). Все три — юзер делает
-  сам в своём кошельке; ключ на наш сервер не попадает. Только после этого
-  открывается кнопка получения самих key/secret/passphrase. Подтверждает
-  «Вариант Б» буквально: пример SDK с `key=PRIVATE_KEY` — это именно шаг
-  «Enable Trading» (деривация ключей), не постоянное требование для
-  постановки ордеров. Полное описание — `PAID_PHASE.md` §"Onboarding —
-  confirmed live". Разработчиков спрашивать не понадобилось.
-- [ ] **S2 (dev-спайк, НЕ задача владельца). Нужен ли `funder`-адрес вообще.**
-  Уточнено с владельцем (2026-07-08): у юзера **один** Polymarket-баланс, он его
-  пополняет напрямую (Deposit → Card/крипта, instant) — никаких «трёх адресов»
-  на стороне юзера нет, это одна учётка. Значит вопрос чисто кодовый: требует ли
-  `py-clob-client-v2` явный `funder=deposit_wallet`, или **выводит его сам** из
-  API-ключей / связанной учётки. Тест: создать `ClobClient` только с `ApiCreds`
-  (без явного funder) и попробовать `create_and_post_order`. Если funder всё же
-  нужен — снять его из `GET /balance-allowance` или ассоциированного адреса
-  учётки, а НЕ спрашивать у юзера (у него всё в одном балансе). Владельцу тут
-  делать нечего.
-- [ ] **S3. Период REST-heartbeat.** PAID_PHASE §Heartbeat: «~5s cadence — safe
-  upper bound until re-confirmed». Подтвердить фактическое окно на живом
-  `POST /heartbeats` (ставим ордер, перестаём слать, замеряем когда отменит).
-- [ ] **S4. `oas` на целевых рынках.** `GET /clob-markets/{condition_id}` →
-  поле `oas` (min order age) + `itode` (taker delay) (API_DETAILS §3;
-  api-facts §oas). Снять реальные значения для daily Up/Down рынков.
+## Stage 0 — Owner decisions required before development
 
-## Stage B — Фундамент (~1 неделя, параллельно со Stage A)
+From PAID_PHASE §Open questions and FEASIBILITY §Blockers
+- [ ] **Starting capital** (the document recommends an amount the owner can afford to lose entirely).
+- [ ] **Risk limits** for capital per market, total exposure, stop-loss and kill switch conditions.
+- [ ] **Risk acceptance** — explicit agreement that early tests may lose money by design.
+- [ ] **Later, monetization** and a **legal disclaimer** before paid launch.
 
-- [ ] **B1. Хранилище секретов.** Таблица creds (Fernet-шифрование, ключ в
-  `.env` дроплета; PLAN §9: «зашифрованы, не логируются»). Никогда не пишутся
-  в логи/scan_log/бэкапы.
+## Stage A — Live API spikes (3–5 days, required for architecture decisions)
 
-  **Обновление 2026-07-18:** owner выбрал hosted time-limited session signer
-  для owner-account-first beta и явно принял временный custodial-риск.
-  Реализованы `phase2_session_signers` schema v6, Fernet vault с отдельным
-  master key, on-chain TTL/revoke и balance-cap gate. Приватный session key не
-  принимается сообщением Telegram: он генерируется внутри Helsinki и хранится
-  только как шифротекст. Мультиюзерный rollout ещё закрыт.
-- [ ] **B2. `/wallet` онбординг в боте.** Инструкция юзеру — точный флоу,
-  подтверждённый живым UI (см. S1 / `PAID_PHASE.md` §Onboarding): (1) Settings
-  → Builders → Create Builder Profile (любое имя); (2) API keys → Create New →
-  пройти модалку «Enable Trading» (Deploy Wallet → Enable Trading-подпись →
-  Approve Tokens, 3 разовые подписи своим кошельком); (3) скопировать
-  **apiKey / secret / passphrase** (точные имена полей подтверждены живой
-  модалкой «View API Details», 2026-07-08) — вставить в бота; (4) рекомендовать
-  включить Settings → Trading → **Auto-redeem wins** (одноразовый тумблер,
-  дальше выигрыши редимятся автоматически без бота). Юзер вводит ТОЛЬКО эти 3
-  поля — `funder`-адрес (если SDK его вообще требует) бот добывает сам, не
-  спрашивая юзера (см. S2). Валидация: тестовый L2-запрос
-  (`GET /balance-allowance`, API_DETAILS §6). Сообщение-ликбез: приватный ключ
-  юзера НИКОГДА не вводится в бота — только то, что получено после модалки
+Run small, disposable scripts and checks before building the main system.
+Each addresses an assumption that could invalidate the design. **Developers
+own these checks** and resolve them through code and tests while building
+the quoter. The owner only makes the Stage 0 decisions.
+
+- [ ] **S1 (CRITICAL, REOPENED 2026-07-16). Order signing.** The UI check on
+  2026-07-08 only proved L2/Builder credential creation. Signing new orders
+  without a signer remains unsupported. The current official
+  `py-clob-client-v2` requires a signer both for L2 client initialization and
+  `create_order`. Deposit Wallet docs require an owner or session signer.
+  Next, verify owner-only `auth` → minimal `live` post-only + cancel, then
+  run a separate session signer spike checking scope and revocation. The
+  following **incorrect historical reasoning** remains for audit purposes only.
+  We completed onboarding on a fresh test account
+  (Settings → Builders → Create Builder Profile → “Enable Trading” dialog).
+  The dialog explicitly shows **three one-time steps**, each with its own
+  wallet signature. **Deploy Wallet** deploys the wallet → **Enable Trading** — “**Sign
+  a message to generate your API keys**” (one signature generating
+  L2 key/secret/passphrase) → **Approve Tokens** (WALLET batch approval for
+  ALL markets at once because ERC-1155
+  `setApprovalForAll` covers the shared CTF contract). Users perform all three
+  in their own wallets. No key reaches our server. Only then does the button
+  for obtaining key/secret/passphrase become available. We took this to confirm
+  Option B, assuming the SDK example with `key=PRIVATE_KEY` applied only to
+  the “Enable Trading” key derivation step and was unnecessary for subsequent
+  order placement. See `PAID_PHASE.md` §“Onboarding —
+  confirmed live”. We did not need to contact the developers.
+- [ ] **S2 (developer spike). Is a `funder` address necessary?**
+  On 2026-07-08 the owner confirmed users have **one** Polymarket balance
+  funded directly (Deposit → Card/crypto, instant). Users see one account
+  without having to manage three addresses. The technical question is whether
+  `py-clob-client-v2` needs explicit `funder=deposit_wallet` or **derives it** from
+  API keys or the linked account. Initialize `ClobClient` with `ApiCreds` only
+  (no explicit funder) and try `create_and_post_order`. If a funder is
+  required, obtain it from `GET /balance-allowance` or the associated account
+  address without asking users, who see a single balance. No owner action
+  is required.
+- [ ] **S3. REST heartbeat interval.** PAID_PHASE §Heartbeat gives ~5 seconds
+  as a safe upper bound pending confirmation. Verify the actual window with
+  `POST /heartbeats` (place an order, stop sending, measure time to cancellation).
+- [ ] **S4. `oas` on target markets.** Read `GET /clob-markets/{condition_id}` →
+  `oas` (minimum order age) and `itode` (taker delay) (API_DETAILS §3,
+  api-facts §oas). Collect real values for daily Up/Down markets.
+
+## Stage B — Foundations (~1 week, alongside Stage A)
+
+- [ ] **B1. Secret storage.** Credentials table with Fernet encryption and key in
+  the droplet's `.env` (PLAN §9, encrypted and never logged). Never include
+  credentials in logs, scan_log or backups.
+
+  **2026-07-18 update** — the owner selected a hosted time-limited session signer
+  for a beta starting with the owner's account and explicitly accepted temporary custody.
+  Implemented `phase2_session_signers` schema v6, a Fernet vault with a separate
+  master key, on-chain TTL/revocation and a balance cap. Generate the private
+  session key inside Helsinki and store only ciphertext. Never accept the key
+  in Telegram messages. Multi-user rollout remains closed.
+- [ ] **B2. `/wallet` bot onboarding.** Give users the exact flow verified in
+  the live UI (S1 and `PAID_PHASE.md` §Onboarding). (1) Settings
+  → Builders → Create Builder Profile (any name). (2) API keys → Create New →
+  complete “Enable Trading” (Deploy Wallet → Enable Trading signature →
+  Approve Tokens, three one-time wallet signatures). (3) Copy
+  **apiKey / secret / passphrase** (exact field names verified in the live
+  “View API Details” dialog on 2026-07-08) into the bot. (4) Recommend
+  enabling Settings → Trading → **Auto-redeem wins** (one-time toggle,
+  then wins redeem automatically without the bot). Users enter ONLY those three
+  fields. The bot obtains the `funder` address if the SDK requires it, without
+  asking users (S2). Validate with a test L2 request
+  (`GET /balance-allowance`, API_DETAILS §6). Explain that users must NEVER
+  enter their private keys into the bot. Only enter the dialog's output
   (PAID_PHASE §Key model).
-  **Два подтверждённых UX-требования (модалка View API Details):**
-  (1) secret/passphrase показываются ОДИН раз («you won't be able to see them
-  again») → в инструкции явно «скопируй все 3 сразу»; потерял → Create New.
-  (2) Polymarket может отключить ключ при утечке (у ключа есть `Status`) →
-  бот должен ловить auth-отказ, снимать ордера юзера, ставить на паузу и
-  уведомлять (см. E5), а не спамить ошибками.
-- [ ] **B3. PostgreSQL.** Отдельный контейнер в compose (PLAN §5: SQLite →
-  Postgres для Фазы 2). Таблицы: users-creds, orders, fills, positions,
-  quoter_log. SQLite детектора не трогаем (или мигрируем позже отдельно).
-- [ ] **B4. Каркас quoter-процесса.** Отдельный сервис в docker-compose
-  (PLAN §4G: «api + bot + scanner + quoter + postgres»), свой healthcheck по
-  тому же паттерну heartbeat-файла, что у Фазы 1 (DEPLOY.md §5).
+  **Two confirmed UX requirements from View API Details**
+  (1) The secret/passphrase appear ONCE (“you won't be able to see them
+  again”). Tell users to copy all three immediately. If lost, use Create New.
+  (2) Polymarket can disable a compromised key (see `Status`).
+  On authentication failure, cancel the user's orders, pause and notify
+  the user (E5). Avoid repeated error messages.
+- [ ] **B3. PostgreSQL.** Separate Compose container (PLAN §5, SQLite →
+  Postgres for Phase 2). Tables include users-creds, orders, fills, positions,
+  quoter_log. Leave detector SQLite intact or migrate separately later.
+- [ ] **B4. Quoter process scaffold.** Separate service in docker-compose
+  (PLAN §4G, “api + bot + scanner + quoter + postgres”) with its own health
+  check following the Phase 1 heartbeat file pattern (DEPLOY.md §5).
 
-## Stage C — Paper-trading Quoter (~1.5–2.5 недели; ноль капитала)
+## Stage C — Paper-trading quoter (~1.5–2.5 weeks, zero capital)
 
-FEASIBILITY §Путь п.1: вся логика против живого стакана БЕЗ реальных ордеров.
+FEASIBILITY, Recommended path, step 1. Run all logic against the live book without real orders.
 
-- [x] **C1. WS Market-channel клиент.** URL/subscribe из API_DETAILS §1:
-  `wss://ws-subscriptions-clob.polymarket.com/ws/market`, подписка по
-  `assets_ids`, **`custom_feature_enabled: true`** (иначе не будет
-  `market_resolved`!). PING каждые 10с. Reconnect с ресабскрайбом.
-- [ ] **C2. Adjusted midpoint.** Скоринг идёт от **size-cutoff-adjusted
-  midpoint**, не от raw mid (API_DETAILS §4). Реализация: игнор dust-уровней
-  ниже size-cutoff при расчёте mid (PLAN §7 псевдокод). Точный cutoff — снять
-  на живом стакане (мини-SPIKE внутри C2).
-- [ ] **C3. Логика котирования.** Двусторонние GTC внутри `max_spread`;
-  `target_spread` = главный рычаг (PLAN §7). Правила из доков:
-  - тише = квадратично больше очков (S(v,s) = ((v−s)/v)²·b);
-  - mid в [0.10, 0.90] — одна сторона скорит на 1/3; вне — двусторонность
-    ОБЯЗАТЕЛЬНА (API_DETAILS §4);
-  - **не дёргать ордера** — `b`-множитель растёт с возрастом, `oas` сбрасывается
-    при переставлении (PAID_PHASE §oas: «reposition только если спред вышел за
-    max_spread»).
-- [ ] **C3a. Обработка исполнения (fill) — ЯДРОВОЕ, не опция.** Когда одну
-  сторону выкупают, её resting-размер падает ниже `min_size` → эта сторона
-  перестаёт скорить (в [0.10,0.90] остаток скорит на 1/3; на экстремумах
-  односторонний = 0), и у тебя появляется **позиция** (инвентарь). Бот должен:
-  1. **Восстановить двусторонность** — переставить съеденную сторону обратно на
-     ≥`min_size`. Элегантно: если выкупили bid (ты купил Yes) — выставляемый ask
-     на продажу этих же шер одновременно возвращает двусторонность И разгружает
-     инвентарь (естественный MM-цикл).
-  2. **Учесть 2 подвоха** (почему нельзя тупо переставляться): (а) новый ордер
-     сбрасывает `oas` → окно без скоринга, пока не проживёт oas; (б) fill часто
-     = сигнал adverse move (информированный поток) → иногда правильнее уйти
-     (pull-on-signal, **E3a** — счётчик собственных fill'ов, ниже), а не
-     переставляться под серию выкупов.
-  Точные пороги («переставить vs уйти», насколько смещать) — НЕ угадываем,
-  настраиваем на данных paper-прогона (C5) + risk manager (E2/E3a). В paper-режиме
-  просто моделируем: fill → как бы отреагировали → лог. Источник fill-событий —
-  User-channel (D6), в paper — симуляция по стакану.
-- [ ] **C4. Paper-исполнение.** Логировать would-be ордера в quoter_log;
-  симулировать скоринг по формуле §4; сверять с живым `GET /order-scoring`
-  логикой (критерии: live + min_size + в спреде + прожил oas).
-- [ ] **C5. Метрика выхода.** Неделя paper-прогона: сколько бы заскорили,
-  какой est-payout vs детекторский прогноз. Гейт на Stage D.
+- [x] **C1. WS Market channel client.** URL and subscription from API_DETAILS §1.
+  `wss://ws-subscriptions-clob.polymarket.com/ws/market`, subscribe by
+  `assets_ids` with **`custom_feature_enabled: true`** to receive
+  `market_resolved`. PING every 10 seconds. Resubscribe on reconnect.
+- [ ] **C2. Adjusted midpoint.** Scoring uses the **size-cutoff-adjusted
+  midpoint** (API_DETAILS §4). Ignore dust levels below the size cutoff
+  when calculating mid (PLAN §7 pseudocode). Determine the exact cutoff
+  from the live book in a small C2 spike.
+- [ ] **C3. Quoting logic.** Two-sided GTC within `max_spread`.
+  `target_spread` is the primary lever (PLAN §7). Documented rules
+  - Tighter quotes earn quadratically more points (S(v,s) = ((v−s)/v)²·b).
+  - At mid in [0.10, 0.90], one side scores one third. Outside this range
+    two-sided liquidity is REQUIRED (API_DETAILS §4).
+  - **Avoid order churn.** The `b` multiplier increases with age and `oas`
+    resets on replacement (PAID_PHASE §oas, reposition only if spread exceeds
+    max_spread).
+- [ ] **C3a. Fill handling is essential.** When a fill reduces resting size
+  below `min_size` on one side, that side stops scoring. In [0.10,0.90]
+  the remaining side earns one third, and at extremes it earns zero.
+  You also acquire a **position** (inventory). The bot must
+  1. **Restore two-sided quotes** by replenishing the filled side to
+     ≥`min_size`. If your bid fills (you buy Yes), placing an ask to sell
+     those same shares can restore two-sided liquidity and reduce inventory
+     in one natural market-making cycle.
+  2. **Account for two pitfalls.** (a) A new order resets `oas` and earns
+     nothing until it reaches that age. (b) A fill often signals an adverse
+     move (informed flow). Sometimes it is better to withdraw
+     (pull on signal, **E3a** own-fill counter below) than keep replacing
+     orders into a series of fills.
+  Calibrate withdrawal, replacement and shift thresholds using paper data
+  (C5) and the risk manager (E2/E3a). In paper mode simulate each fill,
+  model the response and log it. Live fills come from the User channel
+  (D6). Paper fills are simulated from the order book.
+- [ ] **C4. Paper execution.** Record hypothetical orders in quoter_log,
+  simulate scoring with the §4 formula and compare with live `GET /order-scoring`
+  logic (live + min_size + within spread + survived oas).
+- [ ] **C5. Exit metric.** Run for a week and compare hypothetical scores and
+  estimated payouts against detector forecasts before entering Stage D.
 
-## Stage D — Live minimal: один рынок, копейки (~1–1.5 недели)
+## Stage D — Minimal live trading on one market with small amounts (~1–1.5 weeks)
 
-FEASIBILITY §Путь п.2: цель — проверить механику на реальных деньгах, НЕ заработать.
+FEASIBILITY, Recommended path, step 2. Test the mechanics with real funds. Profit is outside the scope of this test.
 
-Owner-only параметры первого LP-теста (2026-07-16): непосредственно перед
-запуском выбрать актуальный top-rated рынок среди `min_size = 20`, после risk
-gates; максимум 20 shares на ордер, один рынок. При цене около 0.50 один ордер
-стоит ~$10, двухсторонняя пара — ~$20, поэтому старый spike-cap $5 был
-неквалифицирующим и заменён на жёсткий cap $20 рабочего капитала.
-Выбранный Apple market входит в `negRisk=true` event: live-spike обязан получить
-явный `--neg-risk`, повторно прочитать metadata по token ID и fail-closed
-остановиться при несовпадении; `PartialCreateOrderOptions(neg_risk=True)`
-передаётся в order builder явно.
-Перед любым live-order spike также fail-closed проверяет официальный
-`GET https://polymarket.com/api/geoblock`: продолжение разрешено только при
-явном `blocked=false`. Phase 1 detector может работать в любом регионе, но
-signer/order executor должен исполняться из разрешённой юрисдикции владельца.
-Owner-only mechanical spike (2026-07-16, Finland): CLOB принял post-only BUY
-`20 @ 0.53`; fill не было, баланс остался 26 pUSD. Первый cancel выявил SDK V2
-контракт `cancel_order(OrderPayload(orderID=...))` вместо строки; аварийный
-`cancel_all()` оставил 0 открытых ордеров, после чего wrapper и regression-test
-были исправлены. Любой live-run сохраняет `cancel_all()` как последний fallback.
-Повторный typed-cancel прошёл штатно. Затем двухсторонний scoring-spike выставил
-post-only BUY YES `20 @ 0.53` и BUY NO `20 @ 0.46` (всего $19.80), поддерживал
-heartbeat каждые 5 секунд и после 40 секунд получил `scoring=true` для обеих
-заявок. Fill не было; batch-cancel оставил 0 открытых ордеров и 26 pUSD.
+First owner-only LP test parameters (2026-07-16). Immediately before launch,
+select the highest-rated eligible `min_size = 20` market after risk checks.
+Limit each order to 20 shares on one market. Near 0.50, one order costs
+~$10 and a two-sided pair ~$20. The old $5 spike cap could not qualify
+and was replaced by a hard $20 working capital cap.
+The selected Apple market belongs to a `negRisk=true` event. Require
+explicit `--neg-risk`, reread metadata by token ID and stop on any
+mismatch. Pass `PartialCreateOrderOptions(neg_risk=True)`
+explicitly to the order builder.
+Before any live order, the spike checks the official
+`GET https://polymarket.com/api/geoblock` endpoint and proceeds only with
+explicit `blocked=false`. The Phase 1 detector can run in any region.
+The signer/order executor must run in a permitted jurisdiction for the owner.
+Owner-only mechanical spike (2026-07-16, Finland). CLOB accepted a post-only BUY
+`20 @ 0.53`. No fill, balance unchanged at 26 pUSD. First cancel revealed SDK V2
+requires `cancel_order(OrderPayload(orderID=...))` instead of a string. Emergency
+`cancel_all()` left 0 open orders. We fixed the wrapper and regression test.
+Every live spike retains `cancel_all()` as a last resort.
+Typed cancellation succeeded on retry. The two-sided scoring spike then placed
+post-only BUY YES `20 @ 0.53` and BUY NO `20 @ 0.46` ($19.80 total), sent
+heartbeats every 5 seconds and observed `scoring=true` for both orders after
+40 seconds. No fills. Batch cancellation left 0 open orders and 26 pUSD.
 
-- [ ] **D1. Order-клиент.** `create_and_post_order` c GTC + **`postOnly:true`**
-  (гарантия maker; API_DETAILS §3) + `builder_code` (bytes32, нативное поле V2 —
-  ВСЕГДА; PAID_PHASE §Placing). Тик-сетка: `get_tick_size(token_id)` перед
-  постановкой; выравнивание цены к тику.
-- [ ] **D2. Dual heartbeat.** ДВА механизма (PAID_PHASE §Heartbeat, API_DETAILS
-  §5): WS `PING` 10s (сокет) + REST `POST /heartbeats` (ордера; период из S3).
-  Отдельные высокоприоритетные задачи, изолированные от тяжёлой работы.
-- [ ] **D3. Таксономия ошибок.** Ровно по API_DETAILS §5: transient
-  (429 backoff; **425 = рестарт движка** retry 1s→30s; 503 cancel-only /
+- [ ] **D1. Order client.** `create_and_post_order` with GTC + **`postOnly:true`**
+  (maker guarantee, API_DETAILS §3) + `builder_code` (bytes32, native V2 field,
+  ALWAYS included, PAID_PHASE §Placing). Call `get_tick_size(token_id)` before
+  placement and align prices to the tick grid.
+- [ ] **D2. Dual heartbeat.** TWO mechanisms (PAID_PHASE §Heartbeat, API_DETAILS
+  §5). WS `PING` every 10s for the socket and REST `POST /heartbeats` for orders at the S3 interval.
+  Use separate high-priority tasks isolated from heavy work.
+- [ ] **D3. Error taxonomy.** Follow API_DETAILS §5. Transient errors
+  (429 backoff, **425 = engine restart** retry 1s→30s, 503 cancel-only /
   post-only) vs terminal (crosses book → reprice; tick rule → round; size min →
-  raise; balance/allowance → sync). **После рестарта — 2 мин post-only режима**:
-  re-post только с postOnly:true.
-- [ ] **D4. `tick_size_change` обработчик.** Крест 0.04/0.96 → биржа отклоняет
-  старые ордера → cancel_market_orders + refetch tick + re-post (PAID_PHASE
+  raise, balance/allowance → sync). **Two minutes of post-only mode after restart**.
+  Repost only with postOnly:true.
+- [ ] **D4. `tick_size_change` handler.** On crossing 0.04/0.96 the exchange rejects
+  old orders. Call cancel_market_orders, refetch the tick and repost (PAID_PHASE
   §tick_size_change).
-- [ ] **D5. `market_resolved` обработчик.** Немедленно cancel все resting-ордера
-  рынка (PAID_PHASE §Resolution). Redeem НЕ делаем — юзер сам (Вариант Б).
-- [ ] **D6. User-channel WS.** Подписка по condition_id с L2 auth (API_DETAILS
-  §1); события `order`/`trade` (статусы MATCHED→MINED→CONFIRMED/FAILED — только
-  CONFIRMED/FAILED терминальны) → учёт fills/позиций в Postgres.
-- [ ] **D7. Kill-switch `/panic`.** `cancel_all()` + стоп цикла (PLAN §6).
-  Плюс автостоп при недоступности heartbeat (если сами не можем слать — выходим).
-- [ ] **D8. Прогон 24ч на 1 рынке**, min_size, замер: rewards получено vs
-  потери на fills vs комиссии. Гейт на Stage E/масштаб. Выбор рынка: FEASIBILITY
-  предлагает daily Up/Down (Reward=1 = копейки на кону) как дешёвую ПЕСОЧНИЦУ
-  для проверки механики — но владелец верно отметил, что Up/Down волатильны
-  (adverse selection), поэтому это НЕ фарм-стратегия, а только тест; допустим и
-  другой спокойный low-competition рынок с малым пулом — критерий «терять почти
-  нечего», не «Up/Down обязательно».
+- [ ] **D5. `market_resolved` handler.** Immediately cancel all resting orders
+  for the market (PAID_PHASE §Resolution). Users redeem manually (Option B).
+- [ ] **D6. User-channel WS.** Subscribe by condition_id with L2 auth (API_DETAILS
+  §1). Use `order`/`trade` events (MATCHED→MINED→CONFIRMED/FAILED, only
+  CONFIRMED/FAILED are terminal) to track fills and positions in Postgres.
+- [ ] **D7. `/panic` kill switch.** Call `cancel_all()` and stop the loop (PLAN §6).
+  Stop automatically if heartbeats cannot be sent.
+- [ ] **D8. Run one market for 24 hours** at min_size. Measure actual rewards,
+  fill losses and fees before Stage E or scaling. FEASIBILITY suggests daily
+  Up/Down (Reward=1, pennies at stake) as a low-cost sandbox for testing.
+  As the owner noted, Up/Down markets are volatile (adverse selection),
+  so this is strictly a mechanics test. Another quiet, low-competition market
+  with a small pool is acceptable. Choose a market with very little to lose.
+  Up/Down is optional.
 
-## Stage E — Risk Manager (до любого масштабирования!)
+## Stage E — Risk Manager (before any scaling)
 
-FEASIBILITY §Путь п.3: «без него adverse selection незаметно съест банк».
+FEASIBILITY, Recommended path, step 3 warns that adverse selection can quietly drain capital without it.
 
-- [ ] **E1. Лимиты.** Из Stage 0: max капитал/рынок, max суммарная экспозиция.
-  Проверка перед каждой постановкой (maxOrderSize = balance − резерв открытых;
+- [ ] **E1. Limits.** Apply Stage 0 caps on capital per market and total exposure.
+  Check before each placement (maxOrderSize = balance − open order reserves,
   API_DETAILS §3).
-- [ ] **E2. Inventory rebalance.** Перекос YES/NO → смещение котировок, чтобы
-  выкупали обратно (PLAN §4B). Данные: Data API `GET /positions` + User-channel.
-- [ ] **E3. Pull-on-signal.** Всплеск объёма / крупный ордер в книге → снять
-  котировки превентивно (PLAN §4B: «реагировать на конкретный тейк невозможно —
-  матчинг атомарный, уходить заранее»).
-- [ ] **E3a. Cooldown по счётчику собственных fill'ов (решение владельца,
-  2026-07-11).** E3 реагирует на сигнал В КНИГЕ (у других), но можно словить
-  однобокую позицию и без внешнего сигнала — просто съедая бид кусками
-  подряд, без единого встречного fill'а на аске (классический сценарий: съели
-  → C3a тут же переставил на `min_size` → снова съели → снова переставил →
-  ×5–10, инвентарь только растёт). Это отдельный триггер, реагирующий на
-  ИСТОРИЮ СВОИХ ЖЕ fill'ов, а не на книгу:
-  - Бот держит по каждому рынку счётчик `same_side_fill_streak` — сколько раз
-    подряд съели одну сторону (напр. bid) без единого fill'а на противоположной
-    (ask) между ними. Любой fill на противной стороне сбрасывает счётчик в 0.
-  - **Порог (владелец): `streak ≥ 3` за скользящее окно `10 мин`** → триггер.
-  - **Реакция при триггере:** НЕ переставлять съеденную сторону снова сразу
-    (в отличие от обычного C3a-цикла) — полностью снять котировки с этого
-    рынка на **cooldown `15–30 мин`** (owner: точное значение внутри диапазона
-    — тюнить на paper-прогоне C5, как и остальные пороги risk manager'а), затем
-    вернуться и переоценить рынок с нуля (заново снять competition/mid — за
-    cooldown ситуация может измениться).
-  - Счётчик и cooldown — **per market**, не глобально: серия выкупов на одном
-    рынке не должна тормозить квотер на остальных.
-  - Источник событий — тот же fill-стрим что и в C3a (User-channel WS, в
-    paper-режиме — симуляция по стакану); реализуется в одном месте с C3a.
-- [ ] **E4. Stop-loss / дневной лимит потерь** (порог из Stage 0) → авто-`/panic`.
-- [ ] **E5. Отказ/отключение ключа юзера.** Polymarket может отключить CLOB-ключ
-  (подтверждено модалкой: «if it leaks, may disable it», у ключа есть `Status`);
-  ключ может и протухнуть/быть отозван юзером. Бот должен ловить L2-auth-отказ
-  → снять ордера этого юзера (`cancel_all` его creds), пометить его квотер на
-  паузу, уведомить в Телеграм с инструкцией пере-ввести ключи через `/wallet`.
-  НЕ спамить ретраями на мёртвом ключе.
+- [ ] **E2. Inventory rebalancing.** On YES/NO imbalance, shift quotes to encourage
+  offsetting fills (PLAN §4B). Use Data API `GET /positions` and the User channel.
+- [ ] **E3. Pull on signal.** Withdraw quotes preemptively on a volume spike
+  or a large order in the book (PLAN §4B). Matching is atomic, so withdrawal
+  must precede an incoming taker order.
+- [ ] **E3a. Cooldown based on our own fill count (owner decision,
+  2026-07-11).** E3 responds to external book signals. One-sided exposure
+  can also grow without any external signal if bids keep filling in chunks
+  without an offsetting ask fill. The typical sequence is a fill, immediate
+  replenishment to `min_size` by C3a, another fill and another replacement,
+  repeated 5–10 times as inventory grows. This separate trigger monitors
+  OUR OWN fill history independently of the book.
+  - Track `same_side_fill_streak` per market. Count consecutive fills on
+    one side (e.g. bid) without any intervening fill on the opposite side
+    (ask). An opposite-side fill resets the counter to 0.
+  - **Owner threshold — `streak ≥ 3` within a rolling `10-minute` window.**
+  - **Response** — suspend immediate replenishment of the filled side
+    under C3a. Withdraw all quotes from this market for a
+    **`15–30 minute` cooldown** (owner range, calibrate the exact duration
+    in C5 paper trading alongside other risk thresholds). Then reassess
+    the market from scratch. Measure competition and mid again because
+    conditions may have changed during the cooldown.
+  - Counters and cooldowns apply **per market**. A streak in one market
+    must leave other markets running.
+  - Share C3a's implementation and fill stream (User-channel WS, or book
+    simulation in paper mode).
+- [ ] **E4. Stop-loss / daily loss cap** (Stage 0 threshold) → automatic `/panic`.
+- [ ] **E5. Rejected or disabled user key.** Polymarket may disable a leaked
+  CLOB key (confirmed in the dialog, see `Status`). Keys may also expire
+  or be revoked by users. Catch L2 authentication failures, cancel the
+  user's orders (`cancel_all` with their credentials), pause their quoter
+  and send Telegram instructions for replacing keys via `/wallet`.
+  Avoid repeated retries with a dead key.
 
-## Stage F — Дашборд заработка (после стабильного D+E)
+## Stage F — Earnings dashboard (after D+E stabilize)
 
-PLAN §6.1 — реализуется вместе с авто-фармом (решение владельца).
-- [ ] `/rewards` (история), `/earnings` (live за день, по рынкам + % пула),
-  `/pnl` (net = rewards − потери fills − fees), `/positions`.
-  Эндпоинты: `/rewards/user`, `/rewards/user/markets`, `/rewards/user/total`,
+PLAN §6.1 — ship with auto-farming (owner decision).
+- [ ] `/rewards` (history), `/earnings` (live daily totals by market + pool share),
+  `/pnl` (net = rewards − fill losses − fees), `/positions`.
+  Endpoints include `/rewards/user`, `/rewards/user/markets`, `/rewards/user/total`,
   `/rewards/user/percentages` (PAID_PHASE §Rewards endpoints; L2 auth).
-- [ ] **Монетизация/биллинг** — только когда авто-фарм стабилен (решение
-  владельца, PLAN §Фаза 1.5): Stars / крипта / Stripe — открытый вопрос §11.
+- [ ] **Monetization and billing** only once auto-farming is stable (owner
+  decision, PLAN §Phase 1.5). Stars / crypto / Stripe remains open (§11).
 
-## Stage G — Фаза 3: мультирынок + AI Advisor
+## Stage G — Phase 3 with multiple markets and AI Advisor
 
-- [ ] **G1. Мультирынок.** Аллокация капитала по рынкам (детектор уже ранжирует),
-  E-лимиты соблюдаются суммарно. Динамический пул рынков: `new_market` /
-  `market_resolved` события (API_DETAILS §1).
-- [ ] **G2. AI Advisor.** `/aikey` (шифрование как B1), `/advice`, `/fair` — по
-  готовому промпт-шаблону PLAN §5C (структурированный вывод `FAIR:`/`CONFIDENCE:`,
-  дисклеймер «мнение выбранной модели, ответственность на клиенте»).
-- [ ] **G3. Адаптивный target_spread** — по накопленной статистике quoter_log
-  (какой спред даёт лучший net с учётом fills).
+- [ ] **G1. Multiple markets.** Allocate capital across detector-ranked markets
+  and enforce Stage E limits in aggregate. Update the market pool with `new_market` /
+  `market_resolved` events (API_DETAILS §1).
+- [ ] **G2. AI Advisor.** `/aikey` (B1 encryption), `/advice`, `/fair` using
+  the PLAN §4C prompt template (structured `FAIR:`/`CONFIDENCE:` output
+  and a disclaimer that users are responsible for relying on their model's opinion).
+- [ ] **G3. Adaptive target_spread** based on accumulated quoter_log statistics
+  (which spread yields the best net result after fills).
 
 ---
 
-## Архитектура процессов (итоговая, PLAN §4G)
+## Target process architecture (PLAN §4G)
 
 ```
 docker-compose:
-  bot        — Телеграм-UI (Фаза 1 + /wallet, /farm, /panic, дашборды)
-  scanner    — детектор Фазы 1 (как есть, read-only)
-  quoter     — Stage C/D/E цикл: WS-каналы + постановка/отмена + risk manager
-  postgres   — creds (шифр.), orders, fills, positions, quoter_log
+  bot        — Telegram UI (Phase 1 + /wallet, /farm, /panic, dashboards)
+  scanner    — existing read-only Phase 1 detector
+  quoter     — Stage C/D/E loop with WS channels, placement/cancellation and risk manager
+  postgres   — encrypted credentials, orders, fills, positions, quoter_log
 ```
-- bot ↔ quoter: команды через Postgres (таблица заданий) или локальный API
-  (FastAPI по PLAN §5) — решить в B4 (простейшее, что работает: таблица).
-- Каждый сервис — свой heartbeat-файл + healthcheck (паттерн DEPLOY.md §5),
-  watchdog расширяется на оба.
+- bot ↔ quoter commands via a Postgres job table or local API
+  (FastAPI per PLAN §5). Decide in B4. A table is the simplest working solution.
+- Each service gets a heartbeat file and health check (DEPLOY.md §5).
+  Extend the watchdog to cover both.
 
-## Rate-limit бюджет (API_DETAILS §2 — мы глубоко под лимитами)
+## Rate limit budget (API_DETAILS §2, well below limits)
 
-| Наша нагрузка | Лимит |
+| Our load | Limit |
 |---|---|
-| Постановка/отмена: единицы в минуту на рынок (без агрессивного churn — §oas) | POST /order 5,000/10s |
-| /books батч детектора: 1–2 req/цикл | 500/10s |
-| Relayer НЕ используем в цикле (Вариант Б) | 25/мин — неважно |
+| A few placements/cancellations per minute per market (avoid churn, §oas) | POST /order 5,000/10s |
+| Detector /books batch, 1–2 requests per cycle | 500/10s |
+| No relayer in the loop (Option B) | 25/min, irrelevant |
 
-## Чего НЕ делаем (зафиксировано, чтобы не расползтись)
+## Explicit exclusions to prevent scope creep
 
-- НЕ трогаем приватные ключи, НЕ делаем auto-redeem/merge/split — юзер сам
-  (PAID_PHASE §Key model, §CTF — вне цикла фарма).
-- НЕ онбордим кошельки через SDK — юзер сам на polymarket.com (API_DETAILS §7:
-  сайт сам деплоит кошелёк и даёт approvals).
-- НЕ квотим Geopolitics (feesEnabled=false → нет LP-ревордов; PAID_PHASE §Fees).
-- НЕ квотим neg-risk рынки в ранних фазах (отдельный NEG_RISK_EXCHANGE контракт,
-  свой апрув-вопрос; вернёмся после стабильных Stage D/E — Stage G).
-- НЕ cancel-and-replace на каждый тик мидпойнта (сброс oas/b; §oas).
+- Leave private keys and redemption, merging and splitting to users
+  (PAID_PHASE §Key model, §CTF, outside the farming loop).
+- Users onboard wallets on polymarket.com without SDK onboarding (API_DETAILS §7,
+  the site deploys the wallet and grants approvals).
+- Skip Geopolitics (feesEnabled=false → no LP rewards, PAID_PHASE §Fees).
+- Skip neg-risk markets early (separate NEG_RISK_EXCHANGE contract and
+  approval concerns). Revisit in Stage G after Stages D/E stabilize.
+- Avoid cancel-and-replace on every midpoint tick (resets oas/b, §oas).
 
 ## Stage C implementation checkpoint (2026-07-16)
 
-`phase2/quoter.py` — первый owner-only paper-quoter. Он принципиально read-only:
-не читает signer/CLOB secrets и не имеет live-режима. Реализовано: один рынок,
-две BUY-стороны YES/NO, hard caps 20 shares / $20, сверка condition/token/outcome,
-двух источников reward metadata, `neg_risk`, tick/post-only и reward-zone gates;
-paper state machine `PLACE/HOLD/REPLACE`, сохранение возраста до `moas`, JSONL
-лог и heartbeat-файл. Midpoint пока является консервативной paper-аппроксимацией:
-лучшие dust-уровни меньше `rewards.min_size` игнорируются; точный внутренний
-size-cutoff Polymarket публично не раскрывает, поэтому перед live auto-reprice
-нужна эмпирическая сверка с `/order-scoring`.
+`phase2/quoter.py` is the first owner-only paper quoter. It is strictly read-only,
+never reads signer/CLOB secrets and has no live mode. It supports one market,
+two BUY sides (YES/NO), hard caps of 20 shares / $20, condition/token/outcome checks,
+two reward metadata sources, `neg_risk`, tick, post-only and reward-zone checks,
+a `PLACE/HOLD/REPLACE` paper state machine, age preservation until `moas`, JSONL
+logging and a heartbeat file. The midpoint is a conservative paper approximation.
+Ignore top dust levels smaller than `rewards.min_size`. Polymarket does not publish
+its exact internal size cutoff, so compare empirically against `/order-scoring`
+before enabling live automatic repricing.
 
-Живой трёхцикловый paper-run на Claude market дал ожидаемое
-`PLACE → HOLD → HOLD`, капитал $19.80 и `would_score=true` на 30-й секунде. Это
-закрывает каркас C3/C4, но не C1 (WS), C2 empirical cutoff и недельный gate C5.
+A three-cycle paper run on the live Claude market produced the expected
+`PLACE → HOLD → HOLD`, $19.80 in capital and `would_score=true` at 30 seconds.
+This covers the C3/C4 scaffold. C1 (WS), C2 empirical cutoff and the C5 week-long test remain.
 
-Запуск одного безопасного цикла:
+Run one safe cycle with
 
 ```powershell
 python -m phase2.quoter --condition-id <condition> `
   --yes-token-id <yes> --no-token-id <no> --cycles 1
 ```
 
-`--cycles 0` работает до SIGINT/SIGTERM; это всё ещё paper-only.
+`--cycles 0` runs until SIGINT/SIGTERM and remains paper-only.
 
-`phase2/market_ws.py` закрывает C1: публичная подписка на оба asset ID с
-`custom_feature_enabled:true`, отдельный текстовый `PING` каждые 10 секунд,
-PONG-timeout, reconnect 1→30s с автоматическим resubscribe, фильтрация чужих
-market/assets и поддержка batch snapshot. `tick_size_change` переводит paper
-state в `KILL_REPRICE`, `market_resolved` — в `KILL_RESOLVED`. Public stream не
-знает нашу позицию в очереди, поэтому fill-модель намеренно сообщает только
-`PULL_POSSIBLE_FILL`, когда trade/best ask достигает виртуального BUY; это
-stress-сигнал, не утверждение о реальном fill. Подтверждение реальных fill позже
-идёт только из authenticated User channel (D6).
+`phase2/market_ws.py` completes C1 with a public subscription to both asset IDs,
+`custom_feature_enabled:true`, a separate text `PING` every 10 seconds,
+PONG timeout, reconnect with 1→30s backoff and automatic resubscription, filtering
+of unrelated markets/assets and batch snapshots. `tick_size_change` moves paper
+state to `KILL_REPRICE` and `market_resolved` to `KILL_RESOLVED`. The public stream
+cannot see our queue position, so the fill model reports only
+`PULL_POSSIBLE_FILL` when a trade or best ask reaches the virtual BUY. This
+signals potential stress. Only the authenticated User channel (D6) will
+confirm actual fills.
 
-Read-only smoke на выбранном рынке: 12 секунд, 64 события, 2 PONG, 0 reconnect,
-0 possible fill, итог `HOLD`. Запуск:
+Read-only smoke test on the selected market ran 12 seconds with 64 events, 2 PONGs,
+0 reconnects, 0 possible fills and final state `HOLD`. Run with
 
 ```powershell
 python -m phase2.market_ws --condition-id <condition> `
   --yes-token-id <yes> --no-token-id <no> --seconds 30
 ```
 
-`phase2/user_ws.py` — read-only фундамент D6 для authenticated User channel. Модуль
-подписывается по `condition_id` с L2 credentials, принимает `order` и `trade`, ведёт
-локальное состояние ордеров и меняет inventory только после терминального статуса
-`CONFIRMED`. Повторный `CONFIRMED` идемпотентен, `FAILED` не меняет inventory,
-неатрибутированный maker fill закрывается fail-closed. Partial fill немедленно даёт
-сигнал снять остаток ордера. Risk state ограничивает абсолютную позицию 20 shares и
-net cost $20; три fill подряд в одном направлении за 10 минут включают kill/cooldown
-на 15 минут. После kill последующие обычные события не могут вернуть состояние в
+`phase2/user_ws.py` provides the read-only D6 foundation for the authenticated User channel.
+It subscribes by `condition_id` with L2 credentials, receives `order` and `trade` events,
+tracks local order state and updates inventory only on terminal
+`CONFIRMED`. Repeated `CONFIRMED` is idempotent. `FAILED` leaves inventory unchanged.
+An unattributed maker fill stops processing. A partial fill immediately signals
+withdrawal of the remaining order. Risk limits cap absolute position at 20 shares
+and net cost at $20. Three same-direction fills in 10 minutes trigger a kill and a
+15-minute cooldown. After a kill, subsequent normal events cannot restore
 `HOLD`.
 
-Клиент отправляет текстовый `PING` каждые 10 секунд, контролирует PONG, переподключается
-с backoff 1→30 секунд и повторно подписывается. Логи редактированы: API key, secret и
-passphrase не выводятся. Read-only auth smoke из Финляндии: 12 секунд, 2 PONG,
-0 reconnect, 0 fills, итог `HOLD`; ордера не создавались и средства не затрагивались.
+The client sends a text `PING` every 10 seconds, monitors PONG, reconnects
+with 1→30 second backoff and resubscribes. Logs redact the API key, secret and
+passphrase. A read-only auth smoke test from Finland ran 12 seconds with 2 PONGs,
+0 reconnects, 0 fills and final `HOLD`. No orders were created or funds touched.
 
 ```powershell
 python -m phase2.user_ws --condition-id <condition> --seconds 30
 ```
 
-`phase2/reconcile.py` добавляет fail-closed REST gate при старте и после каждого
-reconnect. Пока WS уже подписан и буферизует новые события, gate читает все страницы
-`GET /data/orders` и `GET /data/trades` по condition ID, а также текущие позиции
-Deposit Wallet через Data API `GET /positions`. Позиции становятся авторитетным
-inventory baseline; подтверждённые trade ID помечаются обработанными, поэтому
-последующий WS-дубликат не удваивает inventory. Любой resting order, незавершённый
-trade, выход ответа за market scope, конфликтующий duplicate ID или malformed ответ
-останавливает процесс. Это намеренно строже будущего рабочего режима: неизвестный
-resting order нельзя автоматически считать нашим.
+`phase2/reconcile.py` adds a fail-closed REST check at startup and after every
+reconnect. While WS is subscribed and buffering incoming events, it reads all pages
+of `GET /data/orders` and `GET /data/trades` by condition ID and current
+Deposit Wallet positions via Data API `GET /positions`. Positions become the authoritative
+inventory baseline. Mark confirmed trade IDs as processed to prevent later WS
+duplicates from inflating inventory. Any resting order, pending trade, out-of-scope
+response, conflicting duplicate ID or malformed response stops the process.
+This is deliberately stricter than future normal operation because ownership
+of an unknown resting order cannot be assumed.
 
-Живой read-only reconciliation smoke из Финляндии: `0 orders / 0 trades / 0 positions`,
-затем 2 PONG User WS, 0 reconnect, итог `HOLD`; POST/DELETE не выполнялись.
+Live read-only reconciliation smoke test from Finland returned `0 orders / 0 trades / 0 positions`,
+then 2 User WS PONGs, 0 reconnects and final `HOLD`. No POST/DELETE requests.
 
-Один REST gate ещё не закрывает D6 целиком: нужен durable реестр и согласованный цикл
-cancel → settlement → stable snapshots перед автоматическим resume. До полного цикла
-любой неоднозначный reconnect остаётся kill, а не resume.
+D6 still requires a durable registry and a coordinated cancel → settlement →
+stable snapshots sequence before automatic resumption. Until the full cycle
+is ready, kill on any ambiguous reconnect.
 
 ### Durable state checkpoint (2026-07-16)
 
-`phase2/store.py` реализует отдельное SQL-хранилище Phase 2 через SQLAlchemy Core;
-SQLite и таблицы Free-бота не меняются. Production dialect — PostgreSQL через Psycopg
-3. Таблицы: `phase2_orders`, `phase2_trades`, `phase2_fills`, `phase2_positions`,
-`phase2_reconciliation_runs`, `phase2_checkpoints` и версия схемы. Денежные, price и
-size-поля хранятся как `NUMERIC(38,18)`, не float. Credentials намеренно отсутствуют:
-owner-only signer остаётся во внешнем защищённом env; мультиюзерное шифрование B1/B2
-не разрешено этой итерацией.
+`phase2/store.py` implements separate Phase 2 SQL storage via SQLAlchemy Core.
+Free bot SQLite and tables remain unchanged. Production uses PostgreSQL via Psycopg
+3. Tables include `phase2_orders`, `phase2_trades`, `phase2_fills`, `phase2_positions`,
+`phase2_reconciliation_runs`, `phase2_checkpoints` and schema version. Store money,
+prices and sizes as `NUMERIC(38,18)` without floating point. Credentials are excluded.
+The owner-only signer remains in a protected external environment. Multi-user B1/B2
+encryption falls outside this iteration's authorization.
 
-User WS сначала восстанавливает известные order ID, applied trade ID, позиции и
-активный fill-streak cooldown из БД. Каждый `order`/`trade` записывается одной
-транзакцией; ошибка записи → `KILL_PERSISTENCE_FAILED`. Reconciliation также
-транзакционно заменяет позиции и пишет checkpoint. `safe_resume=true` появляется
-только после двух подряд одинаковых safety-critical snapshots; market-value/PnL поля
-в fingerprint не входят, а order size/status, trade lifecycle и inventory входят.
-Изменение второго snapshot сбрасывает стабильность и даёт
+User WS first restores known order IDs, applied trade IDs, positions and
+active fill-streak cooldown from the database. Write each `order`/`trade` in one
+transaction. A write failure triggers `KILL_PERSISTENCE_FAILED`. Reconciliation
+also replaces positions and writes a checkpoint transactionally. `safe_resume=true`
+requires two consecutive identical safety-critical snapshots. The fingerprint
+includes order size/status, trade lifecycle and inventory and excludes market value/PnL.
+A change in the second snapshot resets stability and produces
 `KILL_RECONCILIATION_UNSTABLE`.
 
-CLI теперь требует `PHASE2_DATABASE_URL`; для production ожидается URL вида
-`postgresql+psycopg://...`. Локальный read-only durable smoke на изолированной SQLite
-БД: два одинаковых чистых snapshot, `stable_count=2`, `safe_resume=true`, затем User
-WS `HOLD`; торговых запросов не было. Это закрывает durable foundation B3/D6, но не
-сам Postgres service/deploy B3 и не автоматический cancel/settlement/resume D7.
-SQL schema отдельно проверена на настоящем временном PostgreSQL 16 на droplet: 7
-таблиц, первый checkpoint `safe_resume=false`, второй идентичный — `true`; контейнер
-работал без опубликованного порта и был удалён вместе с временной Docker network после
-smoke. Production Free-бот к этой БД не подключался.
+The CLI now requires `PHASE2_DATABASE_URL`. Production expects a URL such as
+`postgresql+psycopg://...`. A local read-only durability test on isolated SQLite
+produced two identical clean snapshots, `stable_count=2`, `safe_resume=true`, then User
+WS `HOLD` with no trading requests. This completes the B3/D6 durability foundation.
+B3 Postgres service/deployment and D7 automatic cancel/settlement/resume remain.
+The SQL schema also passed a test on temporary PostgreSQL 16 on the droplet. Seven
+tables, first checkpoint `safe_resume=false` and second identical checkpoint `true`.
+The container ran without a published port. We removed it and its temporary Docker
+network after testing. The production Free bot never connected to this database.
 
 ### Controlled recovery checkpoint (2026-07-16)
 
-`phase2/recovery.py` реализует pause → classify → cancel → settlement → stable resume.
-Автоматически отменяются только order ID, уже известные durable registry; любой
-неизвестный resting order даёт `KILL_RECOVERY_UNKNOWN_ORDERS` и не затрагивается.
-Известные ID отменяются `DELETE /orders` батчами ≤1000, но ответ `canceled` не считается
-истиной сам по себе: controller повторно читает REST до исчезновения orders. Pending
-trade удерживает `RECOVERY_WAIT_SETTLEMENT`; partial/неуспешная отмена повторяется из
-следующего snapshot; общий timeout даёт `KILL_RECOVERY_TIMEOUT`.
+`phase2/recovery.py` implements pause → classify → cancel → settlement → stable resume.
+Only order IDs recorded in the durable registry qualify for automatic cancellation.
+Unknown resting orders trigger `KILL_RECOVERY_UNKNOWN_ORDERS` and remain untouched.
+Cancel known IDs via `DELETE /orders` in batches of ≤1000. Verify `canceled` responses
+by polling REST until the orders disappear. A pending trade keeps the controller in
+`RECOVERY_WAIT_SETTLEMENT`. Retry partial or failed cancellations from the next
+snapshot. The overall timeout triggers `KILL_RECOVERY_TIMEOUT`.
 
-Даже persisted `safe_resume=true` не сокращает гейт: нужны два одинаковых чистых
-snapshot именно в текущем запуске. Любая существующая позиция пока даёт
-`PULL_RECONCILED_POSITION`, а не автоматический resume — inventory rebalance Stage E
-ещё не реализован. Реальный cancel дополнительно закрыт точной env-фразой
-`PHASE2_RECOVERY_CANCEL_CONFIRMATION=I_ACCEPT_ORDER_CANCELLATION`; без неё найденный
-известный order даёт `KILL_RECOVERY_CANCEL_REQUIRED`.
+Even persisted `safe_resume=true` requires two identical clean snapshots
+in the current run. Any existing position currently triggers
+`PULL_RECONCILED_POSITION` and blocks automatic resumption until Stage E
+inventory rebalancing is implemented. Real cancellation requires the exact setting
+`PHASE2_RECOVERY_CANCEL_CONFIRMATION=I_ACCEPT_ORDER_CANCELLATION`. Without it,
+a known order triggers `KILL_RECOVERY_CANCEL_REQUIRED`.
 
-Живой clean-account smoke из Финляндии: 2 snapshot, `safe_resume=true`, User WS
-`HOLD`, `cancel_attempts=0`. Затем выполнен owner-only live batch-cancel smoke на
-активном NVIDIA negRisk reward market (`min_size=20`, competition=0): один post-only
-BUY YES `20 @ 0.02` (максимальный notional $0.40) сначала записан в durable registry,
-после чего controller сделал один batch `DELETE /orders`. Результат: 3 snapshot
-(open → clean → clean), `safe_resume=true`, emergency fallback не понадобился,
+The live clean-account test from Finland produced 2 snapshots, `safe_resume=true`, User WS
+`HOLD` and `cancel_attempts=0`. Next came an owner-only live batch cancellation test on
+an active NVIDIA negRisk reward market (`min_size=20`, competition=0). One post-only
+BUY YES `20 @ 0.02` (maximum notional $0.40) was first recorded in the durable registry.
+The controller then issued one batch `DELETE /orders`. The result was 3 snapshots
+(open → clean → clean), `safe_resume=true`, no emergency fallback,
 `0 open orders / 0 trades / 0 positions`, collateral `26.000000 → 26.000000`.
-Отложенная повторная проверка через 10 секунд дала те же нули и баланс. Fill не было.
+A repeat check 10 seconds later showed the same zeros and balance. No fills.
 
-Перед live smoke закрыт дополнительный settlement-gap: новый `CONFIRMED` trade,
-которого не было в hydrated durable ledger на старте recovery, теперь даёт
-`PULL_RECOVERY_NEW_CONFIRMED_TRADE` даже если Data API positions ещё показывает ноль.
-Это не позволяет position-indexing lag ошибочно открыть resume. Controlled recovery
-механически проверен, но до inventory manager и общего quoter loop остаётся pre-live
-gate, не разрешение непрерывного фарма.
+Before live testing we closed another settlement gap. A new `CONFIRMED` trade
+absent from the durable ledger loaded at recovery startup now triggers
+`PULL_RECOVERY_NEW_CONFIRMED_TRADE` even when Data API positions still show zero.
+This prevents premature resumption during position indexing lag. Controlled recovery
+passed mechanical tests. Until the inventory manager and shared quoter loop are ready,
+it remains a pre-live check and does not authorize continuous farming.
 
-## Definition of Done по фазе
+## Phase definition of done
 
-Фаза 2 «стабильна» (гейт для биллинга и Фазы 3), когда: ≥2 недели живого фарма
-на 1–3 рынках без ручных вмешательств; net (rewards − fills − fees) измерен и
-положителен или осознанно принят; kill-switch и рестарты движка отработали в
-бою; дашборды показывают цифры, сходящиеся с polymarket.com.
+Phase 2 qualifies as stable for billing and Phase 3 after ≥2 weeks of live farming
+on 1–3 markets without manual intervention, measured net results (rewards − fills − fees)
+that are positive or explicitly accepted, a kill switch and engine restarts tested
+in live operation, and dashboard figures matching polymarket.com.

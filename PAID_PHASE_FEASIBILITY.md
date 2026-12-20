@@ -1,160 +1,162 @@
 # PAID_PHASE_FEASIBILITY.md
 
-> **SECURITY CORRECTION 2026-07-16:** раздел «Модель ключей и онбординг —
-> РЕШЕНО» ниже опровергнут проверкой официального SDK. L2 credentials нужны для
-> HMAC-аутентификации, но не создают EIP-712/POLY_1271-подпись нового ордера.
-> Мультиюзерная Phase 2 заблокирована до подтверждения ограниченного session
-> signer. Разрешён только owner-only тест с отдельным малым кошельком.
+> **Historical planning document.** Owner-only LP auto-farming is implemented. See the [current status](README.md#status) and [owner pilot record](docs/phase2-owner-pilot-2026-07-18.md) for the running design. Earlier checklists and Option B assumptions predate the current signer.
 
-Честная оценка реализуемости Фазы 2 (авто-квотер) на основе актуальной
-информации в `PAID_PHASE.md` и `PLAN.md`. Дата: 2026-06-20.
+> **SECURITY CORRECTION 2026-07-16** — reviewing the official SDK disproved
+> the “Key model and onboarding — DECIDED” section below. L2 credentials
+> provide HMAC authentication but cannot create EIP-712/POLY_1271 signatures for new orders.
+> Multi-user Phase 2 remains blocked pending verification of a scoped session
+> signer. Only an owner test with a separate low-balance wallet is authorized.
 
-Кратко для владельца, без приукрашивания: **технически — да, реально. Код не
-блокирует. Блокируют экономика (adverse selection) и три твоих решения.**
+A candid assessment of Phase 2 (auto-quoter) feasibility based on the information
+available in `PAID_PHASE.md` and `PLAN.md` on 2026-06-20.
 
----
-
-## Вердикт
-
-`PAID_PHASE.md` закрывает все технические «неизвестные неизвестные» — то, на
-чём обычно встаёт интеграция с биржей. Аутентификация, тип кошелька, SDK,
-gasless-релейер, heartbeat, tick_size_change, отмены, CTF split/merge/redeem,
-резолюшн, адреса контрактов — задокументированы заранее, с рабочими сниппетами.
-Это значит: квотер можно начинать писать сразу, без research-фазы.
-
-Но «реализуемо» ≠ «прибыльно». Reward pool — это приз, а не профит. Ниже —
-разбор по уровням риска.
+In brief for the owner, **the project is technically feasible. The blockers
+are economic risk (adverse selection) and three decisions from you.**
 
 ---
 
-## Низкий риск (готово к коду)
+## Verdict
 
-| Компонент | Статус | Источник |
+`PAID_PHASE.md` covers the technical unknowns that typically stall exchange
+integrations. Authentication, wallet type, SDK, gasless relayer, heartbeat,
+tick_size_change, cancellations, CTF split/merge/redeem, resolution and contract
+addresses are documented in advance with working snippets.
+Quoter development can therefore start immediately without a research phase.
+
+Feasibility does not imply profitability. The reward pool is the prize before
+costs. The assessment below groups risks by severity.
+
+---
+
+## Low risk (ready to implement)
+
+| Component | Status | Source |
 |---|---|---|
-| L1/L2 auth, деривация API-ключей | описано, идемпотентно | PAID_PHASE §Auth |
-| Deposit wallet POLY_1271 (signatureType=3) | детерминированный адрес, релейер | PAID_PHASE §Wallet |
-| Gasless relayer (деплой, approvals, CTF) | URL + флоу + состояния tx | PAID_PHASE §Relayer |
-| Постановка/отмена GTC-ордеров | сниппеты `create_and_post_order` / `cancel*` | PAID_PHASE §Placing/Cancel |
-| Builder code attribution | native bytes32 поле в V2 | PAID_PHASE §Placing |
-| Scoring-чек (`is_order_scoring`) | REST + SDK | PAID_PHASE §Scoring |
-| Инфраструктура 24/7 (Docker, VPS, healthcheck) | **уже обкатано на Фазе 1** | DEPLOY.md |
+| L1/L2 auth, API key derivation | documented, idempotent | PAID_PHASE §Auth |
+| Deposit wallet POLY_1271 (signatureType=3) | deterministic address, relayer | PAID_PHASE §Wallet |
+| Gasless relayer (deployment, approvals, CTF) | URL, workflow and transaction states | PAID_PHASE §Relayer |
+| GTC order placement and cancellation | `create_and_post_order` / `cancel*` snippets | PAID_PHASE §Placing/Cancel |
+| Builder code attribution | native bytes32 field in V2 | PAID_PHASE §Placing |
+| Scoring check (`is_order_scoring`) | REST + SDK | PAID_PHASE §Scoring |
+| 24/7 infrastructure (Docker, VPS, health check) | **proven in Phase 1** | DEPLOY.md |
 
-Модульность уже заложена: `Scanner` + `Notifier` (Фаза 1) read-only, `Quoter` +
-`Risk Manager` подключаются отдельным процессом и не трогают read-only пути.
-
----
-
-## Обновление 2026-06-20 — пробелы в документации закрыты
-
-Вытащили полный дамп docs.polymarket.com и разложили детали в
-`PAID_PHASE_API_DETAILS.md`. Бывшие «тонкие места» теперь задокументированы:
-точные WebSocket URL + схемы событий, двойной heartbeat (WS PING 10s + REST
-`/heartbeats`), rate limits (мы сильно под лимитами), сетка tick size, полная
-математика скоринга, таксономия ошибок (транзиентные vs терминальные),
-обработка рестартов матчинг-движка (425 + 2-мин post-only). **Новых блокеров не
-всплыло.** Появились уточнения для квотера (два heartbeat, а не один;
-`postOnly:true` для гарантии maker; скоринг от size-cutoff-adjusted midpoint;
-`custom_feature_enabled:true` ради `market_resolved`) — детали в том файле.
-
-## Средний риск (сложно, но решаемо)
-
-- **Real-time loop с heartbeat.** `POST /heartbeat` каждые 5с — иначе ВСЕ ордера
-  отменяются через 10с+5с. Event loop НЕ должен зависать. Урок Фазы 1 (фикс
-  `concurrent_updates(True)`, перенос тяжёлого рейтинга из per-user в один проход
-  за тик) напрямую переносится: тяжёлую работу нельзя держать в том же loop, что и
-  heartbeat. Heartbeat — отдельная высокоприоритетная задача.
-- **Два WebSocket-канала.** Market (tick_size_change ⚠️, market_resolved) + User
-  (fills/cancels). Нужен устойчивый reconnect и идемпотентная обработка событий.
-- **tick_size_change.** При пересечении цены 0.04/0.96 старые ордера биржа
-  отклоняет — надо отменить всё по рынку и переставить на новой сетке.
-- **Репрайсинг по midpoint + inventory rebalance.** Это уже настоящий
-  market-making код. Не cancel-and-replace агрессивно (сбивается `oas`, можно
-  никогда не заскорить) — переставлять только при выходе спреда за `max_spread`.
+The design is already modular. `Scanner` + `Notifier` (Phase 1) remain read-only.
+`Quoter` + `Risk Manager` run separately and leave read-only paths intact.
 
 ---
 
-## Высокий риск (НЕ решается кодом — фундаментальное)
+## 2026-06-20 update — documentation gaps closed
 
-- **Adverse selection.** Информированный поток выкупает твои котировки ровно
-  перед движением цены. Можно собрать $5/день ревордов и потерять $50 на
-  инвентаре. `Pull-on-signal` (превентивный уход при всплеске объёма) смягчает,
-  но не убирает: матчинг атомарный, среагировать на конкретный входящий тейк
-  нельзя — только уходить заранее. Это причина правила «тестировать на копейках».
-- **Reward pool ≠ прибыль.** Headline-пул вводит в заблуждение. Реальная
-  доходность = реворды − потери на инвентаре − fees. Детектор Фазы 1 уже это
-  учитывает (payout gate, effective_competition), но в живой торговле это
-  проверяется только реальными деньгами.
+We retrieved a full snapshot of docs.polymarket.com and organized the details in
+`PAID_PHASE_API_DETAILS.md`. It now covers the previously uncertain areas,
+including exact WebSocket URLs and event schemas, dual heartbeat (WS PING 10s + REST
+`/heartbeats`), rate limits (ample headroom), tick grid, complete scoring math,
+error taxonomy (transient vs terminal) and matching engine restart handling
+(425 + two minutes post-only). **No new blockers emerged.** The file clarifies
+several quoter requirements, including two separate heartbeats,
+`postOnly:true` to ensure maker status, scoring from a size-cutoff-adjusted midpoint
+and `custom_feature_enabled:true` to receive `market_resolved`.
 
----
+## Medium risk (challenging but manageable)
 
-## Модель ключей и онбординг — РЕШЕНО и ПОДТВЕРЖДЕНО живым UI (не блокер)
-
-Выбран **Вариант Б — CLOB API ключи** (PLAN §9). Приватный ключ юзера на наш
-сервер **не попадает вообще**. Разбор, что требует приватного ключа, показал:
-весь торговый цикл квотера (ставить / снимать / переставлять ордера 24/7)
-работает на одних L2 API-ключах — приватный ключ нужен только для разовой
-настройки, которую юзер делает САМ на сайте.
-
-**2026-07-08 — это больше не гипотеза.** Прошли живой онбординг на свежем
-тестовом аккаунте Polymarket, скриншот за скриншотом (полное описание —
-`PAID_PHASE.md` §"Onboarding — confirmed live", отмечено как решённое в
-`PHASE2_BUILD_PLAN.md` Stage A / S1). Подтверждено: UI сам явно разделяет
-онбординг на 3 разовые подписи кошельком (Deploy Wallet → «Sign a message to
-**generate your API keys**» → Approve Tokens), все делает юзер сам в браузере,
-и только после этого выдаёт key/secret/passphrase. Дальше — по докам и теперь
-подтверждено UI-формулировкой — вся торговля идёт на этих ключах. Апрув —
-разовый и на все рынки сразу (общий CTF-контракт), не по каждому новому рынку.
-
-**Что юзер делает один раз сам на сайте Polymarket:**
-1. Пополняет deposit wallet (заводит pUSD).
-2. Settings → Builders → Create Builder Profile (любое имя, мгновенно, без
-   одобрения) → API keys → Create New → проходит модалку «Enable Trading» (3
-   подписи выше). Получает key/secret/passphrase.
-
-**Что юзер делает в боте:**
-1. `/wallet` → вставляет key/secret/passphrase (хранятся зашифрованно Fernet/KMS,
-   не логируются).
-2. Дальше бот торгует на этих ключах.
-
-**Merge/redeem** (обналичить выигравшие токены после резолюции) — НЕ часть фарма
-ревордов и не входит в цикл квотера. Юзер делает это сам, когда захочет, либо
-включает штатный тумблер Polymarket **Settings → Trading → «Auto-redeem wins»**
-(подтверждён на том же тестовом аккаунте — одноразовое включение, дальше
-редимится автоматически без участия бота). Поэтому приватный ключ для
-auto-redeem нам не нужен → остаёмся чисто в Варианте Б.
-
-## Блокеры старта — решения владельца (не код)
-
-Реально остаются два решения, оба про деньги, не про код:
-
-1. **Стартовый капитал.** Сколько pUSD на первые тесты. Рекомендация ниже —
-   начинать с суммы, которую не жалко потерять целиком.
-2. **Риск-лимиты.** Макс. капитал на рынок, макс. суммарная экспозиция,
-   стоп-лосс, kill-switch.
+- **Real-time heartbeat loop.** Send `POST /heartbeat` every 5s or ALL orders
+  are canceled after 10s+5s. Never block the event loop. Apply the Phase 1
+  lessons from `concurrent_updates(True)` and moving expensive per-user ratings
+  into one pass per tick. Keep heavy work off the heartbeat loop and run
+  the heartbeat as a separate high-priority task.
+- **Two WebSocket channels.** Market (tick_size_change ⚠️, market_resolved) + User
+  (fills/cancels). Require reliable reconnection and idempotent event processing.
+- **tick_size_change.** When price crosses 0.04/0.96 the exchange rejects old
+  orders. Cancel all orders for the market and repost on the new grid.
+- **Midpoint repricing and inventory rebalancing.** This requires full market-making
+  logic. Aggressive replacement resets `oas` and can prevent scoring entirely.
+  Reprice only when the spread exceeds `max_spread`.
 
 ---
 
-## Рекомендованный путь (минимизировать риск капитала)
+## High risk (fundamental limits of software)
 
-1. **Paper-trading сначала.** Прогнать всю логику квотера (репрайсинг, scoring,
-   inventory) против живого orderbook БЕЗ постановки реальных ордеров — логировать
-   что бот *выставил бы* и сверять с `is_order_scoring`-логикой. Ноль капитала.
-2. **Один рынок, минимальный размер.** Первый живой запуск — один
-   low-competition рынок (те самые daily «Up/Down», Reward=1), `min_size`,
-   жёсткий kill-switch. Цель — проверить heartbeat/reconnect/резолюшн на реальных
-   деньгах, а не заработать.
-3. **Risk Manager до масштабирования.** Лимиты экспозиции и стоп — раньше, чем
-   несколько рынков. Без него adverse selection незаметно съест банк.
-4. **Только потом — мультирынок и AI Advisor (Фаза 3).**
+- **Adverse selection.** Informed flow takes your quotes just before a price
+  move. You might earn $5/day in rewards and lose $50 on inventory.
+  `Pull-on-signal` (withdrawing preemptively on volume spikes) reduces this
+  risk without eliminating it. Atomic matching requires withdrawal before a
+  specific taker order arrives. This is why tests use tiny amounts.
+- **Reward pool ≠ profit.** The headline pool can mislead. Actual return
+  equals rewards − inventory losses − fees. The Phase 1 detector already
+  accounts for this (payout gate, effective_competition), but live trading
+  requires verification with real money.
 
 ---
 
-## Итог
+## Key model and onboarding — DECIDED and VERIFIED in the live UI (historical, superseded)
 
-- Технически: реализуемо, research-фаза не нужна, документация полная.
-- Сложность: средняя на инфраструктуре real-time loop, высокая на риск-логике.
-- Настоящий риск — экономический (adverse selection), не технический.
-- Модель ключей решена (Вариант Б): приватный ключ на наш сервер не попадает,
-  разовую настройку юзер делает сам на сайте, бот живёт на API-ключах.
-- Перед стартом нужны 2 решения владельца (капитал / риск-лимиты).
-- Подход: paper-trade → один рынок на копейках → risk manager → масштаб.
+We chose **Option B — CLOB API keys** (PLAN §9). The user's private key
+**never reaches our server**. Our original review of private key requirements
+concluded that the full 24/7 quoter trading cycle (placing, canceling and
+replacing orders) ran on L2 API keys alone, with the private key needed
+only for one-time setup performed by users on the website.
+
+**2026-07-08 — considered confirmed at the time.** We documented live onboarding
+on a fresh Polymarket test account screenshot by screenshot (full description in
+`PAID_PHASE.md` §“Onboarding — confirmed live”, originally marked resolved in
+`PHASE2_BUILD_PLAN.md` Stage A / S1). The UI explicitly divides onboarding
+into three one-time wallet signatures (Deploy Wallet → “Sign a message to
+**generate your API keys**” → Approve Tokens). Users perform these in their browser
+before receiving key/secret/passphrase. We inferred from the docs and the UI
+wording that all subsequent trading relied on these keys. A single approval
+covers all markets through the shared CTF contract.
+
+**One-time steps on the Polymarket website**
+1. Fund the deposit wallet with pUSD.
+2. Settings → Builders → Create Builder Profile (any name, instant, no
+   approval) → API keys → Create New → complete “Enable Trading” (the three
+   signatures above). Obtain key/secret/passphrase.
+
+**Steps in the bot**
+1. `/wallet` → paste key/secret/passphrase (encrypted with Fernet/KMS,
+   never logged).
+2. The bot would then trade using those keys.
+
+**Merge/redeem** (cashing out winning tokens after resolution) falls outside
+reward farming and the quoter loop. Users can handle this themselves or
+enable Polymarket's **Settings → Trading → “Auto-redeem wins”** toggle
+(verified on the same test account). Once enabled, redemption happens
+automatically without the bot. We therefore needed no private key for
+auto-redemption and considered the design consistent with Option B.
+
+## Blockers before development — owner decisions
+
+Two financial decisions remain for the owner.
+
+1. **Starting capital.** How much pUSD to allocate to initial tests. The
+   recommendation below is to start with an amount you can afford to lose entirely.
+2. **Risk limits.** Maximum capital per market, maximum aggregate exposure,
+   stop-loss and kill switch.
+
+---
+
+## Recommended path to minimize capital risk
+
+1. **Paper trading first.** Run the full quoter logic (repricing, scoring,
+   inventory) against the live order book without placing real orders. Log
+   what the bot *would place* and compare with `is_order_scoring` logic. Zero capital.
+2. **One market, minimum size.** Start live testing on a single
+   low-competition market (daily “Up/Down”, Reward=1) at `min_size` with
+   a hard kill switch. Use real funds to verify heartbeats, reconnection
+   and resolution. Earning a profit is outside the test scope.
+3. **Risk Manager before scaling.** Set exposure limits and stops before
+   adding markets. Otherwise adverse selection can quietly drain capital.
+4. **Only then add multiple markets and AI Advisor (Phase 3).**
+
+---
+
+## Summary
+
+- Technically feasible with complete documentation and no separate research phase required.
+- Complexity is moderate for real-time infrastructure and high for risk logic.
+- The main risk is economic (adverse selection).
+- Original key model (Option B, since disproved) assumed private keys stayed off our
+  server, users performed one-time setup online and the bot ran on API keys.
+- Two owner decisions are needed before launch (capital and risk limits).
+- Sequence — paper trading → one market with tiny amounts → risk manager → scaling.
